@@ -70,6 +70,10 @@ const offen = () => [...daten.keys()].filter((k) => k.startsWith('office-lauf|pl
     JSON.stringify(w) === JSON.stringify({ montag: '2027-01-04', personen: [{ id: 'p-ali', name: 'Ali' }, { id: 'p-bea', name: 'Bea' }],
       schichten: [{ person_id: 'p-ali', tag: '2027-01-05', von: '12:00', bis: '20:30' }, { person_id: 'p-bea', tag: '2027-01-08', von: '18:00', bis: '01:30' }] }), w);
   ok('Plan einer leeren Woche: leere Listen (das Office leert die Woche)', JSON.stringify(P.planFuer('2027-01-18', personal, { schichten: {} })) === '{"montag":"2027-01-18","personen":[],"schichten":[]}');
+  const kaputt = P.planFuer('2027-01-04', personal, { schichten: { '2027-01-05': [{ pid: 'p-ali', von: ['12:00'], bis: '20:30' }, { pid: 'p-ali', von: '12:00', bis: ['20:30'] },
+    { pid: 'p-bea', von: '10:00', bis: '18:00' }] } });
+  ok('Plan: von und bis nur als Text (ein Array besteht den Vergleich, das Office antwortete mit 500)',
+    JSON.stringify(kaputt.schichten) === '[{"person_id":"p-bea","tag":"2027-01-05","von":"10:00","bis":"18:00"}]', kaputt);
 
   /* ---- Sofort senden oder vormerken ---- */
   let e = await P.nachSpeichern('2027-01-04', { personal, plan });
@@ -81,13 +85,28 @@ const offen = () => [...daten.keys()].filter((k) => k.startsWith('office-lauf|pl
   antwort = () => ({ status: 400, body: { ok: false, fehler: 'schicht' } });
   e = await P.nachSpeichern('2027-01-11', { personal, plan });
   ok('Office lehnt ab: nicht wiederholen, alter Vermerk der Woche weg', e === 'abgelehnt' && !offen().length);
+  antwort = () => ({ status: 400, body: { ok: false, fehler: 'aktion' } });
+  e = await P.nachSpeichern('2027-01-11', { personal, plan });
+  ok('Office ohne Teil 4b-1 (400 aktion): Woche vorgemerkt, nicht verworfen', e === 'vorgemerkt' && offen().join() === '2027-01-11', e);
 
   /* ---- Stündlich nachsenden ---- */
   daten.set('dienstplan|personal', JSON.stringify(personal));
   daten.set('dienstplan|w:2027-01-04', JSON.stringify(plan));
-  antwort = () => ({ status: 200, body: { ok: true } });
-  const vorher = anfragen.length;
+  // Erster Lauf, aber das Office ist noch das alte (Shop zuerst ausgeliefert): nichts verworfen, kein plan-start
+  antwort = () => ({ status: 400, body: { ok: false, fehler: 'aktion' } });
+  let vorher = anfragen.length;
   let r = await P.nachsenden({ heute: '2027-01-06' });
+  ok('Erster Lauf gegen ein Office ohne 4b-1: ein Versuch, alle fünf Startwochen bleiben, plan-start noch nicht gesetzt',
+    anfragen.length - vorher === 1 && r.gesendet === 0 && offen().join() === '2027-01-04,2027-01-11,2027-01-18,2027-01-25,2027-02-01' && !daten.get('office-lauf|plan-start'), r);
+  // Erst eine Woche kommt an, dann ist das Office weg: plan-start steht, die übrigen Wochen bleiben vorgemerkt
+  let zahl = 0;
+  antwort = () => (zahl++ ? { wirft: true } : { status: 200, body: { ok: true } });
+  r = await P.nachsenden({ heute: '2027-01-06' });
+  ok('plan-start erst, wenn mindestens eine Woche gesendet ist', r.gesendet === 1 && !!daten.get('office-lauf|plan-start') && offen().join() === '2027-01-11,2027-01-18,2027-01-25,2027-02-01', r);
+  daten.delete('office-lauf|plan-start');
+  antwort = () => ({ status: 200, body: { ok: true } });
+  vorher = anfragen.length;
+  r = await P.nachsenden({ heute: '2027-01-06' });
   const gesendet = anfragen.slice(vorher).map((x) => x.d.montag);
   ok('Erster Lauf: aktuelle Woche und die vier folgenden, älteste zuerst', gesendet.join() === '2027-01-04,2027-01-11,2027-01-18,2027-01-25,2027-02-01' && r.gesendet === 5 && r.offen === 0, gesendet);
   ok('Startwochen nur einmal', !!daten.get('office-lauf|plan-start') && (await P.nachsenden({ heute: '2027-01-06' })).gesendet === 0);

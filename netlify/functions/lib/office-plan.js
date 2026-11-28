@@ -6,8 +6,10 @@
  *
  * Nach dem Speichern im Dienstplan geht die Woche sofort raus. Ist das Office nicht erreichbar, merkt sich der Shop die Woche im
  * Blob-Store office-lauf (plan-offen:<montag>); der stündliche Lauf office-meldungen schickt offene Wochen nach (älteste zuerst)
- * und löscht den Vermerk bei Erfolg. Einmalig beim ersten Lauf (Vermerk plan-start): aktuelle Woche und die vier folgenden.
- * Lehnt das Office eine Woche ab (4xx), hilft Wiederholen nicht: Vermerk weg, Grund ins Log.
+ * und löscht den Vermerk bei Erfolg. Einmalig beim ersten Lauf: aktuelle Woche und die vier folgenden vormerken; der Vermerk
+ * plan-start kommt erst, wenn mindestens eine Woche angekommen ist, sonst merkt der nächste Lauf die Startwochen neu vor.
+ * Lehnt das Office eine Woche ab (4xx), hilft Wiederholen nicht: Vermerk weg, Grund ins Log. Ausnahme 400 aktion: Das Office
+ * kennt plan noch nicht (Teil 4b-1 nicht ausgeliefert), die Woche bleibt für später.
  */
 const { anOffice } = require('./office-zeit');
 const { store } = require('./office-sammeln');
@@ -26,7 +28,10 @@ function planFuer(montag, personal, plan) {
   const schichten = [];
   for (const [tag, liste] of Object.entries((plan && plan.schichten) || {})) {
     if (!tage.has(tag) || !Array.isArray(liste)) continue;
-    for (const s of liste) if (s && je.has(s.pid) && ZEIT.test(s.von) && ZEIT.test(s.bis)) schichten.push({ person_id: s.pid, tag, von: s.von, bis: s.bis });
+    for (const s of liste) {
+      // nur Text: ein Array wie ['12:00'] bestünde den Vergleich (String-Umwandlung)
+      if (s && je.has(s.pid) && typeof s.von === 'string' && typeof s.bis === 'string' && ZEIT.test(s.von) && ZEIT.test(s.bis)) schichten.push({ person_id: s.pid, tag, von: s.von, bis: s.bis });
+    }
   }
   const ids = [...new Set(schichten.map((s) => s.person_id))];
   return { montag, personen: ids.map((id) => ({ id, name: je.get(id).name })), schichten };
@@ -39,6 +44,10 @@ async function senden(montag, { personal, plan } = {}) {
   const r = await anOffice({ aktion: 'plan', ...planFuer(montag, p, w) }, { zeitlimit: ZEITLIMIT_MS });
   if (r.status === 200) return 'gesendet';
   if (r.status >= 500) return 'spaeter';
+  if (r.status === 400 && r.daten && r.daten.fehler === 'aktion') {
+    console.error('office-plan: Office kennt die Aktion plan noch nicht, Woche ' + montag + ' bleibt vorgemerkt');
+    return 'spaeter';
+  }
   console.error('office-plan: Office lehnt die Woche ' + montag + ' ab', r.daten && r.daten.fehler);
   return 'abgelehnt';
 }
@@ -53,14 +62,15 @@ async function nachSpeichern(montag, { personal, plan }) {
   return e;
 }
 
-// Stündlich aus office-meldungen. Beim ersten Mal die Startwochen vormerken, dann offene Wochen senden, bis das Office weg ist.
+// Stündlich aus office-meldungen. Bis eine Woche angekommen ist, die Startwochen vormerken, dann offene Wochen senden,
+// bis das Office weg ist.
 async function nachsenden({ heute = D.berlinTag(Date.now()) } = {}) {
   const ls = store('office-lauf');
-  if (!(await ls.get('plan-start'))) {
+  const start = !(await ls.get('plan-start'));
+  if (start) {
     const m = D.montagVon(heute);
     const am = new Date().toISOString();
     for (let i = 0; i < START_WOCHEN; i++) await ls.setJSON(OFFEN + D.plusTage(m, 7 * i), { am, start: true });
-    await ls.setJSON('plan-start', { am });
   }
   const offen = (await ls.list({ prefix: OFFEN })).blobs.map((b) => b.key.slice(OFFEN.length)).filter(D.istMontag).sort().slice(0, MAX_NACHSENDEN);
   if (!offen.length) return { gesendet: 0, offen: 0 };
@@ -73,6 +83,7 @@ async function nachsenden({ heute = D.berlinTag(Date.now()) } = {}) {
     erledigt++;
     if (e === 'gesendet') gesendet++;
   }
+  if (start && gesendet) await ls.setJSON('plan-start', { am: new Date().toISOString() });
   return { gesendet, offen: offen.length - erledigt };
 }
 
