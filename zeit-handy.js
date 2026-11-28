@@ -63,6 +63,9 @@
     zu_alt: 'Das geht nur für Schichten der letzten 14 Tage. Sprich Kubi direkt an.', schicht_zu: 'Die Schicht hat schon ein Ende. Wähl „Eine Uhrzeit ist falsch“.',
     stempel_ungueltig: 'Dieser Stempel zählt nicht mehr. Lade die Seite neu.', zukunft: 'Die Uhrzeit muss vor jetzt liegen.',
     grund: 'Schreib kurz, was passiert ist.', kein_beginn: 'Das geht nur für eine ganze Schicht.', fremder_stempel: 'Das ist nicht dein Stempel.',
+    // wie die Korrektur im Office (uhrzeitPruefen), schon beim Stellen geprüft
+    reihenfolge: 'Die Uhrzeit muss zwischen dem Stempel davor und dem danach liegen.', zu_weit: 'Eine Uhrzeit lässt sich höchstens um 24 Stunden verschieben.',
+    unveraendert: 'Das ist dieselbe Uhrzeit wie gestempelt.', zeit_zukunft: 'Die Uhrzeit muss vor jetzt liegen.',
   };
 
   function toast(text, art) {
@@ -468,7 +471,7 @@
       var status = a.status === 'offen' ? '<span class="zh-status">wartet auf Kubi</span>'
         : a.status === 'bestaetigt' ? '<span class="zh-status ok">bestätigt</span>' : '<span class="zh-status">abgelehnt</span>';
       return '<div class="zh-tag"><span><b>' + esc(kurz(a.tag) + ': ' + ANTRAG_ART[a.art]) + '</b><small>' + esc(was) + '</small>'
-        + (a.antwort ? '<small>Kubi: ' + esc(a.antwort) + '</small>' : '') + '</span>' + status + '</div>';
+        + (a.antwort ? '<small>Antwort: ' + esc(a.antwort) + '</small>' : '') + '</span>' + status + '</div>';
     }).join('');
   }
 
