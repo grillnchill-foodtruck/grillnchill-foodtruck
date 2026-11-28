@@ -3,6 +3,8 @@
  * werkzeug/zeit-e2e.js
  * Ende-zu-Ende gegen ein lokales GNC Office: koppeln, stempeln, Pause, Ende mit Gutschrift, Rückgängig, gleicher
  * Schlüssel, Konflikt aus der Warteschlange, Woche am Handy, fremde Person, entkoppeltes iPad, Signatur, Office weg.
+ * Teil 4b-1: Dienstplan speichern schickt das Soll, Woche mit Soll und Monat am Handy, Korrekturantrag (Bestätigen im Office
+ * prüfen die Office-Tests und die Sichtprüfung).
  * Die Functions laufen hier im Prozess (Blob-Speicher im Arbeitsspeicher), zeit.js schickt echte, signierte
  * Anfragen an das Office.
  *
@@ -38,6 +40,7 @@ console.error = () => {};
 const team = require(F + '/team.js');
 const geraetFn = require(F + '/team-device.js');
 const zeit = require(F + '/zeit.js');
+const dienstplan = require(F + '/dienstplan.js');
 const D = require(F + '/lib/zeit-dienst.js');
 const { signieren } = require(F + '/lib/office-meldung.js');
 
@@ -109,6 +112,23 @@ const uuid = () => crypto.randomUUID();
   ok('Handy: fremde Person 403', (await handy('stempeln', { person_id: bea, art: 'beginn', schluessel: uuid(), zeit: vor(0) })).s === 403);
   ok('Handy: fremde Woche 403', (await handy('woche', { montag: D.montagVon(heute), person_id: bea })).s === 403);
   ok('iPad: Woche nur am Handy (403)', (await ipad('woche', { montag: D.montagVon(heute) })).s === 403);
+
+  // Teil 4b-1: Soll aus dem Dienstplan, Woche und Monat mit Soll, Korrekturantrag
+  r = await call(dienstplan, { password: kubi, action: 'speichern', woche: D.montagVon(heute), schichten: { [heute]: [{ pid: ali, von: '08:00', bis: '16:00' }, { pid: bea, von: '00:00', bis: '23:59' }] } });
+  ok('Dienstplan speichern: Soll geht ans Office', r.s === 200 && r.d.office === 'gesendet', r.d);
+  r = await handy('woche', { montag: D.montagVon(heute) });
+  const tagHeute = r.d.tage && r.d.tage.find((t) => t.tag === heute);
+  ok('Handy: Woche zeigt das Soll aus dem Dienstplan (480 Min)', r.s === 200 && tagHeute && tagHeute.soll_min === 480 && r.d.summe.soll_min === 480, tagHeute);
+  const schichtAli = r.d.tage && r.d.tage.flatMap((t) => t.schichten).find((s) => s.ende_id);
+  r = await handy('monat', { monat: heute.slice(0, 7) });
+  ok('Handy: Monatssumme mit mindestens 60 Min und Gutschrift', r.s === 200 && r.d.summe.arbeitszeit_min >= 60 && r.d.summe.gutschrift_min >= 5, r.d);
+  r = await handy('antrag', { schluessel: uuid(), art: 'uhrzeit', stempel_id: schichtAli && schichtAli.ende_id, zeit: vor(5), grund: 'Später gegangen' });
+  ok('Handy: Antrag auf eine andere Endzeit', r.s === 200 && r.d.antrag && r.d.antrag.status === 'offen', r.d);
+  r = await handy('antrag', { schluessel: uuid(), art: 'uhrzeit', stempel_id: schichtAli && schichtAli.ende_id, zeit: vor(6), grund: 'Nochmal' });
+  ok('Handy: zweiter Antrag für denselben Stempel 409 schon_offen', r.s === 409 && r.d.fehler === 'schon_offen', r.d);
+  r = await handy('antraege');
+  ok('Handy: eigene Anträge mit Stempel', r.s === 200 && r.d.antraege.length === 1 && r.d.antraege[0].stempel.art === 'ende', r.d);
+  ok('iPad: keine Anträge (403)', (await ipad('antraege')).s === 403);
 
   // Office lehnt eine falsche Signatur ab (direkt am Office, ohne Spur)
   const koerper = JSON.stringify({ v: 1, aktion: 'stand', heute, personen: [{ id: bea, name: 'Bea E2E' }] });
