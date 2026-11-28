@@ -105,8 +105,8 @@ html.native-tabbar .zh{padding-bottom:calc(env(safe-area-inset-bottom) + 110px)}
 .zh-monat{margin-top:.75rem}
 .zh-tag .zh-korr{margin-top:.45rem;min-height:44px}
 .zh-tag .zh-korr::before{inset:0}
-.zh-status{flex:none;padding:.2rem .6rem;border-radius:999px;background:var(--muted);color:var(--muted-foreground);font-size:.8rem;font-weight:600}
-.zh-status.ok{color:var(--foreground)}
+.zh-tag .zh-status{flex:none;padding:.2rem .6rem;border-radius:999px;background:var(--muted);color:var(--muted-foreground);font-size:.8rem;font-weight:600}
+.zh-tag .zh-status.ok{color:var(--foreground)}
 .zh-antrag{display:flex;flex-direction:column;gap:.9rem;margin-top:.5rem}
 .zh-antrag fieldset{margin:0;padding:0;border:0}
 .zh-antrag legend{margin-bottom:.25rem;font-size:.875rem;font-weight:600}

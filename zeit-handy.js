@@ -505,6 +505,7 @@
       var o = f.zhStempel.selectedOptions[0];
       if (o && !f.dataset.geaendert) { f.zhTag.value = K.tagVon(o.getAttribute('data-zeit')); f.zhUhr.value = K.uhrzeit(o.getAttribute('data-zeit')); }
     }
+    if (art === 'ende_fehlt' && !f.dataset.geaendert) { f.zhTag.value = f.dataset.tag; f.zhUhr.value = ''; }
   }
   function antragOeffnen(schluesselTag) {
     var teile = schluesselTag.split('|');
@@ -528,6 +529,7 @@
       + '<button type="submit" class="zs-knopf">Antrag senden</button></form>';
     var f = st.dlg.querySelector('form');
     f.zhTag.value = t.tag;
+    f.dataset.tag = t.tag;
     f.addEventListener('input', function (ev) { if (ev.target === f.zhTag || ev.target === f.zhUhr) f.dataset.geaendert = '1'; });
     blattTeile();
     st.dlg.showModal();
@@ -546,15 +548,18 @@
     var daten = { aktion: 'antrag', schluessel: b.schluessel, art: art, grund: grund,
       stempel_id: art === 'uhrzeit' ? Number(f.zhStempel.value) : b.schicht.beginn_id };
     if (art !== 'nicht_meine') {
+      if (!f.zhTag.value || !f.zhUhr.value) return fehlerZeigen('Bitte Tag und Uhrzeit eintragen.');
       var zeit = K.zuUtc(f.zhTag.value, f.zhUhr.value);
-      if (!zeit) return fehlerZeigen('Bitte Tag und Uhrzeit eintragen. Bei der Zeitumstellung im März fällt eine Stunde aus.');
+      if (!zeit) return fehlerZeigen('Diese Uhrzeit gibt es an dem Tag nicht. Bei der Zeitumstellung im März fällt eine Stunde aus.');
       if (Date.parse(zeit) > Date.now()) return fehlerZeigen(ANTRAG_FEHLER.zukunft);
       daten.zeit = zeit;
     }
     var knopf = f.querySelector('[type="submit"]');
     knopf.disabled = true;
+    var sz = st.sitzung;
     var r = await post(daten);
     knopf.disabled = false;
+    if (sz !== st.sitzung || !st.cred) return;
     if (r.status === 401) { blattZu(); return abmelden('Bitte melde dich neu an.'); }
     if (r.status === 200) { blattZu(); toast('Antrag gesendet. Kubi sieht ihn im Office.'); antraegeLaden(); return; }
     if (r.status === 0 || r.status >= 500) return fehlerZeigen('Keine Verbindung. Der Antrag ist noch nicht gesendet, versuch es gleich noch einmal.');
