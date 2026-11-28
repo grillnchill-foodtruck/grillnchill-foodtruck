@@ -46,7 +46,7 @@
   <p class="stand">Stand: Dezember 2026</p>
 
   <div class="kasten">
-    <p><b>Kurz gesagt:</b> Wir speichern, wann du deine Schicht beginnst, Pause machst und aufhörst, dazu deinen Namen, das Gerät, deinen Plan aus dem Dienstplan und deine Korrekturanträge. Das brauchen wir für deinen Lohn und weil das Gesetz es verlangt. Wir orten dich nicht.</p>
+    <p><b>Kurz gesagt:</b> Wir speichern, wann du deine Schicht beginnst, Pause machst und aufhörst, dazu deinen Namen, das Gerät, deinen Plan aus dem Dienstplan, deine Korrekturanträge und im Office deine Lohndaten. Daraus rechnen wir Zuschlagsstunden aus und prüfen Pausen und Ruhezeiten. Das brauchen wir für deinen Lohn und weil das Gesetz es verlangt. Wir orten dich nicht.</p>
   </div>
 
   <h2>1. Wer verantwortlich ist</h2>
@@ -55,7 +55,7 @@
   <p>Deine Ansprechperson im Team ist Kubi (Rasim Kubilay Yildiz).</p>
 
   <h2>2. Worum es geht</h2>
-  <p>Du stempelst Beginn, Pausen und Ende deiner Schicht am iPad am Truck oder mit deinem Handy im Tab „Zeit“. Der Stempel wird zuerst auf dem Gerät gespeichert und geht raus, sobald Netz da ist. Dann landet er im GNC Office, der Buchhaltung von Grill'n Chill. Im Tab „Zeit“ siehst du außerdem deinen Plan und deine Monatssumme und kannst eine Korrektur beantragen, wenn ein Stempel nicht stimmt.</p>
+  <p>Du stempelst Beginn, Pausen und Ende deiner Schicht am iPad am Truck oder mit deinem Handy im Tab „Zeit“. Der Stempel wird zuerst auf dem Gerät gespeichert und geht raus, sobald Netz da ist. Dann landet er im GNC Office, der Buchhaltung von Grill'n Chill. Im Tab „Zeit“ siehst du deinen Plan und deine Monatssumme und kannst eine Korrektur beantragen, wenn ein Stempel nicht stimmt.</p>
 
   <h2>3. Was wir speichern</h2>
   <ul>
@@ -84,7 +84,7 @@
   <h2>5. Wer die Daten sieht</h2>
   <ul>
     <li>du selbst: deinen Stand, deinen Plan, deine Woche, deine Monatssumme und deine Anträge im Tab „Zeit“</li>
-    <li>im GNC Office die Inhaber, das Büro und der IT-Dienstleister, der die Technik betreut (nur für die technische Betreuung). Alle melden sich mit Zwei-Faktor-Anmeldung an</li>
+    <li>im GNC Office die Inhaber, das Büro (deine Zeiten, Anträge und Hinweise, keine Lohndaten) und der IT-Dienstleister, der die Technik betreut (nur für die technische Betreuung). Alle melden sich mit Zwei-Faktor-Anmeldung an</li>
     <li>deine Lohndaten (Personalnummer, Stundenlohn, Minijob) sehen im GNC Office nur die Inhaber und der IT-Dienstleister für die technische Betreuung, das Büro nicht</li>
     <li>alle am Truck, die das iPad in die Hand nehmen: Am iPad stehen die Namensliste und der Stand (frei, im Dienst seit, in Pause) ohne Anmeldung, damit alle schnell stempeln können. Deine Stempelzeiten der Woche zeigt das iPad nicht</li>
   </ul>
@@ -92,15 +92,15 @@
   <h2>6. Wo die Daten liegen</h2>
   <ul>
     <li>Der Weg: Gerät, dann die Website von Grill'n Chill bei Netlify, dann das GNC Office bei Cloudflare.</li>
-    <li>Netlify, Inc. (San Francisco, USA) betreibt die Website und leitet Stempel, Korrekturanträge und deinen Plan nur technisch durch. Sie bleiben dort nicht gespeichert, ausgenommen kurze technische Protokolle und ein Zähler gegen zu viele Anfragen, gebunden an eine gekürzte, gehashte (pseudonymisierte) Absenderkennung und nach etwa zwei Tagen gelöscht. Der Dienstplan mit deinem Namen und deinem Team-Zugang liegt dort schon heute. Netlify ist unser Auftragsverarbeiter mit Vertrag nach Art. 28 DSGVO. Die Übermittlung in die USA stützt sich auf das EU-US Data Privacy Framework (Netlify ist zertifiziert), ergänzend auf Standardvertragsklauseln. Mehr steht in der <a href="/#datenschutz">Datenschutzerklärung der Website</a> unter „Hosting durch Netlify“.</li>
-    <li>Cloudflare, Inc. (San Francisco, USA) betreibt das GNC Office und speichert Stempel, Korrekturanträge, Pläne und Lohndaten. Auch Cloudflare ist unser Auftragsverarbeiter mit Vertrag nach Art. 28 DSGVO, zertifiziert nach dem EU-US Data Privacy Framework, ergänzend mit Standardvertragsklauseln. Die Datenbank liegt in der Europäischen Union. Weil Cloudflare ein US-Unternehmen ist, kann ein Zugriff aus den USA trotzdem nicht ausgeschlossen werden.</li>
+    <li>Netlify, Inc. (San Francisco, USA) betreibt die Website und leitet Stempel und Korrekturanträge nur technisch durch. Sie bleiben dort nicht gespeichert, ausgenommen kurze technische Protokolle und ein Zähler gegen zu viele Anfragen, gebunden an eine gekürzte, gehashte (pseudonymisierte) Absenderkennung und nach etwa zwei Tagen gelöscht. Der Dienstplan mit deinem Namen, deinem Team-Zugang und deinen geplanten Schichten liegt dort schon heute. Eine Kopie der geplanten Schichten geht ins GNC Office. Netlify ist unser Auftragsverarbeiter mit Vertrag nach Art. 28 DSGVO. Die Übermittlung in die USA stützt sich auf das EU-US Data Privacy Framework (Netlify ist zertifiziert), ergänzend auf Standardvertragsklauseln. Mehr steht in der <a href="/#datenschutz">Datenschutzerklärung der Website</a> unter „Hosting durch Netlify“.</li>
+    <li>Cloudflare, Inc. (San Francisco, USA) betreibt das GNC Office und speichert Stempel, Korrekturanträge, die Kopie deiner geplanten Schichten und Lohndaten. Auch Cloudflare ist unser Auftragsverarbeiter mit Vertrag nach Art. 28 DSGVO, zertifiziert nach dem EU-US Data Privacy Framework, ergänzend mit Standardvertragsklauseln. Die Datenbank liegt in der Europäischen Union. Weil Cloudflare ein US-Unternehmen ist, kann ein Zugriff aus den USA trotzdem nicht ausgeschlossen werden.</li>
     <li>Auf dem iPad und deinem Handy speichert der Browser jeden Stempel sofort. Nimmt das Office einen Stempel nicht an, bleibt er in der Liste „Nicht übertragen“, bis er erneut gesendet oder verworfen wird. Am iPad darf nur Kubi mit Anmeldung verwerfen, am eigenen Handy du selbst.</li>
     <li>Am Handy bleiben nicht übertragene Stempel auch nach „Abmelden“ liegen, bis du dich wieder anmeldest und sie rausgehen oder du sie verwirfst. Deinen letzten Stand merkt sich das Handy gebunden an deine Anmeldung, bei „Abmelden“ oder neuer Anmeldung wird er gelöscht.</li>
     <li>Das iPad speichert seine Kopplung, die Namensliste mit Stand und wartende Stempel.</li>
   </ul>
 
   <h2>7. Wie lange</h2>
-  <p>Lohnunterlagen bewahren wir bis zum Ende des sechsten Kalenderjahres nach der letzten Eintragung auf (§ 41 Abs. 1 EStG, § 147 AO). Die Aufzeichnungen nach Mindestlohngesetz und Arbeitszeitgesetz mindestens zwei Jahre. Korrekturanträge und Lohndaten gehören zu den Lohnunterlagen und haben dieselbe Frist. Deinen Plan aus dem Dienstplan bewahren wir so lange auf wie die Zeiten, weil der Vergleich von Plan und gestempelter Zeit ihn braucht. Nach Ablauf der Frist löschen wir sie.</p>
+  <p>Lohnunterlagen bewahren wir bis zum Ende des sechsten Kalenderjahres nach der letzten Eintragung auf (§ 41 Abs. 1 EStG, § 147 AO). Die Aufzeichnungen nach Mindestlohngesetz und Arbeitszeitgesetz mindestens zwei Jahre. Korrekturanträge und Lohndaten gehören zu den Lohnunterlagen und haben dieselbe Frist. Die Kopie deines Plans im Office bewahren wir so lange auf wie deine Zeiten, also ebenfalls bis zum Ende des sechsten Kalenderjahres, weil der Vergleich von Plan und gestempelter Zeit sie braucht. Die Auswertungen (Zuschlagsstunden, Hinweise, Abweichung vom Plan) rechnet das Office jedes Mal neu aus deinen Zeiten und speichert sie nicht gesondert. Nach Ablauf der Frist löschen wir sie.</p>
 
   <h2>8. Deine Rechte</h2>
   <p>Du kannst Auskunft über deine Daten verlangen, falsche Zeiten berichtigen lassen, Löschung oder Einschränkung verlangen, soweit die Aufbewahrungspflicht das zulässt, und deine Daten in einem gängigen Format bekommen (Art. 15 bis 18 und 20 DSGVO). Schreib uns dafür an die E-Mail-Adresse aus Abschnitt 1 oder sprich direkt mit Kubi. Stimmt eine Zeit nicht, beantrag im Tab „Zeit“ eine Korrektur oder sag ihm Bescheid.</p>
