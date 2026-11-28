@@ -121,7 +121,7 @@ const uuid = () => crypto.randomUUID();
   ok('Handy: Woche zeigt das Soll aus dem Dienstplan (480 Min)', r.s === 200 && tagHeute && tagHeute.soll_min === 480 && r.d.summe.soll_min === 480, tagHeute);
   const schichtAli = r.d.tage && r.d.tage.flatMap((t) => t.schichten).find((s) => s.ende_id);
   r = await handy('monat', { monat: heute.slice(0, 7) });
-  ok('Handy: Monatssumme mit mindestens 60 Min und Gutschrift', r.s === 200 && r.d.summe.arbeitszeit_min >= 60 && r.d.summe.gutschrift_min >= 5, r.d);
+  ok('Handy: Monatssumme genau 60 Min, 5 Min Gutschrift, 480 Min Soll', r.s === 200 && r.d.summe.arbeitszeit_min === 60 && r.d.summe.gutschrift_min === 5 && r.d.summe.soll_min === 480, r.d);
   r = await handy('antrag', { schluessel: uuid(), art: 'uhrzeit', stempel_id: schichtAli && schichtAli.ende_id, zeit: vor(5), grund: 'Später gegangen' });
   ok('Handy: Antrag auf eine andere Endzeit', r.s === 200 && r.d.antrag && r.d.antrag.status === 'offen', r.d);
   r = await handy('antrag', { schluessel: uuid(), art: 'uhrzeit', stempel_id: schichtAli && schichtAli.ende_id, zeit: vor(6), grund: 'Nochmal' });
