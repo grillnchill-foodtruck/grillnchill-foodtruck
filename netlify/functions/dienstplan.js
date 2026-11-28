@@ -10,7 +10,9 @@
  *                 und die Liste der Team-Zugänge (logins: [{ login, name }]).
  *     'personal'  { personal: [...] }   → Mitarbeiterliste speichern (nur Admin)
  *                 400 login_unbekannt | login_doppelt
- *     'speichern' { woche, schichten }  → ganze Woche speichern (nur Admin)
+ *     'speichern' { woche, schichten }  → ganze Woche speichern (nur Admin), → { ok, office }
+ *                 Danach geht die Woche als Soll ans GNC Office (lib/office-plan.js, Zeiterfassung 4b-1):
+ *                 office 'gesendet', 'vorgemerkt' (Office weg, der stündliche Lauf schickt nach) oder 'abgelehnt'.
  *
  * Datenmodell (Blobs-Store 'dienstplan'):
  *   'personal'        → [{ id, name, farbe, login? }]
@@ -28,6 +30,7 @@ const { getStore } = require('@netlify/blobs');
 const { pruefeSperre, meldeErgebnis } = require('./lib/auth-guard');
 const { passwortAusSitzung } = require('./lib/admin-sitzung');
 const { mitglied } = require('./lib/team-passwort');
+const officePlan = require('./lib/office-plan');
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -161,8 +164,13 @@ exports.handler = async (event) => {
     const woche = montagKey(input.woche);
     if (!woche) return json(400, { error: 'bad_week' });
     const schichten = bereinigeSchichten(input.schichten);
-    await s.setJSON('w:' + woche, { schichten, stand: new Date().toISOString() });
-    return json(200, { ok: true });
+    const plan = { schichten, stand: new Date().toISOString() };
+    await s.setJSON('w:' + woche, plan);
+    // Soll ans Office. Gespeichert ist der Plan schon: ein Fehler hier kostet Kubi nichts, der Lauf schickt die Woche nach.
+    let office = 'vorgemerkt';
+    try { office = await officePlan.nachSpeichern(woche, { personal: (await s.get('personal', { type: 'json' })) || [], plan }); }
+    catch (e) { console.error('dienstplan: Soll ans Office', e && e.message); }
+    return json(200, { ok: true, office });
   }
 
   return json(400, { error: 'unknown_action' });

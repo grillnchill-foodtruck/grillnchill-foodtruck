@@ -48,6 +48,7 @@ const { baueMeldungen, berlinTag, echterTag } = require('./lib/office-tag');
 const { senden } = require('./lib/office-meldung');
 const { geheimnisHolen } = require('./lib/geheimnisse');
 const { telegram, esc } = require('./lib/telegram');
+const officePlan = require('./lib/office-plan');
 
 const FENSTER_TAGE = 14;
 const AB_STUNDE = 1;
@@ -55,6 +56,8 @@ const MELDEN_BEIM_VERSUCH = 3;
 const SICHERUNG_MAX_ALTER_TAGE = 2;
 // Netlify bricht geplante Funktionen nach 30 Sekunden ab: ab dem Start höchstens 24 Sekunden für Sammeln und Senden
 const BUDGET_MS = 24000;
+// Soll-Schichten aus dem Dienstplan (lib/office-plan.js) nachsenden, nur wenn bis hierhin weniger Zeit vergangen ist
+const PLAN_BIS_MS = 18000;
 const OFFICE = 'https://office.grillnchill-foodtruck.de/#/shop';
 // Telegram: höchstens 25 Zeilen, je Zeile höchstens 500 Zeichen vor dem Maskieren, alles zusammen deutlich unter 4000
 const MAX_ZEILEN = 25;
@@ -281,12 +284,14 @@ async function aufraeumen(ls, heute) {
 
 exports.lauf = lauf;
 exports.nachricht = nachricht;
+// Jede Stunde: erst die Meldungen (einmal je Nacht), dann offene Wochen des Dienstplans, auch wenn die Meldungen scheitern
 exports.handler = async () => {
-  try {
-    const r = await lauf();
-    return { statusCode: 200, body: JSON.stringify({ ok: true, status: r.status, gesendet: r.gesendet || 0, fehler: r.fehler || null }) };
-  } catch (e) {
-    console.error('office-meldungen', e && e.message);
-    return { statusCode: 500, body: JSON.stringify({ ok: false }) };
+  const start = Date.now();
+  let r = null;
+  try { r = await lauf(); } catch (e) { console.error('office-meldungen', e && e.message); }
+  if (Date.now() - start < PLAN_BIS_MS) {
+    try { await officePlan.nachsenden(); } catch (e) { console.error('office-plan', e && e.message); }
   }
+  if (!r) return { statusCode: 500, body: JSON.stringify({ ok: false }) };
+  return { statusCode: 200, body: JSON.stringify({ ok: true, status: r.status, gesendet: r.gesendet || 0, fehler: r.fehler || null }) };
 };

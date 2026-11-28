@@ -15,7 +15,7 @@ const ZEITLIMIT_MS = 8000;
 const zeitUrl = () => (process.env.OFFICE_URL || 'https://office.grillnchill-foodtruck.de').replace(/\/$/, '') + '/api/zeit';
 const weg = (grund) => ({ status: 503, daten: { ok: false, fehler: 'office_weg', grund } });
 
-async function anOffice(daten, { holen = fetch, geheimnis } = {}) {
+async function anOffice(daten, { holen = fetch, geheimnis, zeitlimit = ZEITLIMIT_MS } = {}) {
   const g = geheimnis || (await geheimnisHolen('office-zeit-secret', 'OFFICE_ZEIT_SECRET'));
   if (g.length < 32) {
     console.error('office-zeit: office-zeit-secret fehlt oder ist kürzer als 32 Zeichen');
@@ -27,7 +27,7 @@ async function anOffice(daten, { holen = fetch, geheimnis } = {}) {
   try {
     r = await holen(zeitUrl(), {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-gnc-zeit': zeit, 'x-gnc-signatur': signatur },
-      body: koerper, signal: AbortSignal.timeout(ZEITLIMIT_MS),
+      body: koerper, signal: AbortSignal.timeout(zeitlimit),
     });
   } catch (e) {
     console.error('office-zeit: nicht erreichbar', e && e.name);

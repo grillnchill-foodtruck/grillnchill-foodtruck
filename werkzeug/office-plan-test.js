@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+/**
+ * werkzeug/office-plan-test.js
+ * Soll-Schichten aus dem Dienstplan ans GNC Office (Zeiterfassung 4b-1): Plan bauen, sofort senden, vormerken wenn das Office
+ * weg ist, stündlich nachsenden, Startwochen einmalig, abgelehnte Woche nicht wiederholen, Dienstplan „speichern“ schickt mit.
+ *   node werkzeug/office-plan-test.js
+ */
+const Module = require('module');
+const path = require('path');
+const crypto = require('crypto');
+
+const F = path.join(__dirname, '..', 'netlify', 'functions');
+const daten = new Map();
+const store = (name) => ({
+  async get(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
+  async setJSON(k, v) { daten.set(name + '|' + k, JSON.stringify(v)); },
+  async set(k, v) { daten.set(name + '|' + k, String(v)); },
+  async delete(k) { daten.delete(name + '|' + k); },
+  async list({ prefix } = {}) { return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) }; },
+});
+const orig = Module._resolveFilename;
+Module._resolveFilename = function (r, ...a) { if (r === '@netlify/blobs') return '@netlify/blobs'; return orig.call(this, r, ...a); };
+require.cache['@netlify/blobs'] = { id: '@netlify/blobs', exports: { getStore: (o) => store(typeof o === 'string' ? o : o.name) }, loaded: true };
+const G = 'office-zeit-testgeheimnis-0123456789-abcdef';
+Object.assign(process.env, { ADMIN_PASSWORD: 'kubi-test-passwort', OFFICE_URL: 'https://office.test', OFFICE_ZEIT_SECRET: G });
+delete process.env.ZWEI_FAKTOR;
+delete process.env.NETLIFY_BLOBS_SITE_ID;
+console.error = () => {};
+
+// Office im Test: prüft die Signatur, merkt sich jede Anfrage
+const anfragen = [];
+let antwort = () => ({ status: 200, body: { ok: true } });
+global.fetch = async (url, o) => {
+  const sigOk = crypto.createHmac('sha256', G).update(o.headers['x-gnc-zeit'] + '.' + o.body).digest('base64url') === o.headers['x-gnc-signatur'];
+  const d = JSON.parse(o.body);
+  anfragen.push({ url, d, sigOk });
+  const a = antwort(d);
+  if (a.wirft) throw new Error('getaddrinfo ENOTFOUND office.test');
+  return { ok: a.status < 400, status: a.status, json: async () => a.body };
+};
+
+const zf = require(F + '/lib/zweifaktor.js');
+const team = require(F + '/team.js');
+const dienstplan = require(F + '/dienstplan.js');
+const P = require(F + '/lib/office-plan.js');
+const D = require(F + '/lib/zeit-dienst.js');
+
+let n = 0, fehler = 0;
+const ok = (name, b, info) => { n++; if (!b) fehler++; console.log((b ? '✅ ' : '❌ ') + name + (b || info === undefined ? '' : '   → ' + JSON.stringify(info))); };
+let ip = 1;
+const call = async (h, body) => {
+  const r = await h.handler({ httpMethod: 'POST', headers: { 'x-nf-client-connection-ip': '10.4.0.' + (ip++ % 250) }, body: JSON.stringify(body) });
+  let d = {}; try { d = JSON.parse(r.body); } catch (e) {}
+  return { s: r.statusCode, d };
+};
+const code = (geheim) => zf.hotp(zf.base32lesen(geheim), zf.schrittVon(Date.now()));
+async function sitzung(pw) {
+  let r = await call(team, { action: 'anmelden', password: pw });
+  r = await call(team, { action: 'anmelden', password: pw, einrichtung: r.d.einrichtung, code: code(r.d.geheim) });
+  return r.d.token;
+}
+const offen = () => [...daten.keys()].filter((k) => k.startsWith('office-lauf|plan-offen:')).map((k) => k.slice('office-lauf|plan-offen:'.length)).sort();
+
+(async () => {
+  const personal = [{ id: 'p-ali', name: 'Ali' }, { id: 'p-bea', name: 'Bea' }];
+  const plan = { schichten: { '2027-01-05': [{ pid: 'p-ali', von: '12:00', bis: '20:30', notiz: '' }, { pid: 'p-weg', von: '12:00', bis: '20:30' }],
+    '2027-01-08': [{ pid: 'p-bea', von: '18:00', bis: '01:30' }, { pid: 'p-bea', von: '24:00', bis: '26:00' }], '2027-01-12': [{ pid: 'p-ali', von: '10:00', bis: '18:00' }] } };
+  const w = P.planFuer('2027-01-04', personal, plan);
+  ok('Plan: nur Schichten der Woche, mit bekannter Person und gültiger Zeit; Personen genau dazu',
+    JSON.stringify(w) === JSON.stringify({ montag: '2027-01-04', personen: [{ id: 'p-ali', name: 'Ali' }, { id: 'p-bea', name: 'Bea' }],
+      schichten: [{ person_id: 'p-ali', tag: '2027-01-05', von: '12:00', bis: '20:30' }, { person_id: 'p-bea', tag: '2027-01-08', von: '18:00', bis: '01:30' }] }), w);
+  ok('Plan einer leeren Woche: leere Listen (das Office leert die Woche)', JSON.stringify(P.planFuer('2027-01-18', personal, { schichten: {} })) === '{"montag":"2027-01-18","personen":[],"schichten":[]}');
+
+  /* ---- Sofort senden oder vormerken ---- */
+  let e = await P.nachSpeichern('2027-01-04', { personal, plan });
+  let a = anfragen[anfragen.length - 1];
+  ok('Nach dem Speichern: aktion plan, signiert, Woche gesendet', e === 'gesendet' && a.d.aktion === 'plan' && a.d.v === 1 && a.sigOk && a.d.schichten.length === 2 && !offen().length);
+  antwort = () => ({ wirft: true });
+  e = await P.nachSpeichern('2027-01-11', { personal, plan });
+  ok('Office weg: Woche vorgemerkt', e === 'vorgemerkt' && offen().join() === '2027-01-11');
+  antwort = () => ({ status: 400, body: { ok: false, fehler: 'schicht' } });
+  e = await P.nachSpeichern('2027-01-11', { personal, plan });
+  ok('Office lehnt ab: nicht wiederholen, alter Vermerk der Woche weg', e === 'abgelehnt' && !offen().length);
+
+  /* ---- Stündlich nachsenden ---- */
+  daten.set('dienstplan|personal', JSON.stringify(personal));
+  daten.set('dienstplan|w:2027-01-04', JSON.stringify(plan));
+  antwort = () => ({ status: 200, body: { ok: true } });
+  const vorher = anfragen.length;
+  let r = await P.nachsenden({ heute: '2027-01-06' });
+  const gesendet = anfragen.slice(vorher).map((x) => x.d.montag);
+  ok('Erster Lauf: aktuelle Woche und die vier folgenden, älteste zuerst', gesendet.join() === '2027-01-04,2027-01-11,2027-01-18,2027-01-25,2027-02-01' && r.gesendet === 5 && r.offen === 0, gesendet);
+  ok('Startwochen nur einmal', !!daten.get('office-lauf|plan-start') && (await P.nachsenden({ heute: '2027-01-06' })).gesendet === 0);
+  antwort = () => ({ wirft: true });
+  await P.nachSpeichern('2027-01-04', { personal, plan });
+  await P.nachSpeichern('2027-01-11', { personal, plan });
+  r = await P.nachsenden({ heute: '2027-01-06' });
+  ok('Office weiter weg: Lauf bricht nach dem ersten Versuch ab, beide Wochen bleiben', r.gesendet === 0 && offen().join() === '2027-01-04,2027-01-11', r);
+  antwort = () => ({ status: 200, body: { ok: true } });
+  r = await P.nachsenden({ heute: '2027-01-06' });
+  ok('Office wieder da: beide nachgesendet, Vermerke weg', r.gesendet === 2 && !offen().length, r);
+  ok('Nachgesendet wird der aktuelle Plan aus dem Dienstplan', anfragen[anfragen.length - 2].d.schichten.length === 2);
+
+  /* ---- Dienstplan „speichern“ ---- */
+  const kubi = await sitzung('kubi-test-passwort');
+  let s = await call(dienstplan, { password: kubi, action: 'speichern', woche: '2027-01-04', schichten: { '2027-01-05': [{ pid: 'p-ali', von: '11:00', bis: '19:00' }] } });
+  a = anfragen[anfragen.length - 1];
+  ok('Dienstplan speichern: Woche geht ans Office (office gesendet)', s.s === 200 && s.d.office === 'gesendet' && a.d.aktion === 'plan' && a.d.schichten[0].von === '11:00', s.d);
+  antwort = () => ({ wirft: true });
+  s = await call(dienstplan, { password: kubi, action: 'speichern', woche: '2027-01-04', schichten: {} });
+  ok('Dienstplan speichern, Office weg: trotzdem gespeichert, Woche vorgemerkt', s.s === 200 && s.d.office === 'vorgemerkt' && offen().join() === '2027-01-04'
+    && JSON.parse(daten.get('dienstplan|w:2027-01-04')).schichten && Object.keys(JSON.parse(daten.get('dienstplan|w:2027-01-04')).schichten).length === 0);
+  ok('Jede Anfrage ans Office ist signiert', anfragen.every((x) => x.sigOk));
+
+  console.log('\n' + (fehler ? '❌ ' + fehler + ' von ' + n + ' Prüfungen fehlgeschlagen' : '✅ Alle ' + n + ' Prüfungen grün'));
+  process.exit(fehler ? 1 : 0);
+})().catch((e) => { console.log('Absturz:', e && e.stack); process.exit(1); });
