@@ -112,4 +112,6 @@ html.native-tabbar .zh{padding-bottom:calc(env(safe-area-inset-bottom) + 110px)}
 .zh-antrag legend{margin-bottom:.25rem;font-size:.875rem;font-weight:600}
 .zh-zwei{flex-direction:row;gap:.75rem}
 .zh-zwei span{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.zh-zwei .eingabe{display:block;min-width:0;-webkit-appearance:none;appearance:none}
+.zh-zwei .eingabe::-webkit-date-and-time-value{text-align:left}
 .zh-antrag [hidden]{display:none}
