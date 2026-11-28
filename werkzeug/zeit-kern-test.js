@@ -476,6 +476,13 @@ const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{
     ok('keine_person: hint steht im abgelehnten Eintrag', a && a.fehler === 'keine_person' && a.hint === 'Bitte Kubi fragen.');
   }
 
+  /* ---- Berliner Zeit für Korrekturanträge (Teil 4b-1) ---------------------- */
+  ok('zuUtc: Winter, Sommer und Zeitumstellung wie im Office', K.zuUtc('2027-01-05', '10:02') === '2027-01-05T09:02:00.000Z'
+    && K.zuUtc('2027-07-01', '10:00') === '2027-07-01T08:00:00.000Z' && K.zuUtc('2027-03-28', '03:00') === '2027-03-28T01:00:00.000Z'
+    && K.zuUtc('2027-10-31', '02:30') === '2027-10-31T01:30:00.000Z');
+  ok('zuUtc: Lücke im März, kaputter Tag, 24:00 und leer ergeben null', K.zuUtc('2027-03-28', '02:30') === null && K.zuUtc('2026-02-31', '10:00') === null
+    && K.zuUtc('2027-01-05', '24:00') === null && K.zuUtc('', '') === null);
+
   console.log('\n' + (fehler ? '❌ ' + fehler + ' von ' + n + ' Prüfungen fehlgeschlagen' : '✅ Alle ' + n + ' Prüfungen grün'));
   process.exit(fehler ? 1 : 0);
 })().catch((e) => { console.log('Absturz:', e && e.stack); process.exit(1); });

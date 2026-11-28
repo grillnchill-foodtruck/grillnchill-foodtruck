@@ -33,6 +33,19 @@
   var tagVon = function (iso) { return TAG.format(new Date(iso)); };
   // Minuten als Stunden:Minuten, 472 -> "7:52"
   var dauerText = function (min) { return Math.floor(min / 60) + ':' + String(min % 60).padStart(2, '0'); };
+  // Tag und Uhrzeit in Berlin als ISO in UTC, wie im Office (functions/_lib/zeit.js berlinZuUtc), ohne die Zeitzone des Geräts.
+  // Sommerzeit: letzter Sonntag im März bis letzter Sonntag im Oktober, je 01:00 UTC. null bei kaputtem Tag oder einer Uhrzeit
+  // in der Lücke der Zeitumstellung (02:30 im März).
+  function letzterSonntag(jahr, monat) { var t = new Date(Date.UTC(jahr, monat + 1, 0, 1)); t.setUTCDate(t.getUTCDate() - t.getUTCDay()); return t.getTime(); }
+  function versatzMin(ms) { var j = new Date(ms).getUTCFullYear(); return ms >= letzterSonntag(j, 2) && ms < letzterSonntag(j, 9) ? 120 : 60; }
+  function zuUtc(tag, hhmm) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(tag || '')) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(hhmm || ''))) return null;
+    var lokal = Date.parse(tag + 'T' + hhmm + ':00.000Z');
+    if (!isFinite(lokal)) return null;
+    var t = lokal - versatzMin(lokal - 3600000) * 60000;
+    var iso = new Date(lokal - versatzMin(t) * 60000).toISOString();
+    return tagVon(iso) === tag && uhrzeit(iso) === hhmm ? iso : null;
+  }
   var gestern = function (heute) { return new Date(Date.parse(heute + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10); };
   // "10:02", "gestern 18:00" oder "Mo., 4.1. 10:02"
   function wann(iso, heute) {
@@ -308,7 +321,8 @@
   }
 
   var api = { SCHLUESSEL: SCHLUESSEL, uuidV4: uuidV4, warteschlange: warteschlange, vorlaeufig: vorlaeufig, knoepfe: knoepfe, standText: standText,
-    vergessenText: vergessenText, bestaetigung: bestaetigung, fehlerText: fehlerText, wartendText: wartendText, uhrzeit: uhrzeit, dauerText: dauerText, tagVon: tagVon };
+    vergessenText: vergessenText, bestaetigung: bestaetigung, fehlerText: fehlerText, wartendText: wartendText, uhrzeit: uhrzeit, dauerText: dauerText, tagVon: tagVon,
+    zuUtc: zuUtc };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else wurzel.GNCZeit = api;
 })(typeof window !== 'undefined' ? window : globalThis);

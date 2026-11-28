@@ -101,3 +101,15 @@ html.native-tabbar .zh{padding-bottom:calc(env(safe-area-inset-bottom) + 110px)}
 .zh-tag .zh-wert{flex:none;text-align:right;font-variant-numeric:tabular-nums}
 .zh-summe{display:flex;justify-content:space-between;gap:1rem;padding-top:.7rem;font-weight:700;font-variant-numeric:tabular-nums}
 .zh-leer{color:var(--muted-foreground);padding:.6rem 0}
+/* ---- Teil 4b-1: Plan, Monat, Korrekturanträge ---- */
+.zh-monat{margin-top:.75rem}
+.zh-tag .zh-korr{margin-top:.45rem;min-height:44px}
+.zh-tag .zh-korr::before{inset:0}
+.zh-status{flex:none;padding:.2rem .6rem;border-radius:999px;background:var(--muted);color:var(--muted-foreground);font-size:.8rem;font-weight:600}
+.zh-status.ok{color:var(--foreground)}
+.zh-antrag{display:flex;flex-direction:column;gap:.9rem;margin-top:.5rem}
+.zh-antrag fieldset{margin:0;padding:0;border:0}
+.zh-antrag legend{margin-bottom:.25rem;font-size:.875rem;font-weight:600}
+.zh-zwei{flex-direction:row;gap:.75rem}
+.zh-zwei span{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.zh-antrag [hidden]{display:none}

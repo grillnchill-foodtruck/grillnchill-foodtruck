@@ -1,7 +1,8 @@
 /* ============================================================================
    zeit-handy.js
    Tab „Zeit“ fürs Team (zeit.html, Route /zeit): eigener Stand, Knöpfe, geplante Schicht heute und die Woche mit
-   Arbeitszeit und Gutschrift je Tag. Anmeldung wie im Admin-Tool (admin-anmeldung.js), gemerkt wird nur der
+   Plan, Arbeitszeit und Gutschrift je Tag, die Monatssumme und Korrekturanträge (Teil 4b-1: „Korrektur beantragen“
+   je Schicht der letzten 14 Tage, Kubi entscheidet im Office). Anmeldung wie im Admin-Tool (admin-anmeldung.js), gemerkt wird nur der
    Sitzungs-Token (sessionStorage gnc_admin_pw, „angemeldet bleiben“ in localStorage gnc_admin_pw_p).
    Server: netlify/functions/zeit.js. Warteschlange und Texte: zeit-kern.js (via 'handy').
    Abgelehnte Stempel (Server sagt nein, Stempel bleibt auf dem Handy) stehen unter „Nicht übertragen“ mit
@@ -52,6 +53,16 @@
     cred: '', person: null, heute: '', offline: '', montag: '', uhr: null,
     vorgang: 0, ladeNr: 0, seq: 0, merk: 0, sperre: 0, phase: '',
     info: '', speicherFehler: false, weg: {}, wocheNr: 0, sitzung: 0, unfrei: false,
+    woche: null, antragNr: 0, monatNr: 0, dlg: null, blatt: null, blattOffen: false,
+  };
+  var ANTRAG_TAGE = 14;
+  var ANTRAG_ART = { ende_fehlt: 'Ende fehlt', uhrzeit: 'Uhrzeit falsch', nicht_meine: 'Nicht meine Schicht' };
+  var STEMPEL_ART = { beginn: 'Beginn', pause_beginn: 'Pause Beginn', pause_ende: 'Pause Ende', ende: 'Ende' };
+  var ANTRAG_FEHLER = {
+    schon_offen: 'Für diesen Stempel wartet schon ein Antrag.', zu_viele: 'Du hast schon 10 offene Anträge. Warte, bis Kubi entschieden hat.',
+    zu_alt: 'Das geht nur für Schichten der letzten 14 Tage. Sprich Kubi direkt an.', schicht_zu: 'Die Schicht hat schon ein Ende. Wähl „Eine Uhrzeit ist falsch“.',
+    stempel_ungueltig: 'Dieser Stempel zählt nicht mehr. Lade die Seite neu.', zukunft: 'Die Uhrzeit muss vor jetzt liegen.',
+    grund: 'Schreib kurz, was passiert ist.', kein_beginn: 'Das geht nur für eine ganze Schicht.', fremder_stempel: 'Das ist nicht dein Stempel.',
   };
 
   function toast(text, art) {
@@ -402,18 +413,153 @@
     if (nr !== st.wocheNr || m !== st.montag || sz !== st.sitzung || !st.cred) return;
     if (r.status === 401) return abmelden(q.wartend().length ? TEXT_NEU_ANMELDEN : 'Bitte melde dich neu an.');
     if (r.status !== 200 || !Array.isArray(r.daten.tage)) { $('zhTage').innerHTML = '<p class="zh-leer">Die Woche ist gerade nicht abrufbar.</p>'; return; }
+    st.woche = r.daten;
+    var tag0 = st.heute || heute();
     var zeilen = [];
     r.daten.tage.forEach(function (t) {
-      (t.schichten || []).forEach(function (s) {
+      var plan = (t.soll || []).map(function (x) { return x.von + ' bis ' + x.bis; }).join(', ');
+      var schichten = t.schichten || [];
+      if (!schichten.length && plan) {
+        zeilen.push('<div class="zh-tag"><span><b>' + esc(kurz(t.tag)) + '</b><small>Plan ' + esc(plan) + (t.tag < tag0 ? ', nicht gestempelt' : '') + '</small></span></div>');
+      }
+      schichten.forEach(function (s, i) {
         var ende = s.ende ? K.uhrzeit(s.ende) : s.vergessen ? 'Ende fehlt' : 'läuft';
-        zeilen.push('<div class="zh-tag"><span><b>' + esc(kurz(t.tag)) + '</b><small>' + esc(K.uhrzeit(s.beginn) + ' bis ' + ende + (s.pause_min ? ', Pause ' + s.pause_min + ' Min' : '')) + '</small></span>'
+        var antrag = t.tag >= plusTage(tag0, -ANTRAG_TAGE)
+          ? '<button type="button" class="zs-pille zh-korr" data-korrektur="' + esc(t.tag + '|' + i) + '">Korrektur beantragen</button>' : '';
+        zeilen.push('<div class="zh-tag"><span><b>' + esc(kurz(t.tag)) + '</b><small>' + esc(K.uhrzeit(s.beginn) + ' bis ' + ende + (s.pause_min ? ', Pause ' + s.pause_min + ' Min' : '')) + '</small>'
+          + (i === 0 && plan ? '<small>Plan ' + esc(plan) + '</small>' : '') + antrag + '</span>'
           + '<span class="zh-wert">' + (s.arbeitszeit_min == null ? '' : esc(K.dauerText(s.arbeitszeit_min))) + (s.gutschrift_min ? '<small>+' + esc(s.gutschrift_min) + ' Min</small>' : '') + '</span></div>');
       });
     });
     var su = r.daten.summe || {};
     $('zhTage').innerHTML = zeilen.length
-      ? zeilen.join('') + '<div class="zh-summe"><span>Woche</span><span>' + esc(K.dauerText(su.arbeitszeit_min || 0)) + ' + ' + esc(su.gutschrift_min || 0) + ' Min = ' + esc(K.dauerText(su.bezahlt_min || 0)) + '</span></div>'
-      : '<p class="zh-leer">In dieser Woche hast du noch nicht gestempelt.</p>';
+      ? zeilen.join('') + '<div class="zh-summe"><span>Woche</span><span>' + (su.soll_min ? 'Plan ' + esc(K.dauerText(su.soll_min)) + ' · ' : '')
+        + esc(K.dauerText(su.arbeitszeit_min || 0)) + ' + ' + esc(su.gutschrift_min || 0) + ' Min = ' + esc(K.dauerText(su.bezahlt_min || 0)) + '</span></div>'
+      : '<p class="zh-leer">In dieser Woche bist du nicht geplant und hast nicht gestempelt.</p>';
+    monatLaden(plusTage(m, 3).slice(0, 7));
+    antraegeLaden();
+  }
+
+  /* ---------------- Monatssumme ---------------- */
+  var MONAT = new Intl.DateTimeFormat('de-DE', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  async function monatLaden(mo) {
+    var nr = ++st.monatNr, sz = st.sitzung;
+    var r = await post({ aktion: 'monat', monat: mo });
+    if (nr !== st.monatNr || sz !== st.sitzung || !st.cred) return;
+    var el = $('zhMonat');
+    if (r.status !== 200 || !r.daten.summe) { el.hidden = true; return; }
+    var su = r.daten.summe;
+    el.innerHTML = '<div class="zh-summe"><span>' + esc(MONAT.format(new Date(mo + '-15T12:00:00Z'))) + '</span><span>' + esc(K.dauerText(su.arbeitszeit_min || 0)) + ' + '
+      + esc(su.gutschrift_min || 0) + ' Min = ' + esc(K.dauerText(su.bezahlt_min || 0)) + '</span></div>'
+      + (su.soll_min ? '<p class="zh-leer">Geplant waren ' + esc(K.dauerText(su.soll_min)) + ' Stunden.</p>' : '');
+    el.hidden = false;
+  }
+
+  /* ---------------- Korrekturanträge ---------------- */
+  async function antraegeLaden() {
+    var nr = ++st.antragNr, sz = st.sitzung;
+    var r = await post({ aktion: 'antraege' });
+    if (nr !== st.antragNr || sz !== st.sitzung || !st.cred) return;
+    var liste = r.status === 200 && Array.isArray(r.daten.antraege) ? r.daten.antraege : [];
+    $('zhAntraegeBereich').hidden = !liste.length;
+    $('zhAntraege').innerHTML = liste.map(function (a) {
+      var was = a.art === 'uhrzeit' ? (STEMPEL_ART[a.stempel && a.stempel.art] || 'Stempel') + ' ' + K.uhrzeit(a.stempel && a.stempel.zeit) + ', richtig ' + K.uhrzeit(a.zeit)
+        : a.art === 'ende_fehlt' ? 'Ende um ' + K.uhrzeit(a.zeit) : 'Schicht ab ' + K.uhrzeit(a.stempel && a.stempel.zeit);
+      var status = a.status === 'offen' ? '<span class="zh-status">wartet auf Kubi</span>'
+        : a.status === 'bestaetigt' ? '<span class="zh-status ok">bestätigt</span>' : '<span class="zh-status">abgelehnt</span>';
+      return '<div class="zh-tag"><span><b>' + esc(kurz(a.tag) + ': ' + ANTRAG_ART[a.art]) + '</b><small>' + esc(was) + '</small>'
+        + (a.antwort ? '<small>Kubi: ' + esc(a.antwort) + '</small>' : '') + '</span>' + status + '</div>';
+    }).join('');
+  }
+
+  // Sheet wie am iPad: <dialog> mit overflow clip, Startfokus aufs Sheet (iOS-Safari), Zurück-Geste schließt
+  function blattBauen() {
+    var d = document.createElement('dialog');
+    d.className = 'zs-dlg';
+    d.setAttribute('aria-labelledby', 'zhAntragTitel');
+    d.innerHTML = '<div class="zs-sheet" tabindex="-1" autofocus><div class="zs-griff" aria-hidden="true"></div>'
+      + '<div class="zs-kopf"><h2 id="zhAntragTitel">Korrektur beantragen</h2><button type="button" class="zs-x" data-zh-zu aria-label="Schließen">'
+      + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div>'
+      + '<div data-zh-inhalt></div></div>';
+    document.body.appendChild(d);
+    d.addEventListener('scroll', function () { if (d.scrollTop || d.scrollLeft) d.scrollTo(0, 0); });
+    d.addEventListener('cancel', function (ev) { ev.preventDefault(); blattZu(); });
+    d.addEventListener('click', function (ev) { if (ev.target === d || ev.target.closest('[data-zh-zu]')) blattZu(); });
+    d.addEventListener('change', function (ev) { if (ev.target.name === 'zhStempel') delete ev.target.form.dataset.geaendert; blattTeile(); });
+    d.addEventListener('submit', antragSenden);
+    st.dlg = d;
+  }
+  addEventListener('popstate', function () { if (st.blattOffen) { st.blattOffen = false; blattSchliessen(); } });
+  function blattZu() { if (st.blattOffen) { st.blattOffen = false; history.back(); } blattSchliessen(); }
+  function blattSchliessen() {
+    if (!st.dlg || !st.dlg.open) return;
+    st.dlg.classList.remove('da');
+    setTimeout(function () { if (st.dlg.open && !st.dlg.classList.contains('da')) st.dlg.close(); }, 320);
+  }
+  function blattTeile() {
+    var f = st.dlg.querySelector('form');
+    var art = f.querySelector('input[name="art"]:checked').value;
+    f.querySelector('[data-teil="stempel"]').hidden = art !== 'uhrzeit';
+    f.querySelector('[data-teil="zeit"]').hidden = art === 'nicht_meine';
+    if (art === 'uhrzeit') {
+      var o = f.zhStempel.selectedOptions[0];
+      if (o && !f.dataset.geaendert) { f.zhTag.value = K.tagVon(o.getAttribute('data-zeit')); f.zhUhr.value = K.uhrzeit(o.getAttribute('data-zeit')); }
+    }
+  }
+  function antragOeffnen(schluesselTag) {
+    var teile = schluesselTag.split('|');
+    var t = st.woche && st.woche.tage.find(function (x) { return x.tag === teile[0]; });
+    var s = t && t.schichten[Number(teile[1])];
+    if (!s) return;
+    if (!st.dlg) blattBauen();
+    var stempel = (s.stempel || []).filter(function (x) { return STEMPEL_ART[x.art] && x.id; });
+    st.blatt = { schicht: s, schluessel: K.uuidV4() };
+    st.dlg.querySelector('[data-zh-inhalt]').innerHTML = '<p class="zs-plan-text">' + esc(kurz(t.tag) + ': ' + K.uhrzeit(s.beginn) + ' bis ' + (s.ende ? K.uhrzeit(s.ende) : 'offen')) + '</p>'
+      + '<form class="zh-antrag" novalidate><fieldset class="feld"><legend>Was stimmt nicht?</legend>'
+      + '<label class="haken"><input type="radio" name="art" value="uhrzeit" checked>Eine Uhrzeit ist falsch</label>'
+      + (s.ende ? '' : '<label class="haken"><input type="radio" name="art" value="ende_fehlt">Das Ende fehlt</label>')
+      + '<label class="haken"><input type="radio" name="art" value="nicht_meine">Das ist nicht meine Schicht</label></fieldset>'
+      + '<div class="feld" data-teil="stempel"><label for="zhStempel">Welcher Stempel</label><select class="eingabe" id="zhStempel" name="zhStempel">'
+      + stempel.map(function (x) { return '<option value="' + esc(x.id) + '" data-zeit="' + esc(x.zeit) + '">' + esc(STEMPEL_ART[x.art] + ' ' + K.uhrzeit(x.zeit)) + '</option>'; }).join('') + '</select></div>'
+      + '<div class="feld zh-zwei" data-teil="zeit"><span><label for="zhTag">Tag</label><input class="eingabe" type="date" id="zhTag" name="zhTag"></span>'
+      + '<span><label for="zhUhr">Richtige Uhrzeit</label><input class="eingabe" type="time" id="zhUhr" name="zhUhr" step="60"></span></div>'
+      + '<div class="feld"><label for="zhGrund">Was ist passiert?</label><input class="eingabe" id="zhGrund" name="zhGrund" maxlength="200" autocomplete="off" placeholder="Ausstempeln vergessen"></div>'
+      + '<p class="feldfehler" id="zhAntragFehler" role="alert" hidden></p>'
+      + '<button type="submit" class="zs-knopf">Antrag senden</button></form>';
+    var f = st.dlg.querySelector('form');
+    f.zhTag.value = t.tag;
+    f.addEventListener('input', function (ev) { if (ev.target === f.zhTag || ev.target === f.zhUhr) f.dataset.geaendert = '1'; });
+    blattTeile();
+    st.dlg.showModal();
+    requestAnimationFrame(function () { st.dlg.classList.add('da'); });
+    history.pushState({ zhAntrag: 1 }, '');
+    st.blattOffen = true;
+  }
+  async function antragSenden(ev) {
+    ev.preventDefault();
+    var f = ev.target, b = st.blatt;
+    if (!b) return;
+    var fehlerZeigen = function (text) { var p = $('zhAntragFehler'); p.textContent = text; p.hidden = false; };
+    var art = f.querySelector('input[name="art"]:checked').value;
+    var grund = f.zhGrund.value.trim();
+    if (!grund) return fehlerZeigen(ANTRAG_FEHLER.grund);
+    var daten = { aktion: 'antrag', schluessel: b.schluessel, art: art, grund: grund,
+      stempel_id: art === 'uhrzeit' ? Number(f.zhStempel.value) : b.schicht.beginn_id };
+    if (art !== 'nicht_meine') {
+      var zeit = K.zuUtc(f.zhTag.value, f.zhUhr.value);
+      if (!zeit) return fehlerZeigen('Bitte Tag und Uhrzeit eintragen. Bei der Zeitumstellung im März fällt eine Stunde aus.');
+      if (Date.parse(zeit) > Date.now()) return fehlerZeigen(ANTRAG_FEHLER.zukunft);
+      daten.zeit = zeit;
+    }
+    var knopf = f.querySelector('[type="submit"]');
+    knopf.disabled = true;
+    var r = await post(daten);
+    knopf.disabled = false;
+    if (r.status === 401) { blattZu(); return abmelden('Bitte melde dich neu an.'); }
+    if (r.status === 200) { blattZu(); toast('Antrag gesendet. Kubi sieht ihn im Office.'); antraegeLaden(); return; }
+    if (r.status === 0 || r.status >= 500) return fehlerZeigen('Keine Verbindung. Der Antrag ist noch nicht gesendet, versuch es gleich noch einmal.');
+    b.schluessel = K.uuidV4();   // abgelehnt: ein neuer Versuch ist ein neuer Antrag
+    fehlerZeigen(ANTRAG_FEHLER[fehlercode(r.daten)] || K.fehlerText(fehlercode(r.daten), r.daten.hint));
   }
 
   /* ---------------- Anmelden und Abmelden ---------------- */
@@ -448,7 +594,10 @@
     if (st.cred) fetch(URL_TEAM, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: st.cred, action: 'abmelden' }) }).catch(function () {});
     try { sessionStorage.removeItem(PW_KEY); window.localStorage.removeItem(PW_KEY + '_p'); } catch (e) {}
     st.cred = ''; st.person = null; st.unfrei = false; st.heute = ''; st.montag = ''; st.info = ''; st.offline = '';
-    st.sitzung++; st.ladeNr++; st.wocheNr++; st.vorgang++;
+    st.sitzung++; st.ladeNr++; st.wocheNr++; st.vorgang++; st.monatNr++; st.antragNr++;
+    st.woche = null; st.blatt = null;
+    if (st.blattOffen) blattZu(); else blattSchliessen();
+    $('zhMonat').hidden = true; $('zhAntraegeBereich').hidden = true;
     Object.keys(st.weg).forEach(function (k) { clearTimeout(st.weg[k]); });
     st.weg = {};
     fertigZu();
@@ -466,6 +615,7 @@
     var v = t.closest('[data-verwerfen]'); if (v) return verwerfenAnstossen(v.getAttribute('data-verwerfen'));
     var w = t.closest('[data-wegzurueck]'); if (w) return verwerfenZurueck(w.getAttribute('data-wegzurueck'));
   });
+  $('zhTage').addEventListener('click', function (ev) { var k = ev.target.closest('[data-korrektur]'); if (k) antragOeffnen(k.getAttribute('data-korrektur')); });
   $('zhVorwoche').addEventListener('click', function () { st.montag = plusTage(st.montag, -7); wocheLaden(); });
   $('zhFolgewoche').addEventListener('click', function () { st.montag = plusTage(st.montag, 7); wocheLaden(); });
   // Nachsenden: wieder online, jede Minute, wenn die Seite wieder sichtbar wird. Ohne Anmeldung nie.
