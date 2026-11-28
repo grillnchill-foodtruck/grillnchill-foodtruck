@@ -13,9 +13,13 @@
  *   POST { aktion:'stand' }                                        → { ok, heute, geraet?, personen:[{ id, name, farbe, schicht, stand }] }
  *   POST { aktion:'stempeln', schluessel, person_id, art, zeit }   → Antwort des Office (200, 409 zustand, 400)
  *   POST { aktion:'zuruecknehmen', schluessel, person_id, bezug_schluessel, zeit }   → 200 oder 409 nicht_zuruecknehmbar
- *   POST { aktion:'woche', montag, person_id? }   nur Handy         → { ok, montag, tage, summe }
+ *   POST { aktion:'woche', montag, person_id? }   nur Handy         → { ok, montag, tage (mit soll, soll_min), summe }
+ *   POST { aktion:'monat', monat }                 nur Handy         → { ok, monat, summe }
+ *   POST { aktion:'antraege' }                     nur Handy         → { ok, antraege }
+ *   POST { aktion:'antrag', schluessel, art, stempel_id, zeit?, grund }   nur Handy → { ok, antrag } oder 4xx des Office
+ *        art: ende_fehlt | uhrzeit (mit zeit) | nicht_meine (ohne zeit). Korrekturanträge, Teil 4b-1.
  *
- * Fehler: 401 unauthorized, 403 keine_person | fremde_person | nur_handy, 404 person_fehlt, 400 eingabe,
+ * Fehler: 401 unauthorized, 403 keine_person | fremde_person | nur_handy, 404 person_fehlt, 400 eingabe | grund,
  *         503 office_weg | speicher_gestoert (Office nicht erreichbar bzw. Geräte-Speicher gestört: das Gerät behält Token und
  *         Stempel und sendet später; ein Speicherfehler ist nie ein 401).
  *
@@ -36,6 +40,8 @@ const D = require('./lib/zeit-dienst');
 const ARTEN = ['beginn', 'pause_beginn', 'pause_ende', 'ende'];
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+const MONAT = /^\d{4}-(0[1-9]|1[0-2])$/;
+const ANTRAG_ARTEN = ['ende_fehlt', 'uhrzeit', 'nicht_meine'];
 
 const json = (statusCode, data) => ({
   statusCode,
@@ -121,6 +127,24 @@ exports.handler = async (event) => {
       if (!eigene) return fehler(403, 'nur_handy');
       if (!D.istMontag(input.montag)) return fehler(400, 'eingabe');
       return weiter(await anOffice({ aktion: 'woche', person_id: eigene.id, montag: input.montag }));
+    }
+
+    // Monatssumme und Korrekturanträge: nur die eigene Person am Handy, nie die Stempeluhr
+    if (aktion === 'monat' || aktion === 'antraege' || aktion === 'antrag') {
+      if (!eigene) return fehler(403, 'nur_handy');
+      if (aktion === 'monat') {
+        if (!MONAT.test(String(input.monat || ''))) return fehler(400, 'eingabe');
+        return weiter(await anOffice({ aktion: 'monat', person_id: eigene.id, monat: input.monat }));
+      }
+      if (aktion === 'antraege') return weiter(await anOffice({ aktion: 'antraege', person_id: eigene.id }));
+      const art = String(input.art || '');
+      if (!ANTRAG_ARTEN.includes(art) || !UUID4.test(String(input.schluessel || '')) || !Number.isInteger(input.stempel_id) || input.stempel_id < 1) return fehler(400, 'eingabe');
+      const grund = String(input.grund == null ? '' : input.grund).replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 200);
+      if (!grund) return fehler(400, 'grund');
+      const zeit = art === 'nicht_meine' ? null : String(input.zeit || '');
+      if (zeit !== null && (!ISO.test(zeit) || !Number.isFinite(Date.parse(zeit)))) return fehler(400, 'eingabe');
+      return weiter(await anOffice({ aktion: 'antrag', schluessel: input.schluessel, person_id: eigene.id, von: D.vonLogin(wer.login), art,
+        stempel_id: input.stempel_id, grund, ...(zeit ? { zeit } : {}) }));
     }
 
     if (aktion !== 'stempeln' && aktion !== 'zuruecknehmen') return fehler(400, 'aktion');

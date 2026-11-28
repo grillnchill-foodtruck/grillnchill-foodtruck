@@ -157,6 +157,34 @@ const jetzt = () => new Date().toISOString();
   a = anfragen[anfragen.length - 1].d;
   ok('Handy: eigene Woche', r.s === 200 && a.aktion === 'woche' && a.person_id === 'p-ali' && a.montag === D.montagVon(heute));
   ok('Handy: Woche nur ab Montag', (await call(zeit, { password: ali, aktion: 'woche', montag: heute === D.montagVon(heute) ? D.plusTage(heute, 1) : heute })).s === 400);
+  /* ---- Monatssumme und Korrekturanträge (Teil 4b-1): nur Handy, nur die eigene Person ---- */
+  r = await call(zeit, { password: ali, aktion: 'monat', monat: heute.slice(0, 7) });
+  a = anfragen[anfragen.length - 1].d;
+  ok('Handy: eigener Monat', r.s === 200 && a.aktion === 'monat' && a.person_id === 'p-ali' && a.monat === heute.slice(0, 7));
+  ok('Handy: Monat im Format JJJJ-MM', (await call(zeit, { password: ali, aktion: 'monat', monat: '2027-13' })).s === 400);
+  r = await call(zeit, { password: ali, aktion: 'antraege' });
+  a = anfragen[anfragen.length - 1].d;
+  ok('Handy: eigene Anträge', r.s === 200 && a.aktion === 'antraege' && a.person_id === 'p-ali' && Object.keys(a).sort().join() === 'aktion,person_id,v');
+  const antrag = { aktion: 'antrag', schluessel: uuid(), art: 'uhrzeit', stempel_id: 7, zeit: jetzt(), grund: '  Truck früher zu\n ' };
+  r = await call(zeit, { password: ali, ...antrag, person_id: 'p-ali', von: 'x', quelle: 'nachtrag' });
+  a = anfragen[anfragen.length - 1].d;
+  ok('Handy: Antrag mit Person und Herkunft vom Server, Grund bereinigt', r.s === 200 && a.aktion === 'antrag' && a.person_id === 'p-ali' && a.von === 't-ali-test'
+    && a.grund === 'Truck früher zu' && a.stempel_id === 7 && a.zeit === antrag.zeit && !('quelle' in a), a);
+  r = await call(zeit, { password: ali, ...antrag, schluessel: uuid(), art: 'nicht_meine', zeit: 'egal' });
+  a = anfragen[anfragen.length - 1].d;
+  ok('Handy: „Nicht meine Schicht“ geht ohne Zeit raus', r.s === 200 && a.art === 'nicht_meine' && !('zeit' in a), a);
+  const vorAntrag = anfragen.length;
+  ok('Handy: Antrag wird geprüft (Art, Schlüssel, Stempel, Zeit, Grund), nichts geht ans Office', (await call(zeit, { password: ali, ...antrag, art: 'feierabend' })).s === 400
+    && (await call(zeit, { password: ali, ...antrag, schluessel: 'x' })).s === 400 && (await call(zeit, { password: ali, ...antrag, stempel_id: '7' })).s === 400
+    && (await call(zeit, { password: ali, ...antrag, zeit: 'gleich' })).s === 400 && (await call(zeit, { password: ali, ...antrag, grund: ' ' })).d.fehler === 'grund'
+    && anfragen.length === vorAntrag);
+  ok('Handy: fremde Person beim Antrag 403', (await call(zeit, { password: ali, ...antrag, person_id: 'p-bea' })).d.fehler === 'fremde_person');
+  ok('iPad: keine Anträge und kein Monat (403 nur_handy)', (await call(zeit, { stempeluhr: uhr.token, ...antrag })).d.fehler === 'nur_handy'
+    && (await call(zeit, { stempeluhr: uhr.token, aktion: 'antraege' })).d.fehler === 'nur_handy' && (await call(zeit, { stempeluhr: uhr.token, aktion: 'monat', monat: '2027-01' })).d.fehler === 'nur_handy');
+  antwort = () => ({ status: 409, body: { ok: false, fehler: 'schon_offen' } });
+  r = await call(zeit, { password: ali, ...antrag, schluessel: uuid() });
+  ok('Office lehnt den Antrag ab: Status und Code gehen unverändert zum Handy', r.s === 409 && r.d.fehler === 'schon_offen');
+  antwort = (d) => ({ status: 200, body: { ok: true, ...(d.aktion === 'stand' ? { personen: d.personen.map((p) => ({ id: p.id, zustand: 'frei' })) } : { stempel: { art: d.art } }) } });
   r = await call(zeit, { password: bea, aktion: 'stand' });
   ok('Handy ohne Zuordnung: 403 keine_person mit Erklärung', r.s === 403 && r.d.fehler === 'keine_person' && /Dienstplan/.test(r.d.hint) && !/[–—]/.test(r.d.hint));
   ok('Kubi (Hauptzugang) hat keine Person: 403', (await call(zeit, { password: kubi, aktion: 'stand' })).d.fehler === 'keine_person');
