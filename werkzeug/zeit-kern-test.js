@@ -483,6 +483,32 @@ const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{
   ok('zuUtc: Lücke im März, kaputter Tag, 24:00 und leer ergeben null', K.zuUtc('2027-03-28', '02:30') === null && K.zuUtc('2026-02-31', '10:00') === null
     && K.zuUtc('2027-01-05', '24:00') === null && K.zuUtc('', '') === null);
 
+  /* ---- Stundenzettel am Handy (Teil 4b-2) --------------------------------- */
+  ok('h100Text: Hundertstel mit Komma, ohne Gleitkomma', K.h100Text(730) === '7,30' && K.h100Text(722) === '7,22' && K.h100Text(5) === '0,05' && K.h100Text(0) === '0,00'
+    && K.h100Text(6250) === '62,50' && K.h100Text(12345) === '123,45');
+  ok('h100Text: kaputte Werte ergeben 0,00', K.h100Text(null) === '0,00' && K.h100Text(-5) === '0,00' && K.h100Text(7.5) === '0,00' && K.h100Text('730') === '0,00');
+  ok('monatName und tagText', K.monatName('2026-12') === 'Dezember' && K.monatName('2027-01') === 'Januar' && K.monatName('2027-13') === '' && K.monatName('kaputt') === ''
+    && K.tagText('2027-01-16') === '16.01.');
+  const dez = { monat: '2026-12', abschluss_id: 7, am: '2027-01-02T09:00:00.000Z', summe: { bezahlt_h100: 6250 }, antwort: null, antrag_bis: '2027-01-16' };
+  const nov = { monat: '2026-11', abschluss_id: 4, am: '2026-12-01T10:00:00.000Z', summe: { bezahlt_h100: 4130 }, antwort: { art: 'stimmt', am: '2026-12-02T09:00:00.000Z' }, antrag_bis: '2026-12-15' };
+  const okt = { monat: '2026-10', abschluss_id: 2, am: '2026-11-02T10:00:00.000Z', summe: { bezahlt_h100: 1000 }, antwort: { art: 'stimmt_nicht', am: '2026-11-03T09:00:00.000Z' }, antrag_bis: '2026-11-16' };
+  let v = K.zettelAnsicht([dez, nov, okt]);
+  ok('zettelAnsicht: neuester Monat ohne Antwort ist die Karte, ältere stehen als Zeile darunter', v.karte === dez
+    && JSON.stringify(v.zeilen.map((z) => z.text)) === '["November: bestätigt am 02.12.","Oktober: gemeldet am 03.11."]' && v.zeilen[0].abschluss_id === 4 && v.zeilen[0].bezahlt_h100 === 4130, v);
+  v = K.zettelAnsicht([{ ...dez, antwort: { art: 'stimmt', am: '2027-01-02T23:30:00.000Z' } }, { ...nov, antwort: null }]);
+  ok('zettelAnsicht: nach der Antwort nur noch Zeilen, Datum in Berliner Zeit, ältere ohne Antwort', v.karte === null
+    && JSON.stringify(v.zeilen.map((z) => z.text)) === '["Dezember: bestätigt am 03.01.","November: nicht beantwortet"]', v);
+  ok('zettelAnsicht: ohne Monate nichts', JSON.stringify(K.zettelAnsicht([])) === '{"karte":null,"zeilen":[]}' && JSON.stringify(K.zettelAnsicht(undefined)) === '{"karte":null,"zeilen":[]}');
+  ok('antragMoeglich: letzte 14 Tage immer, davor nur bis antrag_bis des abgeschlossenen Monats', K.antragMoeglich('2026-12-22', '2027-01-05', []) && !K.antragMoeglich('2026-12-21', '2027-01-05', [])
+    && K.antragMoeglich('2026-12-01', '2027-01-05', [dez]) && K.antragMoeglich('2026-12-01', '2027-01-16', [dez]) && !K.antragMoeglich('2026-12-01', '2027-01-17', [dez])
+    && !K.antragMoeglich('2026-11-30', '2027-01-05', [dez]) && !K.antragMoeglich('2026-12-01', '2027-01-05', [{ ...dez, antrag_bis: null }]) && K.ANTRAG_TAGE === 14);
+  ok('zettelText: Rand und Steuerzeichen weg, Zeilenumbruch bleibt', JSON.stringify(K.zettelText('  Am 4.12. fehlt eine Stunde.\n\u0007Pause stimmt. ')) === '{"text":"Am 4.12. fehlt eine Stunde.\\nPause stimmt.","fehler":null}');
+  ok('zettelText: leer oder über 1000 Zeichen ergibt Fehler text, genau 1000 gehen', K.zettelText(' \n ').fehler === 'text' && K.zettelText(null).fehler === 'text'
+    && K.zettelText('x'.repeat(1001)).fehler === 'text' && K.zettelText('x'.repeat(1000)).fehler === null && K.ANTWORT_MAX === 1000);
+  ok('zettelFehler: eigene Texte für die neuen Codes, ohne Gedankenstrich, sonst der allgemeine Text', ['nicht_aktuell', 'schon_geantwortet', 'text', 'person'].every((c) => {
+    const t = K.zettelFehler(c); return t && t !== K.fehlerText(c) && !/[–—]/.test(t);
+  }) && K.zettelFehler('unbekannt') === K.fehlerText('unbekannt') && K.zettelFehler('too_many_requests') === K.fehlerText('too_many_requests'));
+
   console.log('\n' + (fehler ? '❌ ' + fehler + ' von ' + n + ' Prüfungen fehlgeschlagen' : '✅ Alle ' + n + ' Prüfungen grün'));
   process.exit(fehler ? 1 : 0);
 })().catch((e) => { console.log('Absturz:', e && e.stack); process.exit(1); });

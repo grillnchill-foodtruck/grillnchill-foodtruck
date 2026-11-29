@@ -2,7 +2,7 @@
    zeit.css
    Stempeln am iPad (Sheet im Cockpit, zeit-stempeln.js) und am Handy (zeit.html, zeit-handy.js).
    Nutzt die Farb-Tokens des Cockpits (--card, --muted, --foreground …); zeit.html bringt dieselben mit.
-   UX: Tippflächen ab 44 px (Stempel-Knöpfe 64 px), Rot nur für Fehler, Hinweise in Bernstein.
+   UX: Tippflächen ab 44 px (Stempel-Knöpfe 64 px), Rot nur für Fehler, Hinweise in Bernstein, Rückgängig statt Nachfrage.
    ========================================================================== */
 
 /* ---- Sheet am iPad: <dialog> mit overflow clip, Startfokus aufs Sheet (iOS-Safari) ---- */
@@ -115,3 +115,20 @@ html.native-tabbar .zh{padding-bottom:calc(env(safe-area-inset-bottom) + 110px)}
 .zh-zwei .eingabe{display:block;min-width:0;padding:12px 14px;-webkit-appearance:none;appearance:none}
 .zh-zwei .eingabe::-webkit-date-and-time-value{text-align:left}
 .zh-antrag [hidden]{display:none}
+/* ---- Teil 4b-2: Stundenzettel, „Stimmt nicht“ und Rückgängig ---- */
+#zhZettelBereich{display:grid;gap:.75rem;margin-top:1.5rem}
+.zh-zettel-titel{font-family:var(--font-display);font-weight:400;font-size:1.35rem;line-height:1.15}
+.zh-zettel .zs-plan-text{margin-top:.4rem}
+.zh-zettel-tage{margin-top:.5rem;border-bottom:1px solid var(--border)}
+.zh-zettel .zs-knoepfe{margin-top:1rem}
+.zh-zettel-liste{padding-top:.3rem;padding-bottom:.3rem}
+.zh-antrag textarea.eingabe{min-height:8.5rem;padding:12px 14px;font:inherit;color:inherit;line-height:1.45;resize:vertical}
+.zh-zaehler{color:var(--muted-foreground);font-size:.8125rem;text-align:right;font-variant-numeric:tabular-nums}
+.zh-antrag .zs-hinweis{margin-top:0}
+.zh-rg{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));z-index:51;display:flex;align-items:center;gap:.5rem;width:max-content;max-width:calc(100% - 32px);
+  padding:.25rem .25rem .25rem 1.1rem;border:1px solid var(--border);border-radius:999px;background:var(--muted);font-size:.9375rem;font-weight:600;
+  opacity:0;transform:translate(-50%,12px);transition:opacity .2s,transform .25s var(--ease)}
+.zh-rg.da{opacity:1;transform:translate(-50%,0)}
+.zh-rg button{min-height:44px;padding:0 1rem;border:0;border-radius:999px;background:transparent;color:var(--primary-bright);font:700 .9375rem var(--font-sans);cursor:pointer}
+html.native-tabbar .zh-rg{bottom:calc(96px + env(safe-area-inset-bottom))}
+@media (prefers-reduced-motion:reduce){.zh-rg{transition:none}}

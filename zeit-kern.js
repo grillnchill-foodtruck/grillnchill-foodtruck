@@ -2,7 +2,7 @@
    zeit-kern.js
    Gemeinsamer Kern fürs Stempeln am iPad (cockpit.html mit zeit-stempeln.js) und am Handy (zeit.html mit
    zeit-handy.js): Warteschlange, vorläufiger Stand, Texte und Knöpfe. Ohne DOM, deshalb auch in Node testbar
-   (werkzeug/zeit-kern-test.js). Server: netlify/functions/zeit.js.
+   (werkzeug/zeit-kern-test.js). Server: netlify/functions/zeit.js. Dazu die Hilfen für den Stundenzettel am Handy (Teil 4b-2).
 
    Warteschlange (localStorage gnc_zeit_warteschlange): Jeder Stempel bekommt sofort einen Schlüssel (UUID v4), die
    Gerätezeit und einen Zähler (nr) und wird gleich gesendet. Gesendet wird in der Reihenfolge des Zählers, dann der
@@ -47,6 +47,51 @@
     return tagVon(iso) === tag && uhrzeit(iso) === hhmm ? iso : null;
   }
   var gestern = function (heute) { return new Date(Date.parse(heute + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10); };
+
+  /* ---- Stundenzettel am Handy (Teil 4b-2), Werte aus der Office-Aktion stundenzettel ---- */
+  var ANTRAG_TAGE = 14;     // Korrekturantrag für Schichten der letzten 14 Tage (Office: FRIST_TAGE in antraege.js)
+  var ANTWORT_MAX = 1000;   // „Stimmt nicht“: höchstens so viele Zeichen (Office: ANTWORT_MAX in abschluss.js)
+  var MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  // Hundertstelstunden als Text mit Komma, ohne Gleitkomma: 730 -> "7,30", 5 -> "0,05"
+  function h100Text(h) {
+    var n = typeof h === 'number' && Math.floor(h) === h && h > 0 ? h : 0;
+    return Math.floor(n / 100) + ',' + String(n % 100).padStart(2, '0');
+  }
+  // "2026-12" -> "Dezember"
+  function monatName(monat) { var m = /^\d{4}-(\d{2})$/.exec(String(monat || '')); return (m && MONATE[Number(m[1]) - 1]) || ''; }
+  // "2027-01-16" -> "16.01."
+  var tagText = function (tag) { return String(tag).slice(8, 10) + '.' + String(tag).slice(5, 7) + '.'; };
+  // Was der Tab „Zeit“ zeigt: den neuesten Monat ohne Antwort als ganze Karte, alle übrigen Monate als Zeile.
+  // monate: neuester zuerst. → { karte: Monat | null, zeilen: [{ monat, abschluss_id, text, bezahlt_h100 }] }
+  function zettelAnsicht(monate) {
+    var liste = Array.isArray(monate) ? monate.filter(function (m) { return m && m.monat; }) : [];
+    var karte = liste.length && !liste[0].antwort ? liste[0] : null;
+    var zeilen = liste.filter(function (m) { return m !== karte; }).map(function (m) {
+      var a = m.antwort;
+      var wie = !a ? 'nicht beantwortet' : (a.art === 'stimmt' ? 'bestätigt am ' : 'gemeldet am ') + tagText(tagVon(a.am));
+      return { monat: m.monat, abschluss_id: m.abschluss_id, text: monatName(m.monat) + ': ' + wie, bezahlt_h100: (m.summe && m.summe.bezahlt_h100) || 0 };
+    });
+    return { karte: karte, zeilen: zeilen };
+  }
+  // Korrekturantrag für eine Schicht vom Tag tag? Ja für die letzten 14 Tage, sonst nur, wenn ihr Monat abgeschlossen ist und
+  // antrag_bis (Berliner Tag, 14 Tage nach dem Abschluss) noch nicht vorbei ist. Genau prüft das Office.
+  function antragMoeglich(tag, heute, monate) {
+    var grenze = new Date(Date.parse(heute + 'T12:00:00Z') - ANTRAG_TAGE * 86400000).toISOString().slice(0, 10);
+    if (String(tag) >= grenze) return true;
+    return (monate || []).some(function (m) { return !!m && m.monat === String(tag).slice(0, 7) && !!m.antrag_bis && heute <= m.antrag_bis; });
+  }
+  // Text für „Stimmt nicht“ wie im Office: Steuerzeichen weg (Zeilenumbrüche bleiben), Rand weg, Pflicht, höchstens 1000 Zeichen
+  function zettelText(roh) {
+    var t = String(roh == null ? '' : roh).normalize('NFC').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+    return { text: t, fehler: !t || t.length > ANTWORT_MAX ? 'text' : null };
+  }
+  var ZETTEL_FEHLER = {
+    nicht_aktuell: 'Kubi hat den Monat inzwischen geändert. Du siehst jetzt den aktuellen Stand.',
+    schon_geantwortet: 'Du hast auf diesen Stundenzettel schon geantwortet.',
+    text: 'Schreib kurz, was nicht stimmt. Höchstens 1000 Zeichen.',
+    person: 'Für dich gibt es in diesem Monat keinen Stundenzettel.',
+  };
+  function zettelFehler(code) { return ZETTEL_FEHLER[code] || fehlerText(code); }
   // "10:02", "gestern 18:00" oder "Mo., 4.1. 10:02"
   function wann(iso, heute) {
     var t = tagVon(iso);
@@ -322,7 +367,8 @@
 
   var api = { SCHLUESSEL: SCHLUESSEL, uuidV4: uuidV4, warteschlange: warteschlange, vorlaeufig: vorlaeufig, knoepfe: knoepfe, standText: standText,
     vergessenText: vergessenText, bestaetigung: bestaetigung, fehlerText: fehlerText, wartendText: wartendText, uhrzeit: uhrzeit, dauerText: dauerText, tagVon: tagVon,
-    zuUtc: zuUtc };
+    zuUtc: zuUtc, ANTRAG_TAGE: ANTRAG_TAGE, ANTWORT_MAX: ANTWORT_MAX, h100Text: h100Text, monatName: monatName, tagText: tagText, zettelAnsicht: zettelAnsicht,
+    antragMoeglich: antragMoeglich, zettelText: zettelText, zettelFehler: zettelFehler };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else wurzel.GNCZeit = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -56,6 +56,7 @@
 </head>
 <body>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<div id="zhRg" class="zh-rg" role="status" aria-live="polite" hidden><span id="zhRgText"></span><button type="button" id="zhRgKnopf">Rückgängig</button></div>
 
 <!-- ================= Anmeldung (wie im Admin-Tool, mit Code) ================= -->
 <main id="loginView" class="login" hidden>
@@ -103,6 +104,10 @@
   </div>
 
   <div id="zhWocheBereich" hidden>
+  <div id="zhZettelBereich" hidden>
+    <section class="zh-karte zh-zettel" id="zhZettel" aria-labelledby="zhZettelTitel" hidden></section>
+    <section class="zh-karte zh-zettel-liste" id="zhZettelListe" aria-label="Deine Stundenzettel" hidden></section>
+  </div>
   <div class="zh-wochenwahl">
     <button type="button" class="zh-rund" id="zhVorwoche" aria-label="Vorwoche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
     <h2 id="zhWoche"></h2>
