@@ -122,9 +122,10 @@ h1{font-family:var(--display);font-weight:400;font-size:clamp(1.7rem,6vw,2.5rem)
 .sig-linie::before{content:"\00D7";position:absolute;left:-.1rem;bottom:.15rem;color:var(--muted);font-size:1.1rem;line-height:1}
 .sig.fehler{border-color:var(--err)}
 .sig:focus{outline:2px solid var(--orange);outline-offset:2px}
-.sig-getippt input{width:100%;min-height:52px;padding:.65rem .8rem;border-radius:12px;border:1px solid var(--border-hi);background:rgba(245,233,208,.04);color:inherit;font:italic 1.35rem/1.2 Georgia,'Times New Roman',serif}
-.sig-getippt input:focus{outline:2px solid var(--orange);outline-offset:1px}
-.sig-getippt input[aria-invalid="true"]{border-color:var(--err)}
+/* Name tippen: derselbe Rahmen wie die Zeichenfläche, der Name steht auf der Linie. Beim Umschalten springt nichts. */
+.sig-getippt{display:block;cursor:text}
+.sig-getippt:focus-within{outline:2px solid var(--orange);outline-offset:2px}
+.sig-getippt input{position:absolute;left:7%;right:7%;bottom:calc(27% - .65rem);width:86%;height:2.6rem;padding:0 .2rem 0 1.5rem;border:0;border-radius:0;background:transparent;color:var(--cream);font:italic clamp(1.15rem,4.6vw,1.45rem)/1 Georgia,'Times New Roman',serif;outline:none}
 .sig-knoepfe{margin:.1rem 0 .4rem}
 .sig-datum{margin-left:auto;color:var(--dim);font-size:.88rem;font-variant-numeric:tabular-nums}
 .sig-anzeige{max-width:420px;color:var(--cream);margin:.3rem 0 .4rem}
@@ -478,7 +479,7 @@ function sigHtml() {
   return '<h3 style="font-size:1rem;margin:1rem 0 .3rem">' + h(t('ang.sign_title')) + '</h3>'
     + '<p class="adr-hint">' + h(t(tippen ? 'ang.sign_name' : 'ang.sign_hint')) + '</p>'
     + (tippen
-      ? '<label class="sig-getippt"><input type="text" id="sigName" maxlength="80" autocomplete="off" aria-label="' + h(t('ang.sign_name')) + '" aria-describedby="sigFehler" value="' + h(SIG_GETIPPT) + '" data-on-input="sigNameMerken()"></label>'
+      ? '<label class="sig sig-getippt" id="sigTippFeld"><input type="text" id="sigName" maxlength="80" autocomplete="off" aria-label="' + h(t('ang.sign_name')) + '" aria-describedby="sigFehler" value="' + h(SIG_GETIPPT) + '" data-on-input="sigNameMerken()"><span class="sig-linie" aria-hidden="true"></span></label>'
       : '<div class="sig" id="sigFeld" tabindex="-1"><canvas id="sigCanvas" role="img" aria-label="' + h(t('ang.sign_canvas')) + '" aria-describedby="sigFehler"></canvas><span class="sig-linie" aria-hidden="true"></span></div>')
     + '<div class="reihe sig-knoepfe">'
     + (tippen ? '' : '<button type="button" class="mini" data-on-click="sigLeeren()">' + h(t('ang.sign_clear')) + '</button>')
@@ -490,13 +491,14 @@ function sigFehlerWeg() {
   var fe = document.getElementById('sigFehler'); if (fe) fe.textContent = '';
   var fd = document.getElementById('sigFeld'); if (fd) { fd.classList.remove('fehler'); fd.removeAttribute('aria-describedby'); }
   var n = document.getElementById('sigName'); if (n) n.removeAttribute('aria-invalid');
+  var tf = document.getElementById('sigTippFeld'); if (tf) tf.classList.remove('fehler');
 }
 /* Fehler am Feld: roter Rand, Text per aria-describedby am Feld, Fokus aufs Feld */
 function sigFehlerZeigen(schluessel) {
   var tippen = SIG_GETIPPT !== null;
   var feldEl = document.getElementById(tippen ? 'sigName' : 'sigFeld');
   if (feldEl) {
-    if (tippen) feldEl.setAttribute('aria-invalid', 'true');
+    if (tippen) { feldEl.setAttribute('aria-invalid', 'true'); var tf = document.getElementById('sigTippFeld'); if (tf) tf.classList.add('fehler'); }
     else { feldEl.classList.add('fehler'); feldEl.setAttribute('aria-describedby', 'sigFehler'); }
   }
   document.getElementById('sigFehler').textContent = t(schluessel);
