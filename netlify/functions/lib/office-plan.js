@@ -7,7 +7,9 @@
  * Nach dem Speichern im Dienstplan geht die Woche sofort raus. Ist das Office nicht erreichbar, merkt sich der Shop die Woche im
  * Blob-Store office-lauf (plan-offen:<montag>); der stündliche Lauf office-meldungen schickt offene Wochen nach (älteste zuerst)
  * und löscht den Vermerk bei Erfolg. Einmalig beim ersten Lauf: aktuelle Woche und die vier folgenden vormerken; der Vermerk
- * plan-start kommt erst, wenn mindestens eine Woche angekommen ist, sonst merkt der nächste Lauf die Startwochen neu vor.
+ * plan-start kommt, sobald eine Woche angekommen ist oder der Lauf ohne Office-weg durchlief (alle Wochen abgelehnt), sonst
+ * merkt der nächste Lauf die Startwochen neu vor.
+ * Beim Speichern im Dienstplan wartet Kubi höchstens SPEICHERN_MS (1,5 Sekunden) auf das Office, danach ist die Woche vorgemerkt.
  * Lehnt das Office eine Woche ab (4xx), hilft Wiederholen nicht: Vermerk weg, Grund ins Log. Ausnahme 400 aktion: Das Office
  * kennt plan noch nicht (Teil 4b-1 nicht ausgeliefert), die Woche bleibt für später.
  */
@@ -18,7 +20,8 @@ const D = require('./zeit-dienst');
 const ZEIT = /^([01]\d|2[0-3]):[0-5]\d$/;
 const START_WOCHEN = 5;
 const MAX_NACHSENDEN = 6;
-const ZEITLIMIT_MS = 4000;   // kürzer als beim Stempeln: Kubi wartet beim Speichern, der Lauf hat 30 Sekunden
+const ZEITLIMIT_MS = 4000;   // stündlicher Lauf: kürzer als beim Stempeln, der Lauf hat 30 Sekunden
+const SPEICHERN_MS = 1500;   // Speichern im Dienstplan: Kubi wartet, danach vormerken (Kleinbefund 2 aus 4b-1)
 const OFFEN = 'plan-offen:';
 
 // Woche als Plan fürs Office: Schichten mit gültiger Zeit und bekannter Person, dazu genau diese Personen mit Namen
@@ -38,10 +41,10 @@ function planFuer(montag, personal, plan) {
 }
 
 // Ergebnis 'gesendet', 'spaeter' (Office weg, nochmal versuchen) oder 'abgelehnt' (4xx, nicht wiederholen)
-async function senden(montag, { personal, plan } = {}) {
+async function senden(montag, { personal, plan, zeitlimit = ZEITLIMIT_MS } = {}) {
   const p = personal || await D.lesePersonal();
   const w = plan || await D.lesePlan(montag);
-  const r = await anOffice({ aktion: 'plan', ...planFuer(montag, p, w) }, { zeitlimit: ZEITLIMIT_MS });
+  const r = await anOffice({ aktion: 'plan', ...planFuer(montag, p, w) }, { zeitlimit });
   if (r.status === 200) return 'gesendet';
   if (r.status >= 500) return 'spaeter';
   if (r.status === 400 && r.daten && r.daten.fehler === 'aktion') {
@@ -56,13 +59,13 @@ async function senden(montag, { personal, plan } = {}) {
 async function nachSpeichern(montag, { personal, plan }) {
   const ls = store('office-lauf');
   let e;
-  try { e = await senden(montag, { personal, plan }); } catch (err) { e = 'spaeter'; }
+  try { e = await senden(montag, { personal, plan, zeitlimit: SPEICHERN_MS }); } catch (err) { e = 'spaeter'; }
   if (e === 'spaeter') { await ls.setJSON(OFFEN + montag, { am: new Date().toISOString() }); return 'vorgemerkt'; }
   await ls.delete(OFFEN + montag);   // ein alter Vermerk dieser Woche ist erledigt
   return e;
 }
 
-// Stündlich aus office-meldungen. Bis eine Woche angekommen ist, die Startwochen vormerken, dann offene Wochen senden,
+// Stündlich aus office-meldungen. Bis ein Startlauf durchkommt, die Startwochen vormerken, dann offene Wochen senden,
 // bis das Office weg ist.
 async function nachsenden({ heute = D.berlinTag(Date.now()) } = {}) {
   const ls = store('office-lauf');
@@ -75,16 +78,17 @@ async function nachsenden({ heute = D.berlinTag(Date.now()) } = {}) {
   const offen = (await ls.list({ prefix: OFFEN })).blobs.map((b) => b.key.slice(OFFEN.length)).filter(D.istMontag).sort().slice(0, MAX_NACHSENDEN);
   if (!offen.length) return { gesendet: 0, offen: 0 };
   const personal = await D.lesePersonal();
-  let gesendet = 0, erledigt = 0;
+  let gesendet = 0, erledigt = 0, weg = false;
   for (const montag of offen) {
     const e = await senden(montag, { personal });
-    if (e === 'spaeter') break;   // Office weg: die übrigen Wochen bleiben für die nächste Stunde
+    if (e === 'spaeter') { weg = true; break; }   // Office weg: die übrigen Wochen bleiben für die nächste Stunde
     await ls.delete(OFFEN + montag);
     erledigt++;
     if (e === 'gesendet') gesendet++;
   }
-  if (start && gesendet) await ls.setJSON('plan-start', { am: new Date().toISOString() });
+  // Startlauf erledigt, wenn eine Woche ankam oder das Office jede Woche beantwortet hat (auch nur mit Ablehnungen)
+  if (start && (gesendet || !weg)) await ls.setJSON('plan-start', { am: new Date().toISOString() });
   return { gesendet, offen: offen.length - erledigt };
 }
 
-module.exports = { planFuer, senden, nachSpeichern, nachsenden, ZEITLIMIT_MS };
+module.exports = { planFuer, senden, nachSpeichern, nachsenden, ZEITLIMIT_MS, SPEICHERN_MS };

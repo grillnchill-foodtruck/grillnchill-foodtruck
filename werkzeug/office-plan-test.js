@@ -3,6 +3,7 @@
  * werkzeug/office-plan-test.js
  * Soll-Schichten aus dem Dienstplan ans GNC Office (Zeiterfassung 4b-1): Plan bauen, sofort senden, vormerken wenn das Office
  * weg ist, stündlich nachsenden, Startwochen einmalig, abgelehnte Woche nicht wiederholen, Dienstplan „speichern“ schickt mit.
+ * Teil 4b-2: Startlauf mit lauter Ablehnungen gilt als erledigt, Speichern wartet höchstens 1,5 Sekunden aufs Office.
  *   node werkzeug/office-plan-test.js
  */
 const Module = require('module');
@@ -36,6 +37,9 @@ global.fetch = async (url, o) => {
   anfragen.push({ url, d, sigOk });
   const a = antwort(d);
   if (a.wirft) throw new Error('getaddrinfo ENOTFOUND office.test');
+  // Office antwortet nie: erst das Zeitlimit (AbortSignal) beendet die Anfrage. Der Timer hält Node so lange wach
+  // (AbortSignal.timeout allein hält den Prozess nicht am Leben).
+  if (a.haengt) return new Promise((_, nein) => { const wach = setTimeout(() => {}, 10000); o.signal.addEventListener('abort', () => { clearTimeout(wach); nein(o.signal.reason); }); });
   return { ok: a.status < 400, status: a.status, json: async () => a.body };
 };
 
@@ -110,6 +114,16 @@ const offen = () => [...daten.keys()].filter((k) => k.startsWith('office-lauf|pl
   const gesendet = anfragen.slice(vorher).map((x) => x.d.montag);
   ok('Erster Lauf: aktuelle Woche und die vier folgenden, älteste zuerst', gesendet.join() === '2027-01-04,2027-01-11,2027-01-18,2027-01-25,2027-02-01' && r.gesendet === 5 && r.offen === 0, gesendet);
   ok('Startwochen nur einmal', !!daten.get('office-lauf|plan-start') && (await P.nachsenden({ heute: '2027-01-06' })).gesendet === 0);
+  // Kleinbefund 3 aus 4b-1: Lehnt das Office im Startlauf jede Woche ab (4xx), ist der Start trotzdem erledigt
+  daten.delete('office-lauf|plan-start');
+  antwort = () => ({ status: 400, body: { ok: false, fehler: 'schicht' } });
+  vorher = anfragen.length;
+  r = await P.nachsenden({ heute: '2027-01-06' });
+  ok('Startlauf mit fünf Ablehnungen (4xx): plan-start gesetzt, keine Woche bleibt vorgemerkt',
+    anfragen.length - vorher === 5 && r.gesendet === 0 && r.offen === 0 && !offen().length && !!daten.get('office-lauf|plan-start'), r);
+  vorher = anfragen.length;
+  r = await P.nachsenden({ heute: '2027-01-06' });
+  ok('Nächster Lauf nach den Ablehnungen: keine Wiederholung der Startwochen', anfragen.length === vorher && r.gesendet === 0 && r.offen === 0, r);
   antwort = () => ({ wirft: true });
   await P.nachSpeichern('2027-01-04', { personal, plan });
   await P.nachSpeichern('2027-01-11', { personal, plan });
@@ -129,6 +143,14 @@ const offen = () => [...daten.keys()].filter((k) => k.startsWith('office-lauf|pl
   s = await call(dienstplan, { password: kubi, action: 'speichern', woche: '2027-01-04', schichten: {} });
   ok('Dienstplan speichern, Office weg: trotzdem gespeichert, Woche vorgemerkt', s.s === 200 && s.d.office === 'vorgemerkt' && offen().join() === '2027-01-04'
     && JSON.parse(daten.get('dienstplan|w:2027-01-04')).schichten && Object.keys(JSON.parse(daten.get('dienstplan|w:2027-01-04')).schichten).length === 0);
+  // Kleinbefund 2 aus 4b-1: Kubi wartet beim Speichern höchstens 1,5 Sekunden, danach ist die Woche vorgemerkt
+  antwort = () => ({ haengt: true });
+  const t0 = Date.now();
+  s = await call(dienstplan, { password: kubi, action: 'speichern', woche: '2027-01-11', schichten: {} });
+  const dauer = Date.now() - t0;
+  ok('Dienstplan speichern, Office antwortet nicht: nach 1,5 Sekunden vorgemerkt', s.s === 200 && s.d.office === 'vorgemerkt' && dauer >= 1400 && dauer < 2500
+    && offen().join() === '2027-01-04,2027-01-11', { dauer, office: s.d.office, offen: offen() });
+  ok('Zeitlimits: Speichern 1500 ms, stündlicher Lauf 4000 ms', P.SPEICHERN_MS === 1500 && P.ZEITLIMIT_MS === 4000);
   ok('Jede Anfrage ans Office ist signiert', anfragen.every((x) => x.sigOk));
 
   console.log('\n' + (fehler ? '❌ ' + fehler + ' von ' + n + ' Prüfungen fehlgeschlagen' : '✅ Alle ' + n + ' Prüfungen grün'));

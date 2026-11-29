@@ -18,8 +18,11 @@
  *   POST { aktion:'antraege' }                     nur Handy         → { ok, antraege }
  *   POST { aktion:'antrag', schluessel, art, stempel_id, zeit?, grund }   nur Handy → { ok, antrag } oder 4xx des Office
  *        art: ende_fehlt | uhrzeit (mit zeit) | nicht_meine (ohne zeit). Korrekturanträge, Teil 4b-1.
+ *   POST { aktion:'stundenzettel' }                nur Handy         → { ok, monate } (höchstens drei abgeschlossene Monate, Teil 4b-2)
+ *   POST { aktion:'bestaetigen', schluessel, abschluss_id, art, text? }   nur Handy → { ok, antwort } oder 4xx des Office
+ *        art: stimmt (ohne text) | stimmt_nicht (text Pflicht, höchstens 1000 Zeichen, Zeilenumbrüche bleiben).
  *
- * Fehler: 401 unauthorized, 403 keine_person | fremde_person | nur_handy, 404 person_fehlt, 400 eingabe | grund,
+ * Fehler: 401 unauthorized, 403 keine_person | fremde_person | nur_handy, 404 person_fehlt, 400 eingabe | grund | text,
  *         503 office_weg | speicher_gestoert (Office nicht erreichbar bzw. Geräte-Speicher gestört: das Gerät behält Token und
  *         Stempel und sendet später; ein Speicherfehler ist nie ein 401).
  *
@@ -42,6 +45,8 @@ const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const MONAT = /^\d{4}-(0[1-9]|1[0-2])$/;
 const ANTRAG_ARTEN = ['ende_fehlt', 'uhrzeit', 'nicht_meine'];
+const ANTWORT_ARTEN = ['stimmt', 'stimmt_nicht'];
+const ANTWORT_MAX = 1000;   // wie ANTWORT_MAX im Office (functions/_lib/abschluss.js)
 
 const json = (statusCode, data) => ({
   statusCode,
@@ -145,6 +150,20 @@ exports.handler = async (event) => {
       if (zeit !== null && (!ISO.test(zeit) || !Number.isFinite(Date.parse(zeit)))) return fehler(400, 'eingabe');
       return weiter(await anOffice({ aktion: 'antrag', schluessel: input.schluessel, person_id: eigene.id, von: D.vonLogin(wer.login), art,
         stempel_id: input.stempel_id, grund, ...(zeit ? { zeit } : {}) }));
+    }
+
+    // Stundenzettel abgeschlossener Monate und die Antwort darauf (Teil 4b-2): nur die eigene Person am Handy
+    if (aktion === 'stundenzettel' || aktion === 'bestaetigen') {
+      if (!eigene) return fehler(403, 'nur_handy');
+      if (aktion === 'stundenzettel') return weiter(await anOffice({ aktion: 'stundenzettel', person_id: eigene.id }));
+      const art = String(input.art || '');
+      if (!ANTWORT_ARTEN.includes(art) || !UUID4.test(String(input.schluessel || '')) || !Number.isInteger(input.abschluss_id) || input.abschluss_id < 1) return fehler(400, 'eingabe');
+      // Freitext wie im Office (sauber mit mehrzeilig): Steuerzeichen weg, Zeilenumbrüche und Tabulatoren bleiben
+      const text = art === 'stimmt' ? null
+        : String(input.text == null ? '' : input.text).normalize('NFC').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+      if (text !== null && (!text || text.length > ANTWORT_MAX)) return fehler(400, 'text');
+      return weiter(await anOffice({ aktion: 'bestaetigen', schluessel: input.schluessel, person_id: eigene.id, abschluss_id: input.abschluss_id, art,
+        ...(text !== null ? { text } : {}), geraet: herkunft(wer).geraet }));
     }
 
     if (aktion !== 'stempeln' && aktion !== 'zuruecknehmen') return fehler(400, 'aktion');

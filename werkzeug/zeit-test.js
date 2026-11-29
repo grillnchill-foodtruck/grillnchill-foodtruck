@@ -185,6 +185,37 @@ const jetzt = () => new Date().toISOString();
   r = await call(zeit, { password: ali, ...antrag, schluessel: uuid() });
   ok('Office lehnt den Antrag ab: Status und Code gehen unverändert zum Handy', r.s === 409 && r.d.fehler === 'schon_offen');
   antwort = (d) => ({ status: 200, body: { ok: true, ...(d.aktion === 'stand' ? { personen: d.personen.map((p) => ({ id: p.id, zustand: 'frei' })) } : { stempel: { art: d.art } }) } });
+  /* ---- Stundenzettel und Antwort darauf (Teil 4b-2): nur Handy, nur die eigene Person ---- */
+  r = await call(zeit, { password: ali, aktion: 'stundenzettel' });
+  a = anfragen[anfragen.length - 1].d;
+  ok('Handy: eigener Stundenzettel, nur Aktion und Person gehen raus', r.s === 200 && a.aktion === 'stundenzettel' && a.person_id === 'p-ali' && Object.keys(a).sort().join() === 'aktion,person_id,v', a);
+  let vorZettel = anfragen.length;
+  ok('Handy: fremder Stundenzettel 403, nichts geht ans Office', (await call(zeit, { password: ali, aktion: 'stundenzettel', person_id: 'p-bea' })).d.fehler === 'fremde_person' && anfragen.length === vorZettel);
+  const antwortStimmt = { aktion: 'bestaetigen', schluessel: uuid(), abschluss_id: 3, art: 'stimmt' };
+  r = await call(zeit, { password: ali, ...antwortStimmt, person_id: 'p-ali', text: 'egal', geraet: 'falsch', von: 'x' });
+  a = anfragen[anfragen.length - 1].d;
+  ok('Handy: „Stimmt so“ mit Person und Gerät vom Server, ohne Text', r.s === 200 && a.aktion === 'bestaetigen' && a.person_id === 'p-ali' && a.abschluss_id === 3 && a.art === 'stimmt'
+    && a.schluessel === antwortStimmt.schluessel && a.geraet === 'Handy' && Object.keys(a).sort().join() === 'abschluss_id,aktion,art,geraet,person_id,schluessel,v', a);
+  r = await call(zeit, { password: ali, aktion: 'bestaetigen', schluessel: uuid(), abschluss_id: 3, art: 'stimmt_nicht', text: '  Am 4.12. war ich bis 23 Uhr da.\nPause war kürzer.\u0007 ' });
+  a = anfragen[anfragen.length - 1].d;
+  ok('Handy: „Stimmt nicht“ mit Text, Zeilenumbruch bleibt, Steuerzeichen und Rand weg', r.s === 200 && a.art === 'stimmt_nicht' && a.text === 'Am 4.12. war ich bis 23 Uhr da.\nPause war kürzer.', a);
+  r = await call(zeit, { password: ali, aktion: 'bestaetigen', schluessel: uuid(), abschluss_id: 3, art: 'stimmt_nicht', text: 'ä'.repeat(1000) });
+  ok('Handy: 1000 Zeichen gehen raus', r.s === 200 && anfragen[anfragen.length - 1].d.text.length === 1000);
+  vorZettel = anfragen.length;
+  const nicht = { aktion: 'bestaetigen', schluessel: uuid(), abschluss_id: 3, art: 'stimmt_nicht', text: 'Fehlt eine Schicht' };
+  ok('Handy: Antwort wird geprüft (Art, Schlüssel, Abschluss), nichts geht ans Office', (await call(zeit, { password: ali, ...nicht, art: 'vielleicht' })).d.fehler === 'eingabe'
+    && (await call(zeit, { password: ali, ...nicht, schluessel: 'x' })).s === 400 && (await call(zeit, { password: ali, ...nicht, abschluss_id: '3' })).s === 400
+    && (await call(zeit, { password: ali, ...nicht, abschluss_id: 0 })).s === 400 && anfragen.length === vorZettel);
+  ok('Handy: „Stimmt nicht“ ohne Text oder mit 1001 Zeichen: 400 text, nichts geht ans Office', (await call(zeit, { password: ali, ...nicht, text: ' \n ' })).d.fehler === 'text'
+    && (await call(zeit, { password: ali, ...nicht, text: undefined })).d.fehler === 'text' && (await call(zeit, { password: ali, ...nicht, text: 'x'.repeat(1001) })).d.fehler === 'text'
+    && anfragen.length === vorZettel);
+  ok('Handy: fremde Person bei der Antwort 403', (await call(zeit, { password: ali, ...nicht, person_id: 'p-bea' })).d.fehler === 'fremde_person' && anfragen.length === vorZettel);
+  ok('iPad: kein Stundenzettel und keine Antwort (403 nur_handy)', (await call(zeit, { stempeluhr: uhr.token, aktion: 'stundenzettel' })).d.fehler === 'nur_handy'
+    && (await call(zeit, { stempeluhr: uhr.token, ...nicht })).d.fehler === 'nur_handy' && anfragen.length === vorZettel);
+  antwort = () => ({ status: 409, body: { ok: false, fehler: 'nicht_aktuell' } });
+  r = await call(zeit, { password: ali, ...nicht });
+  ok('Office lehnt die Antwort ab: Status und Code gehen unverändert zum Handy', r.s === 409 && r.d.fehler === 'nicht_aktuell');
+  antwort = (d) => ({ status: 200, body: { ok: true, ...(d.aktion === 'stand' ? { personen: d.personen.map((p) => ({ id: p.id, zustand: 'frei' })) } : { stempel: { art: d.art } }) } });
   r = await call(zeit, { password: bea, aktion: 'stand' });
   ok('Handy ohne Zuordnung: 403 keine_person mit Erklärung', r.s === 403 && r.d.fehler === 'keine_person' && /Dienstplan/.test(r.d.hint) && !/[–—]/.test(r.d.hint));
   ok('Kubi (Hauptzugang) hat keine Person: 403', (await call(zeit, { password: kubi, aktion: 'stand' })).d.fehler === 'keine_person');
