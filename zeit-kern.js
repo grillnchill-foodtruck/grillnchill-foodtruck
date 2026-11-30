@@ -92,6 +92,13 @@
     person: 'Für dich gibt es in diesem Monat keinen Stundenzettel.',
   };
   function zettelFehler(code) { return ZETTEL_FEHLER[code] || fehlerText(code); }
+  // Vermerk an einer Schicht im Stundenzettel. „Dir zugeordnet“ ohne Grund: Er kann der Antragstext einer anderen Person sein.
+  var VERMERK = { nachgetragen: 'Nachgetragen', korrigiert: 'Korrigiert', andere_person: 'Dir zugeordnet' };
+  function vermerkText(v) {
+    var art = v && v.art;
+    var text = VERMERK[art] || 'Geändert';
+    return art !== 'andere_person' && v.grund ? text + ': ' + v.grund : text;
+  }
   // "10:02", "gestern 18:00" oder "Mo., 4.1. 10:02"
   function wann(iso, heute) {
     var t = tagVon(iso);
@@ -368,7 +375,7 @@
   var api = { SCHLUESSEL: SCHLUESSEL, uuidV4: uuidV4, warteschlange: warteschlange, vorlaeufig: vorlaeufig, knoepfe: knoepfe, standText: standText,
     vergessenText: vergessenText, bestaetigung: bestaetigung, fehlerText: fehlerText, wartendText: wartendText, uhrzeit: uhrzeit, dauerText: dauerText, tagVon: tagVon,
     zuUtc: zuUtc, ANTRAG_TAGE: ANTRAG_TAGE, ANTWORT_MAX: ANTWORT_MAX, h100Text: h100Text, monatName: monatName, tagText: tagText, zettelAnsicht: zettelAnsicht,
-    antragMoeglich: antragMoeglich, zettelText: zettelText, zettelFehler: zettelFehler };
+    antragMoeglich: antragMoeglich, zettelText: zettelText, zettelFehler: zettelFehler, vermerkText: vermerkText };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else wurzel.GNCZeit = api;
 })(typeof window !== 'undefined' ? window : globalThis);

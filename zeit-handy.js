@@ -467,7 +467,6 @@
 
   /* ---------------- Stundenzettel (Teil 4b-2) ---------------- */
   var ZETTEL_RG_MS = 5000;
-  var VERMERK = { nachgetragen: 'Nachgetragen', korrigiert: 'Korrigiert', andere_person: 'Dir zugeordnet' };
   var zettelMonat = function (id) { return (st.zettel || []).find(function (x) { return x.abschluss_id === id; }); };
   async function zettelLaden() {
     var nr = ++st.zettelNr, sz = st.sitzung;
@@ -495,7 +494,7 @@
         + '<div class="zh-zettel-tage">' + (m.tage || []).map(function (t) {
           return '<div class="zh-tag"><span><b>' + esc(kurz(t.tag)) + '</b>' + (t.schichten || []).map(function (s) {
             return '<small>' + esc(K.uhrzeit(s.beginn) + ' bis ' + K.uhrzeit(s.ende) + (s.pausen_min ? ', Pause ' + s.pausen_min + ' Min' : '')) + '</small>'
-              + (s.vermerke || []).map(function (x) { return '<small>' + esc((VERMERK[x.art] || 'Geändert') + (x.grund ? ': ' + x.grund : '')) + '</small>'; }).join('');
+              + (s.vermerke || []).map(function (x) { return '<small>' + esc(K.vermerkText(x)) + '</small>'; }).join('');
           }).join('') + '</span><span class="zh-wert">' + esc(K.h100Text(t.bezahlt_h100)) + '</span></div>';
         }).join('') + '</div>'
         + '<div class="zh-summe"><span>Bezahlt im ' + esc(name) + '</span><span>' + esc(K.h100Text(m.summe && m.summe.bezahlt_h100)) + ' Std.</span></div>'

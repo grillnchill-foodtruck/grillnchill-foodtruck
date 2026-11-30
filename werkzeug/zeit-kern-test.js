@@ -509,6 +509,11 @@ const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{
     const t = K.zettelFehler(c); return t && t !== K.fehlerText(c) && !/[–—]/.test(t);
   }) && K.zettelFehler('unbekannt') === K.fehlerText('unbekannt') && K.zettelFehler('too_many_requests') === K.fehlerText('too_many_requests'));
 
+  ok('vermerkText: „Dir zugeordnet“ ohne Grund (er kann der Antragstext einer anderen Person sein), sonst mit Grund', typeof K.vermerkText === 'function'
+    && K.vermerkText({ art: 'andere_person', grund: 'Antrag: War Bea, ich war krank' }) === 'Dir zugeordnet'
+    && K.vermerkText({ art: 'korrigiert', grund: 'Länger da' }) === 'Korrigiert: Länger da' && K.vermerkText({ art: 'nachgetragen', grund: null }) === 'Nachgetragen'
+    && K.vermerkText({ art: 'neu' }) === 'Geändert');
+
   console.log('\n' + (fehler ? '❌ ' + fehler + ' von ' + n + ' Prüfungen fehlgeschlagen' : '✅ Alle ' + n + ' Prüfungen grün'));
   process.exit(fehler ? 1 : 0);
 })().catch((e) => { console.log('Absturz:', e && e.stack); process.exit(1); });
