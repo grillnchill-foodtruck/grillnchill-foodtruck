@@ -2,6 +2,7 @@
 /**
  * werkzeug/office-meldungen-test.js
  * Nächtlicher Lauf fürs GNC Office: sammeln, bauen, senden, merken, Telegram.
+ * Teil Personal: Der stündliche Lauf schickt das Personal des Dienstplans einmal je Lauf ans Office.
  *   node werkzeug/office-meldungen-test.js
  */
 const path = require('path');
@@ -46,7 +47,8 @@ const store = (name) => ({
 const orig = Module._load;
 Module._load = function (r, ...a) { if (r === '@netlify/blobs') return { getStore: (o) => store(typeof o === 'string' ? o : o.name) }; return orig.call(this, r, ...a); };
 const G = 'office-eingang-testgeheimnis-0123456789';
-Object.assign(process.env, { OFFICE_EINGANG_SECRET: G, OFFICE_URL: 'https://office.test', TELEGRAM_BOT_TOKEN: 'tg', TELEGRAM_CHAT_ID: '1' });
+const GZ = 'office-zeit-testgeheimnis-0123456789-abcdef';
+Object.assign(process.env, { OFFICE_EINGANG_SECRET: G, OFFICE_ZEIT_SECRET: GZ, OFFICE_URL: 'https://office.test', TELEGRAM_BOT_TOKEN: 'tg', TELEGRAM_CHAT_ID: '1' });
 delete process.env.NETLIFY_BLOBS_SITE_ID;
 
 const setze = (s, k, v) => DATEN.set(s + '|' + k, JSON.stringify(v));
@@ -86,7 +88,15 @@ const erledigen = (schluessel) => { for (const f of OFFICE.get(schluessel) || []
 // Das Office hat schon eine andere, gebuchte Fassung
 const vorbelegen = (schluessel) => OFFICE.set(schluessel, [{ inhalt: '"ältere Fassung"', status: 'gebucht', fehler: null }]);
 const offenImOffice = () => [...OFFICE.values()].flat().filter((f) => ['fehler', 'abweichend'].includes(f.status)).length;
+// Zeit-Schnittstelle des Office (Personal und Soll-Schichten): prüft die Signatur, merkt sich jede Anfrage
+const ZEIT = [];
+let zeitKaputt = false;
 global.fetch = async (url, opt = {}) => {
+  if (url.startsWith('https://office.test/api/zeit')) {
+    ZEIT.push({ d: JSON.parse(opt.body), sigOk: crypto.createHmac('sha256', GZ).update(opt.headers['x-gnc-zeit'] + '.' + opt.body).digest('base64url') === opt.headers['x-gnc-signatur'] });
+    if (zeitKaputt) throw new Error('getaddrinfo ENOTFOUND office.test');
+    return new Response(JSON.stringify({ ok: true }), { status: 200 });
+  }
   if (url.startsWith('https://office.test/api/eingang')) {
     if (officeKaputt) throw new Error('getaddrinfo ENOTFOUND office.test');
     if (verzoegerung) await warte(verzoegerung);
@@ -115,7 +125,7 @@ const logOrig = console.log;
 console.log = (...a) => { if (typeof a[0] === 'string' && a[0].startsWith('{"lauf":"office-meldungen"')) LOGS.push(JSON.parse(a[0])); else logOrig(...a); };
 
 const F = path.join(__dirname, '..', 'netlify', 'functions');
-const { lauf, nachricht } = require(F + '/office-meldungen.js');
+const { lauf, nachricht, handler } = require(F + '/office-meldungen.js');
 
 let n = 0, fehler = 0;
 const ok = (name, b, info) => { n++; if (!b) fehler++; console.log((b ? '✅ ' : '❌ ') + name + (b || info === undefined ? '' : '   → ' + JSON.stringify(info))); };
@@ -546,6 +556,28 @@ setze('firmen', 'rechnung:f1:2026-12', { invoiceNo: 'GNC-2027-0001', status: 'be
   ok('Messung: Bestellungen und Gutscheine je 75 parallel', GLEICHZEITIG.get('orders') === 75 && GLEICHZEITIG.get('vouchers') === 75, Object.fromEntries(GLEICHZEITIG));
   ok('Messung: alle 2.100 Bestellungen gelesen, Firmen-Rechnungen nicht doppelt', schlimm.g.orders === 2100 && schlimm.m.bestellungen.length === 2100 && schlimm.g.invoices === 1 + 200, schlimm.g);
   ok('Messung: sammeln bleibt weit unter dem Zeitbudget (Alltag unter 5 s, ungünstig unter 8 s)', alltag.ms < 5000 && schlimm.ms < 8000, { alltag: alltag.ms, schlimm: schlimm.ms });
+
+  // ===== Stündlicher Lauf: das Personal des Dienstplans geht einmal je Lauf ans Office (Teil Personal) =====
+  const { berlinTag: tagBerlin } = require(F + '/lib/office-tag.js');
+  setze('office-lauf', 'fertig:' + tagBerlin(new Date()), { am: 'test' });   // Meldungen heute schon erledigt: der Lauf ist kurz
+  setze('dienstplan', 'personal', [{ id: 'p-ali', name: 'Ali', farbe: '#E85A24', login: 'ali-test' }, { id: 'p-bea', name: 'Bea', farbe: '#6DBE45' }]);
+  setze('dienstplan', 'personal-version', 7);
+  setze('team', 'u:ali-test', { name: 'Ali Test', role: 'staff', pwHash: 'x' });
+  let h = await handler();
+  const personalAn = () => ZEIT.filter((x) => x.d.aktion === 'personal');
+  ok('Stündlicher Lauf: Personal einmal ans Office, signiert, vor den Wochen des Dienstplans', h.statusCode === 200 && personalAn().length === 1 && ZEIT[0].d.aktion === 'personal'
+    && ZEIT.slice(1).every((x) => x.d.aktion === 'plan') && ZEIT.every((x) => x.sigOk), ZEIT.map((x) => x.d.aktion));
+  ok('… mit Version und Liste samt Login und Rolle', ZEIT[0].d.v === 1 && ZEIT[0].d.version === 7 && JSON.stringify(ZEIT[0].d.personen) === JSON.stringify([
+    { id: 'p-ali', name: 'Ali', farbe: '#E85A24', login: 'ali-test', rolle: 'staff' }, { id: 'p-bea', name: 'Bea', farbe: '#6DBE45', login: null, rolle: null }]), ZEIT[0].d);
+  const zeitVorher = ZEIT.length;
+  h = await handler();
+  ok('Nächster Lauf: wieder genau einmal das Personal', h.statusCode === 200 && personalAn().length === 2 && ZEIT.length === zeitVorher + 1, ZEIT.slice(zeitVorher).map((x) => x.d.aktion));
+  zeitKaputt = true;
+  setze('office-lauf', 'plan-offen:2027-01-04', { am: 'test' });
+  h = await handler();
+  ok('Office weg: Lauf endet normal, Personal versucht, die vorgemerkte Woche trotzdem versucht und behalten', h.statusCode === 200 && personalAn().length === 3
+    && ZEIT[ZEIT.length - 1].d.aktion === 'plan' && !!lies('office-lauf', 'plan-offen:2027-01-04'), ZEIT.slice(zeitVorher + 1).map((x) => x.d.aktion));
+  zeitKaputt = false;
 
   console.log('\n' + (fehler ? '❌ ' + fehler + ' von ' + n + ' Prüfungen fehlgeschlagen' : '✅ Alle ' + n + ' Prüfungen grün'));
   process.exit(fehler ? 1 : 0);
