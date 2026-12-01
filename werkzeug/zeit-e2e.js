@@ -13,13 +13,14 @@
  * shop_weg, Dienstplan ohne Office ohne Kosten.
  * Die Functions laufen hier im Prozess (Blob-Speicher im Arbeitsspeicher), zeit.js schickt echte, signierte
  * Anfragen an das Office. Für Office → Shop startet der Test einen kleinen Server auf SHOP_URL (Vorgabe
- * http://localhost:8792), der an office-personal.js weiterreicht. Das Office muss dieselbe Adresse als SHOP_URL kennen.
+ * http://127.0.0.1:8792), der an office-personal.js weiterreicht. Das Office muss dieselbe Adresse als SHOP_URL kennen. Der
+ * Server hört nur auf 127.0.0.1 (localhost kann auf ::1 zeigen). SHOP_URL kommt als Binding beim Start, nicht in die .dev.vars:
+ * Dort fände tools/pruefen.mjs den Wert im Plantext und meldete einen FEHLER.
  *
- *   Office (Worktree): grep -q '^SHOP_URL=' .dev.vars || echo 'SHOP_URL=http://localhost:8792' >> .dev.vars
- *                      rm -rf .wrangler-state && npm run db:lokal && npm run dev        (Port 8791)
+ *   Office (Worktree): rm -rf .wrangler-state && npm run db:lokal && npm run dev -- --binding SHOP_URL=http://127.0.0.1:8792   (Port 8791)
  *   V="<Office-Worktree>/.dev.vars"
  *   OFFICE_ZEIT_SECRET="$(sed -n 's/^OFFICE_ZEIT_SECRET=//p' "$V")" OFFICE_TICKET_SECRET="$(sed -n 's/^OFFICE_TICKET_SECRET=//p' "$V")" node werkzeug/zeit-e2e.js
- * Andere Ports: OFFICE_URL=http://localhost:<port> und SHOP_URL=http://localhost:<port> davorsetzen (SHOP_URL wie in der .dev.vars).
+ * Andere Ports: OFFICE_URL=http://localhost:<port> und SHOP_URL=http://127.0.0.1:<port> davorsetzen (SHOP_URL wie beim --binding).
  * Legt je Lauf neue Personen an (e2e-<Zufall>) und nimmt den jüngsten vergangenen Monat, der noch nie abgeschlossen war,
  * lässt sich also wiederholen. Nie gegen ein Live-Office richten: die Adresse ist auf localhost beschränkt.
  */
@@ -31,17 +32,18 @@ const http = require('http');
 if (!process.env.OFFICE_ZEIT_SECRET || !process.env.OFFICE_TICKET_SECRET) { console.log('OFFICE_ZEIT_SECRET oder OFFICE_TICKET_SECRET fehlt (siehe Kopf dieser Datei)'); process.exit(1); }
 const OFFICE = process.env.OFFICE_URL || 'http://localhost:8791';
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(OFFICE)) { console.log('OFFICE_URL muss ein lokales Office sein (localhost)'); process.exit(1); }
-const SHOP = process.env.SHOP_URL || 'http://localhost:8792';
+const SHOP = process.env.SHOP_URL || 'http://127.0.0.1:8792';
 if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(SHOP)) { console.log('SHOP_URL muss localhost mit Port sein'); process.exit(1); }
 const GEHEIMNIS = process.env.OFFICE_ZEIT_SECRET;
 const F = path.join(__dirname, '..', 'netlify', 'functions');
 const daten = new Map();
+const meta = new Map();   // 'store|key' -> Metadaten wie @netlify/blobs ({} ohne)
 const store = (name) => ({
   async get(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
-  async setJSON(k, v) { daten.set(name + '|' + k, JSON.stringify(v)); return { modified: true }; },
-  async getWithMetadata(k, o) { const v = await this.get(k, o); return v === null ? null : { data: v }; },   // ohne ETag, wie lokal
-  async set(k, v) { daten.set(name + '|' + k, String(v)); },
-  async delete(k) { daten.delete(name + '|' + k); },
+  async setJSON(k, v, o) { daten.set(name + '|' + k, JSON.stringify(v)); meta.set(name + '|' + k, (o && o.metadata) || {}); return { modified: true }; },
+  async getWithMetadata(k, o) { const v = await this.get(k, o); return v === null ? null : { data: v, metadata: meta.get(name + '|' + k) || {} }; },   // ohne ETag, wie lokal
+  async set(k, v, o) { daten.set(name + '|' + k, String(v)); meta.set(name + '|' + k, (o && o.metadata) || {}); },
+  async delete(k) { daten.delete(name + '|' + k); meta.delete(name + '|' + k); },
   async list({ prefix } = {}) { return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) }; },
 });
 const orig = Module._resolveFilename;
@@ -291,10 +293,11 @@ const uuid = () => crypto.randomUUID();
   const dp = (sitzung, action, x = {}) => call(dienstplan, { password: sitzung, action, ...x });
   const ohneLohn = (p) => { if (!p) return p; const { lohn, ...rest } = p; return rest; };
   // Das lokale Office kennt aus früheren Läufen höhere Versionen der Liste; der Shop im Arbeitsspeicher beginnt mit der des Office
+  // (die Version steht in den Metadaten der Liste, lib/personal-liste.js)
   r = await office('GET', 'personal');
   const v0 = r.d.version_shop;
   ok('Office: Personal als Inhaber lesen', r.s === 200 && Number.isInteger(v0), r.d);
-  await store('dienstplan').setJSON('personal-version', v0);
+  await store('dienstplan').setJSON('personal', await store('dienstplan').get('personal', { type: 'json' }), { metadata: { version: v0 } });
   r = await dp(kubi, 'lesen', { woche: D.montagVon(heute) });
   const vorher = r.d.personal || [];
   ok('Dienstplan: Admin liest Liste und Version', r.s === 200 && r.d.version === v0 && vorher.length === 5, r.d);

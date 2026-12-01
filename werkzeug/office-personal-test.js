@@ -3,41 +3,64 @@
  * werkzeug/office-personal-test.js
  * Teil Personal: Liste mit Version (lib/personal-liste.js) und das Office ändert das Personal des Dienstplans
  * (office-personal.js): Signatur mit Präfix office-an-shop:, Prüfvektor, lesen, speichern, entfernen, 409 geaendert,
- * Prüfungen, Bremse. Blob-Speicher im Arbeitsspeicher mit ETag wie @netlify/blobs (onlyIfMatch, onlyIfNew).
+ * Prüfungen, Bremse. Blob-Speicher im Arbeitsspeicher mit ETag und Metadaten wie @netlify/blobs (onlyIfMatch, onlyIfNew,
+ * getWithMetadata). Liste und Version stehen in einem Blob: ein Schreibvorgang je Speichern, Probe verlust.js nachgestellt,
+ * bedingtes Schreiben ohne ETag in der Antwort gilt als gescheitert.
  *   node werkzeug/office-personal-test.js
  */
 const Module = require('module');
 const path = require('path');
 const crypto = require('crypto');
+const { isDeepStrictEqual: gleich } = require('util');
 
 const F = path.join(__dirname, '..', 'netlify', 'functions');
 const daten = new Map();
 const marke = new Map();   // Schlüssel -> ETag
+const meta = new Map();    // Schlüssel -> Metadaten ({} ohne, wie @netlify/blobs)
 let etagZaehler = 0;
 const tick = () => new Promise((r) => setImmediate(r));
+// Store dienstplan: jeder Aufruf ins Protokoll; Haken laufen einmal direkt vor bzw. nach dem nächsten Schreiben (anderer Lauf dazwischen)
+const protokoll = [];
+let vorDemSchreiben = null, nachDemSchreiben = null;
+// Wie @netlify/blobs (dist/main.cjs, setJSON): Bedingtes Schreiben meldet jede Antwort außer 412 als geschrieben, ein Serverfehler
+// kommt so als { etag: '', modified: true } an. ohneEtag stellt das nach, geschrieben wird dabei nichts.
+let ohneEtag = false;
+const einmal = async (haken) => { if (haken) await haken(); };
 const store = (name) => ({
-  async get(k, o) { await tick(); const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
+  async get(k, o) {
+    await tick();
+    if (name === 'dienstplan') protokoll.push({ m: 'get', k });
+    const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v);
+  },
   async getWithMetadata(k, o) {
     await tick();
+    if (name === 'dienstplan') protokoll.push({ m: 'getWithMetadata', k });
     const v = daten.get(name + '|' + k);
-    return v === undefined ? null : { data: o && o.type === 'json' ? JSON.parse(v) : v, etag: marke.get(name + '|' + k), metadata: {} };
+    return v === undefined ? null : { data: o && o.type === 'json' ? JSON.parse(v) : v, etag: marke.get(name + '|' + k), metadata: meta.get(name + '|' + k) || {} };
   },
   async setJSON(k, v, o) {
+    const dp = name === 'dienstplan';
+    if (dp) { const h = vorDemSchreiben; vorDemSchreiben = null; await einmal(h); }
     await tick();
+    if (dp) protokoll.push({ m: 'setJSON', k, o: o === undefined ? o : JSON.parse(JSON.stringify(o)) });
     const key = name + '|' + k;
+    if (dp && ohneEtag && o && (o.onlyIfNew || o.onlyIfMatch)) return { etag: '', modified: true };
     if (o && ((o.onlyIfNew && daten.has(key)) || (o.onlyIfMatch && marke.get(key) !== o.onlyIfMatch))) return { modified: false };
     daten.set(key, JSON.stringify(v));
+    meta.set(key, (o && o.metadata) || {});
     marke.set(key, '"e' + (++etagZaehler) + '"');
+    if (dp) { const h = nachDemSchreiben; nachDemSchreiben = null; await einmal(h); }
     return { modified: true, etag: marke.get(key) };
   },
-  async delete(k) { daten.delete(name + '|' + k); marke.delete(name + '|' + k); },
+  async delete(k) { daten.delete(name + '|' + k); marke.delete(name + '|' + k); meta.delete(name + '|' + k); },
   async list({ prefix } = {}) { return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) }; },
 });
 const orig = Module._resolveFilename;
 Module._resolveFilename = function (r, ...a) { if (r === '@netlify/blobs') return '@netlify/blobs'; return orig.call(this, r, ...a); };
 require.cache['@netlify/blobs'] = { id: '@netlify/blobs', exports: { getStore: (o) => store(typeof o === 'string' ? o : o.name) }, loaded: true };
 const G = 'office-zeit-testgeheimnis-0123456789-abcdef';
-Object.assign(process.env, { OFFICE_ZEIT_SECRET: G });
+// Nie das echte Office: abgleichSenden geht im Test an office.test, fetch ist dort ersetzt
+Object.assign(process.env, { OFFICE_ZEIT_SECRET: G, OFFICE_URL: 'https://office.test' });
 delete process.env.NETLIFY_BLOBS_SITE_ID;
 console.error = () => {};
 console.warn = () => {};
@@ -48,8 +71,10 @@ const { signieren } = require(F + '/lib/office-meldung.js');
 
 let n = 0, fehler = 0;
 const ok = (name, b, info) => { n++; if (!b) fehler++; console.log((b ? '✅ ' : '❌ ') + name + (b || info === undefined ? '' : '   → ' + JSON.stringify(info))); };
-const setze = (s, k, v) => { daten.set(s + '|' + k, JSON.stringify(v)); marke.set(s + '|' + k, '"e' + (++etagZaehler) + '"'); };
+const setze = (s, k, v, m) => { daten.set(s + '|' + k, JSON.stringify(v)); marke.set(s + '|' + k, '"e' + (++etagZaehler) + '"'); meta.set(s + '|' + k, m || {}); };
 const lies = (s, k) => { const v = daten.get(s + '|' + k); return v === undefined ? null : JSON.parse(v); };
+const metaVon = (s, k) => meta.get(s + '|' + k);
+const geschrieben = () => protokoll.filter((x) => x.m === 'setJSON');
 
 // Signatur Office → Shop nach der Regel aus den Schnittstellen, unabhängig vom Shop-Code berechnet
 const jetztSek = () => Math.floor(Date.now() / 1000);
@@ -82,24 +107,96 @@ const call = (daten, o = {}) => { const k = JSON.stringify(daten); return roh(k,
     && OP.signaturPruefen(V.geheimnis, V.zeit, V.koerper, V.signatur, 1799053501) === 'zeit' && OP.signaturPruefen(V.geheimnis, V.zeit, V.koerper, V.signatur, 1799052899) === 'zeit');
   ok('Prüfvektor: ein Zeichen im Körper anders, schon falsch', OP.signaturPruefen(V.geheimnis, V.zeit, V.koerper.replace('Anna', 'Anne'), V.signatur, 1799053200) === 'signatur');
 
-  /* ---- Liste mit Version (lib/personal-liste.js) ---- */
+  /* ---- Liste mit Version (lib/personal-liste.js): Liste und Version in einem Blob ---- */
   const s = store('dienstplan');
   let l = await PL.listeLesen(s);
   ok('Leerer Speicher: Liste leer, Version 0', JSON.stringify(l) === '{"personal":[],"version":0}', l);
+  protokoll.length = 0;
   let w = await PL.listeSchreiben(s, [{ id: 'p-ali', name: 'Ali', farbe: '#E85A24' }], 0);
-  ok('Erstes Speichern legt die Version an (1)', w.ok && w.version === 1 && lies('dienstplan', 'personal-version') === 1 && lies('dienstplan', 'personal')[0].id === 'p-ali', w);
+  ok('Erstes Speichern: ein Schreibvorgang (onlyIfNew), Version 1 in den Metadaten der Liste, kein Blob personal-version',
+    w.ok && w.version === 1 && gleich(geschrieben(), [{ m: 'setJSON', k: 'personal', o: { metadata: { version: 1 }, onlyIfNew: true } }])
+    && lies('dienstplan', 'personal')[0].id === 'p-ali' && gleich(metaVon('dienstplan', 'personal'), { version: 1 }) && !daten.has('dienstplan|personal-version'), { w, protokoll });
+  protokoll.length = 0;
   w = await PL.listeSchreiben(s, [], 0);
   ok('Veraltete Version: geaendert mit aktueller Liste und Version, nichts geschrieben',
-    !w.ok && w.fehler === 'geaendert' && w.version === 1 && w.personal.length === 1 && lies('dienstplan', 'personal').length === 1, w);
+    !w.ok && w.fehler === 'geaendert' && w.version === 1 && w.personal.length === 1 && lies('dienstplan', 'personal').length === 1 && !geschrieben().length, w);
+  const e1 = marke.get('dienstplan|personal');
+  protokoll.length = 0;
   const [a, b] = await Promise.all([PL.listeSchreiben(s, [{ id: 'p-a', name: 'A', farbe: '#000000' }], 1), PL.listeSchreiben(s, [{ id: 'p-b', name: 'B', farbe: '#000000' }], 1)]);
-  ok('Zwei gleichzeitig mit derselben Version: genau einer kommt durch, der andere bekommt dessen Liste',
-    [a, b].filter((x) => x.ok).length === 1 && [a, b].find((x) => !x.ok).fehler === 'geaendert' && lies('dienstplan', 'personal-version') === 2
-    && [a, b].find((x) => !x.ok).personal[0].id === lies('dienstplan', 'personal')[0].id, { a, b });
-  // Ein anderer Lauf schreibt die Liste genau zwischen Version und Liste: die Liste wird nicht überschrieben
-  const fremd = [{ id: 'p-x', name: 'Fremd', farbe: '#111111' }];
-  const dazwischen = { ...s, async setJSON(k, v, o) { const r = await s.setJSON(k, v, o); if (k === PL.VERSION_KEY) setze('dienstplan', 'personal', fremd); return r; } };
-  w = await PL.listeSchreiben(dazwischen, [{ id: 'p-y', name: 'Meins', farbe: '#222222' }], 2);
-  ok('Liste zwischendurch geändert: geaendert, die andere Liste bleibt', !w.ok && w.fehler === 'geaendert' && w.personal[0].id === 'p-x' && lies('dienstplan', 'personal')[0].id === 'p-x' && w.version === 3, w);
+  const sieger = [a, b].find((x) => x.ok) || {}, verlierer = [a, b].find((x) => !x.ok) || {};
+  ok('Zwei Speichervorgänge auf demselben Stand: genau einer kommt durch, der andere bekommt geaendert mit Liste und Version des ersten',
+    [a, b].filter((x) => x.ok).length === 1 && sieger.version === 2 && verlierer.fehler === 'geaendert' && verlierer.version === 2
+    && gleich(verlierer.personal, lies('dienstplan', 'personal')) && gleich(metaVon('dienstplan', 'personal'), { version: 2 }), { a, b });
+  ok('… jeder mit genau einem Schreibvorgang, bedingt auf den ETag seiner Lesung', gleich(geschrieben().map((x) => x.o),
+    [{ metadata: { version: 2 }, onlyIfMatch: e1 }, { metadata: { version: 2 }, onlyIfMatch: e1 }]), protokoll);
+  protokoll.length = 0;
+  l = await PL.listeLesen(s);
+  ok('listeLesen: Liste und Version aus einem einzigen Lesevorgang des Blobs personal', gleich(l, { personal: lies('dienstplan', 'personal'), version: 2 })
+    && gleich(protokoll, [{ m: 'getWithMetadata', k: 'personal' }]), { l, protokoll });
+
+  // Probe verlust.js nachgestellt: Lauf A liest, während Lauf B speichert (früher zwischen Version und Liste von B)
+  const basis = lies('dienstplan', 'personal');
+  const vonB = [...basis, { id: 'p-b2', name: 'Bea (von B)', farbe: '#111111' }];
+  let aVorher = null, aNachher = null;
+  vorDemSchreiben = async () => { aVorher = await PL.listeLesen(s); };
+  nachDemSchreiben = async () => { aNachher = await PL.listeLesen(s); };
+  w = await PL.listeSchreiben(s, vonB, 2);
+  vorDemSchreiben = nachDemSchreiben = null;
+  ok('Probe verlust.js: wer während eines Speicherns liest, bekommt ein zusammengehöriges Paar (davor alt, danach neu)', w.ok && w.version === 3
+    && gleich(aVorher, { personal: basis, version: 2 }) && gleich(aNachher, { personal: vonB, version: 3 }), { w, aVorher, aNachher });
+  w = await PL.listeSchreiben(s, [...((aNachher && aNachher.personal) || []), { id: 'p-c', name: 'Can (von A)', farbe: '#222222' }], aNachher && aNachher.version);
+  ok('… A speichert auf dem Stand danach: die Änderung von B bleibt erhalten', w.ok && w.version === 4
+    && gleich(lies('dienstplan', 'personal').map((x) => x.id), [...vonB.map((x) => x.id), 'p-c']), { w, liste: lies('dienstplan', 'personal') });
+  w = await PL.listeSchreiben(s, [...((aVorher && aVorher.personal) || []), { id: 'p-d', name: 'Dan (von A)', farbe: '#333333' }], aVorher && aVorher.version);
+  ok('… A speichert auf dem Stand davor: geaendert mit dem aktuellen Stand, nichts überschrieben', !w.ok && w.fehler === 'geaendert' && w.version === 4
+    && gleich(w.personal, lies('dienstplan', 'personal')) && gleich(lies('dienstplan', 'personal').map((x) => x.id), [...vonB.map((x) => x.id), 'p-c']), w);
+
+  // Lokaler Speicher (netlify dev) liefert beim Lesen keinen ETag
+  const lokal = { ...s, async getWithMetadata(k, o) { const x = await s.getWithMetadata(k, o); return x && { data: x.data, metadata: x.metadata }; } };
+  protokoll.length = 0;
+  w = await PL.listeSchreiben(lokal, lies('dienstplan', 'personal'), 4);
+  ok('Ohne ETag (lokaler Speicher): ein Schreibvorgang ohne Bedingung, Version 5 in den Metadaten', w.ok && w.version === 5
+    && gleich(geschrieben().map((x) => x.o), [{ metadata: { version: 5 } }]) && gleich(metaVon('dienstplan', 'personal'), { version: 5 }), { w, protokoll });
+
+  // Altbestand: Live steht die Liste ohne Metadaten im Store (Task 6 war nie live)
+  setze('dienstplan', 'personal', [{ id: 'p-alt', name: 'Alt', farbe: '#4FA3D1' }]);
+  setze('dienstplan', 'personal-version', 7);
+  l = await PL.listeLesen(s);
+  const alt = [{ id: 'p-alt', name: 'Alt', farbe: '#4FA3D1' }];
+  ok('Altbestand ohne Metadaten: Version 0, ein übrig gebliebener Blob personal-version zählt nicht', gleich(l, { personal: alt, version: 0 }), l);
+  const eAlt = marke.get('dienstplan|personal');
+  protokoll.length = 0;
+  w = await PL.listeSchreiben(s, [...alt, { id: 'p-neu', name: 'Neu', farbe: '#000000' }], 0);
+  ok('… erstes Speichern darauf: bedingt auf den ETag, Version 1 in den Metadaten', w.ok && w.version === 1
+    && gleich(geschrieben().map((x) => x.o), [{ metadata: { version: 1 }, onlyIfMatch: eAlt }]) && gleich(metaVon('dienstplan', 'personal'), { version: 1 }), { w, protokoll });
+  ok('Metadaten ohne gültige Version (Text, negativ, Bruch) zählen wie Altbestand: Version 0', await (async () => {
+    const v = [];
+    for (const version of ['3', -1, 1.5]) { setze('dienstplan', 'personal', alt, { version }); v.push((await PL.listeLesen(s)).version); }
+    return gleich(v, [0, 0, 0]);
+  })());
+  setze('dienstplan', 'personal', [null, { id: 'p-a', name: 'A', farbe: '#000000' }, 'Text', 7, ['p-x'], { id: 'p-b', name: 'B', farbe: '#000000' }], { version: 3 });
+  l = await PL.listeLesen(s);
+  ok('listeLesen: Einträge, die keine Objekte sind, fallen weg', gleich(l, { personal: [{ id: 'p-a', name: 'A', farbe: '#000000' }, { id: 'p-b', name: 'B', farbe: '#000000' }], version: 3 }), l);
+
+  // Befund M1: Ein Serverfehler beim bedingten Schreiben kommt als { etag: '', modified: true } an und darf nicht als gespeichert gelten
+  const vorM1 = daten.get('dienstplan|personal');
+  let wurf = null;
+  ohneEtag = true;
+  try { w = await PL.listeSchreiben(s, [], 3); } catch (e) { wurf = e; }
+  ohneEtag = false;
+  ok('Bedingter Schreibvorgang ohne etag im Ergebnis: Ausnahme statt ok, nichts geändert', wurf instanceof Error && daten.get('dienstplan|personal') === vorM1
+    && gleich(metaVon('dienstplan', 'personal'), { version: 3 }), wurf ? wurf.message : w);
+
+  // Befund M2: abgleichSenden ohne drittes Argument (Zeitlimit wie anOffice)
+  const fetchVorher = global.fetch;
+  const anOffice = [];
+  global.fetch = async (url, o) => { anOffice.push({ url, d: JSON.parse(o.body), signal: !!o.signal }); return { ok: true, status: 200, json: async () => ({ ok: true, version: 3 }) }; };
+  let st = null;
+  wurf = null;
+  try { st = await PL.abgleichSenden(s, store('team')); } catch (e) { wurf = e; }
+  global.fetch = fetchVorher;
+  ok('abgleichSenden ohne drittes Argument wirft nicht und schickt die Liste mit Zeitlimit', wurf === null && st === 200 && anOffice.length === 1
+    && anOffice[0].url === 'https://office.test/api/zeit' && anOffice[0].d.aktion === 'personal' && anOffice[0].d.version === 3 && anOffice[0].signal, { st, wurf: wurf && wurf.message, anOffice });
 
   const ber = PL.bereinigen([{ id: 'p-ali', name: '  Ali <b>  ', farbe: '#E85A24', login: ' ali-test ' }, { name: 'Neu', farbe: '#6dbe45' }, { id: 'p-ali', name: 'Doppelt', farbe: '#000000' },
     null, { id: 'x'.repeat(13), name: 'Lang', farbe: '#000000' }, { id: 'a\u0007b', name: 'Steuer\u0007zeichen', farbe: '#000000' }]);
@@ -117,12 +214,12 @@ const call = (daten, o = {}) => { const k = JSON.stringify(daten); return roh(k,
 
   /* ---- Office → Shop (office-personal.js) ---- */
   daten.clear();
+  meta.clear();
   setze('team', 'u:ali-test', { name: 'Ali Test', role: 'staff', pwHash: 'x' });
   setze('team', 'u:bea-test', { name: 'Bea Test', role: 'admin', pwHash: 'x' });
   setze('team', 'u:cem-test', { name: 'Cem Test', pwHash: 'x' });
-  setze('dienstplan', 'personal', [{ id: 'p-ali', name: 'Ali', farbe: '#E85A24', login: 'ali-test' }, { id: 'p-bea', name: 'Bea', farbe: '#6DBE45' }, { id: 'p-alt', name: 'Alt', farbe: '#4FA3D1', login: 'geloescht' }]);
-  setze('dienstplan', 'personal-version', 5);
-  const vorher = () => daten.get('dienstplan|personal') + '|' + daten.get('dienstplan|personal-version');
+  setze('dienstplan', 'personal', [{ id: 'p-ali', name: 'Ali', farbe: '#E85A24', login: 'ali-test' }, { id: 'p-bea', name: 'Bea', farbe: '#6DBE45' }, { id: 'p-alt', name: 'Alt', farbe: '#4FA3D1', login: 'geloescht' }], { version: 5 });
+  const vorher = () => daten.get('dienstplan|personal') + '|' + JSON.stringify(metaVon('dienstplan', 'personal'));
 
   let r = await call({ v: 1, aktion: 'lesen' });
   ok('lesen: Version, Liste mit Login und Rolle (null ohne Zugang), Zugänge mit Rolle nach Namen',
@@ -165,7 +262,7 @@ const call = (daten, o = {}) => { const k = JSON.stringify(daten); return roh(k,
   const anna = r.d.person_id;
   ok('speichern ohne id: neue Person am Ende, neue id, Version 6, Antwort mit Liste und Zugängen',
     r.s === 200 && r.d.ok && r.d.version === 6 && /^[a-z0-9]{1,6}$/.test(anna) && r.d.personal.length === 4 && r.d.personal[3].id === anna && r.d.personal[3].rolle === 'staff'
-    && lies('dienstplan', 'personal-version') === 6 && lies('dienstplan', 'personal')[3].login === 'cem-test' && Array.isArray(r.d.logins) && r.d.logins.length === 3, r.d);
+    && gleich(metaVon('dienstplan', 'personal'), { version: 6 }) && lies('dienstplan', 'personal')[3].login === 'cem-test' && Array.isArray(r.d.logins) && r.d.logins.length === 3, r.d);
   r = await call({ v: 1, aktion: 'speichern', version: 6, person: { id: 'p-ali', name: 'Ali Kaya', farbe: '#FFB020', login: null } });
   ok('speichern mit id: Name, Farbe und Login an derselben Stelle geändert, Login weg', r.s === 200 && r.d.version === 7 && r.d.person_id === 'p-ali'
     && JSON.stringify(lies('dienstplan', 'personal')[0]) === '{"id":"p-ali","name":"Ali Kaya","farbe":"#FFB020"}' && r.d.personal[0].login === null, r.d);
@@ -195,10 +292,34 @@ const call = (daten, o = {}) => { const k = JSON.stringify(daten); return roh(k,
   r = await call({ v: 1, aktion: 'speichern', version: 9, person: { id: 'p-alt', name: 'Alt', farbe: '#4FA3D1', login: null } });
   ok('speichern mit id, die nicht in der Liste steht: die Person kommt mit derselben id zurück', r.s === 200 && r.d.version === 10 && r.d.person_id === 'p-alt'
     && lies('dienstplan', 'personal').map((x) => x.id).join() === ['p-ali', 'p-bea', anna, 'p-alt'].join(), lies('dienstplan', 'personal'));
-  setze('dienstplan', 'personal', Array.from({ length: 30 }, (_, i) => ({ id: 'v' + i, name: 'P' + i, farbe: '#000000' })));
+  setze('dienstplan', 'personal', Array.from({ length: 30 }, (_, i) => ({ id: 'v' + i, name: 'P' + i, farbe: '#000000' })), { version: 10 });
   r = await call({ v: 1, aktion: 'speichern', version: 10, person: { name: 'Nummer 31', farbe: '#000000' } });
   ok('Liste voll (30 Personen): neue Person 400 personal, Änderung einer vorhandenen geht', r.s === 400 && r.d.fehler === 'personal'
     && (await call({ v: 1, aktion: 'speichern', version: 10, person: { id: 'v0', name: 'Neu', farbe: '#000000' } })).d.version === 11);
+
+  // Probe verlust.js mit der Function: Das Office hat Version 11 gelesen, der Dienstplan speichert direkt vor dem Schreiben des Office
+  vorDemSchreiben = async () => {
+    const x = await PL.listeLesen(store('dienstplan'));
+    await PL.listeSchreiben(store('dienstplan'), x.personal.map((p) => (p.id === 'v1' ? { ...p, name: 'Vom Dienstplan' } : p)), x.version);
+  };
+  r = await call({ v: 1, aktion: 'speichern', version: 11, person: { id: 'v2', name: 'Vom Office', farbe: '#000000' } });
+  vorDemSchreiben = null;
+  ok('Dienstplan speichert, während das Office speichert: 409 geaendert mit der Liste des Dienstplans, seine Änderung bleibt', r.s === 409 && r.d.fehler === 'geaendert'
+    && r.d.version === 12 && r.d.personal[1].name === 'Vom Dienstplan' && r.d.personal[2].name === 'P2' && lies('dienstplan', 'personal')[1].name === 'Vom Dienstplan'
+    && lies('dienstplan', 'personal')[2].name === 'P2' && gleich(metaVon('dienstplan', 'personal'), { version: 12 }), r.d);
+  r = await call({ v: 1, aktion: 'speichern', version: 12, person: { id: 'v2', name: 'Vom Office', farbe: '#000000' } });
+  ok('… das Office noch einmal mit Version 12: beide Änderungen stehen in der Liste', r.s === 200 && r.d.version === 13
+    && lies('dienstplan', 'personal')[1].name === 'Vom Dienstplan' && lies('dienstplan', 'personal')[2].name === 'Vom Office', r.d);
+  stand = vorher();
+  ohneEtag = true;
+  r = await call({ v: 1, aktion: 'speichern', version: 13, person: { id: 'v3', name: 'Ohne Bestätigung', farbe: '#000000' } });
+  ohneEtag = false;
+  ok('Schreiben ohne etag in der Antwort (Serverfehler, den @netlify/blobs als geschrieben meldet): 503 speicher_gestoert, nichts geändert',
+    r.s === 503 && r.d.fehler === 'speicher_gestoert' && vorher() === stand, r);
+  setze('dienstplan', 'personal', [null, { id: 'p-ok', name: 'Ok', farbe: '#000000' }, 'Text', 7, ['p-x']], { version: 20 });
+  r = await call({ v: 1, aktion: 'lesen' });
+  ok('Einträge, die keine Objekte sind, fallen beim Lesen weg: lesen 200 mit dem Rest', r.s === 200 && r.d.version === 20
+    && gleich(r.d.personal, [{ id: 'p-ok', name: 'Ok', farbe: '#000000', login: null, rolle: null }]), r.d);
 
   // Einrichtung, Speicher, Bremse
   delete process.env.OFFICE_ZEIT_SECRET;

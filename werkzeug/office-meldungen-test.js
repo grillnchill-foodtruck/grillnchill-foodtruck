@@ -9,6 +9,7 @@ const path = require('path');
 const Module = require('module');
 const crypto = require('crypto');
 const DATEN = new Map();
+const META = new Map();      // 'store|key' -> Metadaten wie @netlify/blobs ({} ohne); einen ETag gibt es hier nicht
 const GELESEN = new Map();   // Store -> Zahl der get-Aufrufe
 const GELESEN_KEYS = new Set();   // 'store|key' aller get-Aufrufe
 let listeWirft = null;           // Store, dessen list() wirft
@@ -29,15 +30,16 @@ const store = (name) => ({
       const v = DATEN.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v);
     } finally { laufend.set(name, laufend.get(name) - 1); }
   },
+  async getWithMetadata(k, o) { const data = await this.get(k, o); return data === null ? null : { data, metadata: META.get(name + '|' + k) || {} }; },
   async setJSON(k, v, o) {
     if (name === 'office-lauf' && k.startsWith('gesendet:')) {
       schreibenJetzt++; schreibenMax = Math.max(schreibenMax, schreibenJetzt);
       await new Promise((r) => setImmediate(r));
       schreibenJetzt--;
     }
-    const key = name + '|' + k; if (o && o.onlyIfNew && DATEN.has(key)) return { modified: false }; DATEN.set(key, JSON.stringify(v)); return { modified: true };
+    const key = name + '|' + k; if (o && o.onlyIfNew && DATEN.has(key)) return { modified: false }; DATEN.set(key, JSON.stringify(v)); META.set(key, (o && o.metadata) || {}); return { modified: true };
   },
-  async delete(k) { DATEN.delete(name + '|' + k); },
+  async delete(k) { DATEN.delete(name + '|' + k); META.delete(name + '|' + k); },
   async list({ prefix } = {}) {
     if (blobVerzoegerung) await warte(blobVerzoegerung);
     if (listeWirft === name) throw new Error('Blob-Store nicht erreichbar');
@@ -51,7 +53,7 @@ const GZ = 'office-zeit-testgeheimnis-0123456789-abcdef';
 Object.assign(process.env, { OFFICE_EINGANG_SECRET: G, OFFICE_ZEIT_SECRET: GZ, OFFICE_URL: 'https://office.test', TELEGRAM_BOT_TOKEN: 'tg', TELEGRAM_CHAT_ID: '1' });
 delete process.env.NETLIFY_BLOBS_SITE_ID;
 
-const setze = (s, k, v) => DATEN.set(s + '|' + k, JSON.stringify(v));
+const setze = (s, k, v, m) => { DATEN.set(s + '|' + k, JSON.stringify(v)); META.set(s + '|' + k, m || {}); };
 const schluessel = (praefix) => [...DATEN.keys()].filter((k) => k.startsWith('office-lauf|' + praefix)).map((k) => k.slice(12));
 const lies = (s, k) => { const v = DATEN.get(s + '|' + k); return v === undefined ? null : JSON.parse(v); };
 
@@ -560,8 +562,7 @@ setze('firmen', 'rechnung:f1:2026-12', { invoiceNo: 'GNC-2027-0001', status: 'be
   // ===== Stündlicher Lauf: das Personal des Dienstplans geht einmal je Lauf ans Office (Teil Personal) =====
   const { berlinTag: tagBerlin } = require(F + '/lib/office-tag.js');
   setze('office-lauf', 'fertig:' + tagBerlin(new Date()), { am: 'test' });   // Meldungen heute schon erledigt: der Lauf ist kurz
-  setze('dienstplan', 'personal', [{ id: 'p-ali', name: 'Ali', farbe: '#E85A24', login: 'ali-test' }, { id: 'p-bea', name: 'Bea', farbe: '#6DBE45' }]);
-  setze('dienstplan', 'personal-version', 7);
+  setze('dienstplan', 'personal', [{ id: 'p-ali', name: 'Ali', farbe: '#E85A24', login: 'ali-test' }, { id: 'p-bea', name: 'Bea', farbe: '#6DBE45' }], { version: 7 });
   setze('team', 'u:ali-test', { name: 'Ali Test', role: 'staff', pwHash: 'x' });
   let h = await handler();
   const personalAn = () => ZEIT.filter((x) => x.d.aktion === 'personal');

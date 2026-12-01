@@ -16,17 +16,21 @@ const crypto = require('crypto');
 const F = path.join(__dirname, '..', 'netlify', 'functions');
 const daten = new Map();
 const marke = new Map();   // Schlüssel -> ETag wie @netlify/blobs (onlyIfMatch, onlyIfNew)
+const meta = new Map();    // Schlüssel -> Metadaten wie @netlify/blobs ({} ohne)
 let etag = 0;
 const store = (name) => ({
   async get(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
-  async getWithMetadata(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : { data: o && o.type === 'json' ? JSON.parse(v) : v, etag: marke.get(name + '|' + k), metadata: {} }; },
+  async getWithMetadata(k, o) {
+    const v = daten.get(name + '|' + k);
+    return v === undefined ? null : { data: o && o.type === 'json' ? JSON.parse(v) : v, etag: marke.get(name + '|' + k), metadata: meta.get(name + '|' + k) || {} };
+  },
   async setJSON(k, v, o) {
     const key = name + '|' + k;
     if (o && ((o.onlyIfNew && daten.has(key)) || (o.onlyIfMatch && marke.get(key) !== o.onlyIfMatch))) return { modified: false };
-    daten.set(key, JSON.stringify(v)); marke.set(key, 'e' + (++etag)); return { modified: true, etag: marke.get(key) };
+    daten.set(key, JSON.stringify(v)); meta.set(key, (o && o.metadata) || {}); marke.set(key, 'e' + (++etag)); return { modified: true, etag: marke.get(key) };
   },
-  async set(k, v) { daten.set(name + '|' + k, String(v)); },
-  async delete(k) { daten.delete(name + '|' + k); },
+  async set(k, v, o) { daten.set(name + '|' + k, String(v)); meta.set(name + '|' + k, (o && o.metadata) || {}); },
+  async delete(k) { daten.delete(name + '|' + k); meta.delete(name + '|' + k); },
   async list({ prefix } = {}) { return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) }; },
 });
 const orig = Module._resolveFilename;
@@ -144,7 +148,7 @@ async function sitzung(pw) {
   r = await call(dienstplan, { password: kubi, action: 'personal', version: 1, personal: [...liste, { name: 'Cem', farbe: '#4FA3D1' }] });
   let dauer = Date.now() - t0;
   ok('Office antwortet nicht: nach 1,5 Sekunden gespeichert (Version 2)', r.s === 200 && r.d.version === 2 && r.d.personal.length === 3 && dauer >= 1400 && dauer < 2500
-    && JSON.parse(daten.get('dienstplan|personal-version')) === 2, { dauer, s: r.s, version: r.d.version });
+    && meta.get('dienstplan|personal').version === 2, { dauer, s: r.s, version: r.d.version });
   t0 = Date.now();
   r = await call(dienstplan, { password: kubi, action: 'lesen', woche });
   dauer = Date.now() - t0;

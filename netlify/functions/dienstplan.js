@@ -25,10 +25,11 @@
  *                 office 'gesendet', 'vorgemerkt' (Office weg, der stündliche Lauf schickt nach) oder 'abgelehnt'.
  *
  * Datenmodell (Blobs-Store 'dienstplan'):
- *   'personal'        → [{ id, name, farbe, login? }]
+ *   'personal'        → [{ id, name, farbe, login? }], Metadaten { version }
  *                       login: Team-Zugang (Schlüssel u:<login> im Store team), mit dem
  *                       die Person am Handy stempelt (zeit.js). Höchstens eine Person je Login.
- *   'personal-version' → Zahl, jedes Speichern zählt sie hoch (lib/personal-liste.js)
+ *                       version: Zahl, jedes Speichern zählt sie hoch. Liste und Version
+ *                       gehen in einem Schreibvorgang hinein (lib/personal-liste.js).
  *   'w:<montag>'      → { schichten: { '<YYYY-MM-DD>': [{ pid, von, bis, notiz }] } }
  * Der Schluessel ist der Montag der Woche (YYYY-MM-DD) – einfach, sortierbar,
  * und "Vorwoche uebernehmen" ist ein einziger get/set.

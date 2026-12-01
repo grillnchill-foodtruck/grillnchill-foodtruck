@@ -29,11 +29,13 @@ Object.assign(process.env, { ADMIN_PASSWORD: 'kubi-lokal', ZWEI_FAKTOR: 'aus', O
 delete process.env.NETLIFY_BLOBS_SITE_ID;
 
 const daten = new Map();
+const meta = new Map();   // 'store|key' -> Metadaten wie @netlify/blobs (die Version der Personalliste, lib/personal-liste.js)
 const store = (name) => ({
   async get(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
-  async setJSON(k, v) { daten.set(name + '|' + k, JSON.stringify(v)); },
-  async set(k, v) { daten.set(name + '|' + k, String(v)); },
-  async delete(k) { daten.delete(name + '|' + k); },
+  async getWithMetadata(k, o) { const v = await this.get(k, o); return v === null ? null : { data: v, metadata: meta.get(name + '|' + k) || {} }; },   // ohne ETag, wie lokal
+  async setJSON(k, v, o) { daten.set(name + '|' + k, JSON.stringify(v)); meta.set(name + '|' + k, (o && o.metadata) || {}); },
+  async set(k, v, o) { daten.set(name + '|' + k, String(v)); meta.set(name + '|' + k, (o && o.metadata) || {}); },
+  async delete(k) { daten.delete(name + '|' + k); meta.delete(name + '|' + k); },
   async list({ prefix } = {}) { return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) }; },
 });
 const orig = Module._resolveFilename;
