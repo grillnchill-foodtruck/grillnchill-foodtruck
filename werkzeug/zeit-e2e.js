@@ -7,28 +7,39 @@
  * prüfen die Office-Tests und die Sichtprüfung).
  * Teil 4b-2: Kubi schließt im Office einen vergangenen Monat ab (Sitzung über office-ticket.js), Stundenzettel am Handy,
  * „Stimmt so“ und „Stimmt nicht“, Sperre im abgeschlossenen Monat, Antrag nach dem Abschluss, Wiederöffnen, zweiter Abschluss.
+ * Teil Personal: Name im Dienstplan ändern erscheint im Office, Farbe im Office ändern erscheint im Dienstplan, 409 geaendert in
+ * beide Richtungen, Stundenlohn im Office ergibt die Kosten der Woche im Dienstplan (nur für Admins, deren Login der Inhaber im
+ * Office freigibt, vorher gesperrt ohne Löhne; gerechnet mit dienstplan-kosten.js), Team ohne Kosten, Office ohne Shop 502
+ * shop_weg, Dienstplan ohne Office ohne Kosten.
  * Die Functions laufen hier im Prozess (Blob-Speicher im Arbeitsspeicher), zeit.js schickt echte, signierte
- * Anfragen an das Office.
+ * Anfragen an das Office. Für Office → Shop startet der Test einen kleinen Server auf SHOP_URL (Vorgabe
+ * http://localhost:8792), der an office-personal.js weiterreicht. Das Office muss dieselbe Adresse als SHOP_URL kennen.
  *
- *   Office (gnc-office-zeit): rm -rf .wrangler-state && npm run db:lokal && npm run dev        (Port 8791)
+ *   Office (Worktree): grep -q '^SHOP_URL=' .dev.vars || echo 'SHOP_URL=http://localhost:8792' >> .dev.vars
+ *                      rm -rf .wrangler-state && npm run db:lokal && npm run dev        (Port 8791)
  *   V="<Office-Worktree>/.dev.vars"
  *   OFFICE_ZEIT_SECRET="$(sed -n 's/^OFFICE_ZEIT_SECRET=//p' "$V")" OFFICE_TICKET_SECRET="$(sed -n 's/^OFFICE_TICKET_SECRET=//p' "$V")" node werkzeug/zeit-e2e.js
+ * Andere Ports: OFFICE_URL=http://localhost:<port> und SHOP_URL=http://localhost:<port> davorsetzen (SHOP_URL wie in der .dev.vars).
  * Legt je Lauf neue Personen an (e2e-<Zufall>) und nimmt den jüngsten vergangenen Monat, der noch nie abgeschlossen war,
  * lässt sich also wiederholen. Nie gegen ein Live-Office richten: die Adresse ist auf localhost beschränkt.
  */
 const Module = require('module');
 const path = require('path');
 const crypto = require('crypto');
+const http = require('http');
 
 if (!process.env.OFFICE_ZEIT_SECRET || !process.env.OFFICE_TICKET_SECRET) { console.log('OFFICE_ZEIT_SECRET oder OFFICE_TICKET_SECRET fehlt (siehe Kopf dieser Datei)'); process.exit(1); }
 const OFFICE = process.env.OFFICE_URL || 'http://localhost:8791';
 if (!/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(OFFICE)) { console.log('OFFICE_URL muss ein lokales Office sein (localhost)'); process.exit(1); }
+const SHOP = process.env.SHOP_URL || 'http://localhost:8792';
+if (!/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(SHOP)) { console.log('SHOP_URL muss localhost mit Port sein'); process.exit(1); }
 const GEHEIMNIS = process.env.OFFICE_ZEIT_SECRET;
 const F = path.join(__dirname, '..', 'netlify', 'functions');
 const daten = new Map();
 const store = (name) => ({
   async get(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
-  async setJSON(k, v) { daten.set(name + '|' + k, JSON.stringify(v)); },
+  async setJSON(k, v) { daten.set(name + '|' + k, JSON.stringify(v)); return { modified: true }; },
+  async getWithMetadata(k, o) { const v = await this.get(k, o); return v === null ? null : { data: v }; },   // ohne ETag, wie lokal
   async set(k, v) { daten.set(name + '|' + k, String(v)); },
   async delete(k) { daten.delete(name + '|' + k); },
   async list({ prefix } = {}) { return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) }; },
@@ -45,6 +56,8 @@ const geraetFn = require(F + '/team-device.js');
 const zeit = require(F + '/zeit.js');
 const dienstplan = require(F + '/dienstplan.js');
 const officeTicket = require(F + '/office-ticket.js');
+const officePersonal = require(F + '/office-personal.js');
+const KO = require(path.join(__dirname, '..', 'dienstplan-kosten.js'));
 const D = require(F + '/lib/zeit-dienst.js');
 const { isDeepStrictEqual: gleich } = require('util');
 const { signieren } = require(F + '/lib/office-meldung.js');
@@ -265,6 +278,100 @@ const uuid = () => crypto.randomUUID();
   ok('Office: Verlauf mit zwei Abschlüssen und einer Wiederöffnung, Antworten gelten nicht mehr', r.s === 200 && r.d.verlauf.map((v) => v.art + ':' + v.nummer).join() === 'abgeschlossen:2,geoeffnet:null,abgeschlossen:1'
     && r.d.personen.every((p) => p.antwort === null), r.d);
 
+  // Teil Personal. Der Shop für das Office: SHOP_URL reicht an office-personal.js weiter (gleicher Speicher wie hier im Test)
+  const shop = http.createServer(async (anfrage, antwort) => {
+    let body = '';
+    for await (const teil of anfrage) body += teil;
+    const x = await officePersonal.handler({ httpMethod: anfrage.method, headers: { ...anfrage.headers, 'x-nf-client-connection-ip': '127.0.0.1' }, body });
+    antwort.writeHead(x.statusCode, x.headers);
+    antwort.end(x.body);
+  });
+  const shopPort = Number(new URL(SHOP).port);
+  await new Promise((fertig, fehlt) => shop.once('error', fehlt).listen(shopPort, '127.0.0.1', fertig));
+  const dp = (sitzung, action, x = {}) => call(dienstplan, { password: sitzung, action, ...x });
+  const ohneLohn = (p) => { if (!p) return p; const { lohn, ...rest } = p; return rest; };
+  // Das lokale Office kennt aus früheren Läufen höhere Versionen der Liste; der Shop im Arbeitsspeicher beginnt mit der des Office
+  r = await office('GET', 'personal');
+  const v0 = r.d.version_shop;
+  ok('Office: Personal als Inhaber lesen', r.s === 200 && Number.isInteger(v0), r.d);
+  await store('dienstplan').setJSON('personal-version', v0);
+  r = await dp(kubi, 'lesen', { woche: D.montagVon(heute) });
+  const vorher = r.d.personal || [];
+  ok('Dienstplan: Admin liest Liste und Version', r.s === 200 && r.d.version === v0 && vorher.length === 5, r.d);
+
+  // Name im Dienstplan ändern: erscheint im Office, mit Farbe, Login und Rolle
+  r = await dp(kubi, 'personal', { personal: vorher.map((p) => (p.id === bea ? { ...p, name: 'Bea Neu E2E' } : p)), version: v0 });
+  ok('Dienstplan: Bea umbenannt, neue Version', r.s === 200 && r.d.version === v0 + 1, r.d);
+  r = await office('GET', 'personal');
+  const imOffice = (id) => ohneLohn((r.d.personen || []).find((p) => p.id === id));
+  ok('Office: neuer Name aus dem Dienstplan, Ali mit Farbe, Login und Rolle', r.s === 200 && r.d.version_shop === v0 + 1
+    && gleich(imOffice(bea), { id: bea, name: 'Bea Neu E2E', farbe: '#6DBE45', login: null, rolle: null, im_dienstplan: true })
+    && gleich(imOffice(ali), { id: ali, name: 'Ali E2E', farbe: '#E85A24', login: 'ali-e2e', rolle: 'staff', im_dienstplan: true }), [imOffice(bea), imOffice(ali)]);
+  r = await dp(kubi, 'personal', { personal: vorher, version: v0 });
+  ok('Dienstplan: alte Version 409 geaendert mit der aktuellen Liste', r.s === 409 && r.d.error === 'geaendert' && r.d.version === v0 + 1
+    && r.d.personal.find((p) => p.id === bea).name === 'Bea Neu E2E', r.d);
+
+  // Farbe im Office ändern: geht signiert an office-personal und erscheint im Dienstplan
+  r = await office('POST', 'personal/stammdaten', { version: v0 + 1, person: { id: ali, name: 'Ali E2E', farbe: '#00AA55', login: 'ali-e2e' } });
+  ok('Office: Farbe von Ali geändert', r.s === 200 && r.d.person_id === ali && r.d.version === v0 + 2, r.d);
+  r = await dp(kubi, 'lesen', { woche: D.montagVon(heute) });
+  ok('Dienstplan: neue Farbe und Version aus dem Office', r.s === 200 && r.d.version === v0 + 2
+    && gleich(r.d.personal.find((p) => p.id === ali), { id: ali, name: 'Ali E2E', farbe: '#00AA55', login: 'ali-e2e' }), r.d.personal);
+  r = await office('POST', 'personal/stammdaten', { version: v0 + 1, person: { id: ali, name: 'Ali E2E', farbe: '#112233', login: 'ali-e2e' } });
+  const imPlan = (await store('dienstplan').get('personal', { type: 'json' })).find((p) => p.id === ali);
+  ok('Office: alte Version 409 geaendert, der Dienstplan bleibt', r.s === 409 && r.d.fehler === 'geaendert' && r.d.version === v0 + 2 && imPlan.farbe === '#00AA55', r.d);
+
+  // Stundenlohn im Office, Plan in sechs Wochen (ganz nach dem laufenden Monat): Kosten im Dienstplan nur für freigegebene Admins
+  r = await office('POST', 'zeiten/lohn', { person_id: ali, ab: heute.slice(0, 7) + '-01', personalnummer: 'E2E', stundenlohn_cent: 1460, minijob: true });
+  ok('Office: Stundenlohn 14,60 € mit Minijob für Ali', r.s === 200 && r.d.lohn.stundenlohn_cent === 1460 && r.d.lohn.minijob === 1, r.d);
+  const W = D.plusTage(D.montagVon(heute), 42), sa = D.plusTage(W, 5), W2 = D.plusTage(W, 7);
+  const planW = { [W]: [{ pid: ali, von: '10:00', bis: '14:00' }], [sa]: [{ pid: ali, von: '18:00', bis: '01:00' }, { pid: bea, von: '11:30', bis: '20:30' }] };
+  r = await dp(kubi, 'speichern', { woche: W, schichten: planW });
+  const r2 = await dp(kubi, 'speichern', { woche: W2, schichten: { [W2]: [{ pid: ali, von: '10:00', bis: '14:00' }] } });
+  ok('Dienstplan: zwei künftige Wochen gespeichert, Soll im Office', r.d.office === 'gesendet' && r2.d.office === 'gesendet', [r.d, r2.d]);
+  // Kubi meldet sich hier mit dem Admin-Passwort an, der Shop fragt die Kosten dafür als _admin-passwort. Erst die Freigabe leeren (das
+  // lokale Office kennt sie aus früheren Läufen): gesperrt ohne Löhne. Dann gibt der Inhaber den Zugang frei: dieselbe Woche mit Kosten.
+  r = await office('POST', 'personal/kosten-sicht', { logins: [] });
+  ok('Office: Inhaber nimmt alle Freigaben der Kosten im Dienstplan zurück', r.s === 200 && gleich(r.d.kosten_logins, []), r.d);
+  r = await dp(kubi, 'lesen', { woche: W });
+  ok('Dienstplan: Admin ohne Freigabe bekommt gesperrt, ohne Löhne und Minijob-Stände', r.s === 200 && r.d.rolle === 'admin' && r.d.version === v0 + 2
+    && gleich(r.d.kosten, { montag: W, gesperrt: true, ok: true }), r.d.kosten);
+  r = await office('POST', 'personal/kosten-sicht', { logins: ['_admin-passwort'] });
+  const frei = await office('GET', 'personal');
+  ok('Office: Inhaber gibt den Zugang mit dem Admin-Passwort frei', r.s === 200 && gleich(r.d.kosten_logins, ['_admin-passwort'])
+    && gleich(frei.d.kosten_logins, ['_admin-passwort']), [r.d, frei.d.kosten_logins]);
+  r = await dp(kubi, 'lesen', { woche: W });
+  const k = r.d.kosten || {};
+  const wTage = Array.from({ length: 7 }, (_, i) => D.plusTage(W, i));
+  const jeTag = (c) => Object.fromEntries(wTage.map((t) => [t, c]));
+  const kp = (id) => (k.personen || []).find((p) => p.person_id === id);
+  ok('Dienstplan: derselbe Admin bekommt nach der Freigabe die Kosten der Woche vom Office', r.s === 200 && k.ok === true && k.montag === W && k.heute === heute && k.gutschrift_min === 5
+    && gleich(k.aufschlag, { minijob: 31, sonst: 21 }) && gleich(kp(ali), { person_id: ali, minijob: true, lohn: jeTag(1460) })
+    && gleich(kp(bea), { person_id: bea, minijob: false, lohn: jeTag(null) }), k);
+  // Minijob je Monat der Woche: nur Ali; außerhalb der Woche liegt das Soll der Folgewoche, (240 + 5) Min × 14,60 € / 60 = 5962 Cent
+  const monate = [...new Set([W.slice(0, 7), sa.slice(0, 7)])];
+  ok('Dienstplan: Minijob-Stand je Monat mit dem Soll außerhalb der Woche', gleich((k.monate || []).map((m) => ({ monat: m.monat, personen: m.personen })),
+    monate.map((m) => ({ monat: m, personen: [{ person_id: ali, bezahlt_vor_heute_cent: 0, soll_ab_heute_ausserhalb_cent: W2.startsWith(m) ? 5962 : 0 }] }))), k.monate);
+  // Wie die Seite rechnet: 10 bis 14 Uhr 7810 Cent (78 €), 18 bis 1 Uhr über Mitternacht 13548 Cent, Bea ohne Lohn
+  const plan = r.d.schichten || {};
+  ok('dienstplan-kosten.js: Schichten, Woche und Person mit den Daten des Office', KO.schichtCent(k, W, plan[W][0]) === 7810 && KO.schichtCent(k, sa, plan[sa][0]) === 13548
+    && KO.schichtCent(k, sa, plan[sa][1]) === null && gleich(KO.wocheCent(k, plan), { cent: 21358, unvollstaendig: true })
+    && gleich(KO.personWocheCent(k, plan, ali), { cent: 21358, unvollstaendig: false }) && KO.euro(7810) === '78\u00a0€', plan);
+  const browser = (m) => Math.round(((W.startsWith(m) ? 245 : 0) + (sa.startsWith(m) ? 425 : 0)) * 1460 / 60);
+  ok('dienstplan-kosten.js: Minijob-Stand mit dem Plan auf dem Bildschirm', gleich(KO.minijobStand(k, plan), monate.map((m) => ({ person_id: ali, monat: m,
+    cent: (W2.startsWith(m) ? 5962 : 0) + browser(m), grenze_cent: k.monate.find((x) => x.monat === m).grenze_cent, stufe: 'ok' }))), KO.minijobStand(k, plan));
+  r = await dp(aliSitzung, 'lesen', { woche: W });
+  ok('Dienstplan: Team liest ohne Kosten, Version und Logins', r.s === 200 && r.d.rolle === 'staff' && !('kosten' in r.d) && !('version' in r.d) && !('logins' in r.d)
+    && r.d.personal.every((p) => !('login' in p)), r.d);
+
+  // Office erreicht den Shop nicht: 502 shop_weg, nichts geändert
+  shop.closeAllConnections();
+  await new Promise((fertig) => shop.close(fertig));
+  r = await office('POST', 'personal/stammdaten', { version: v0 + 2, person: { id: ali, name: 'Ali E2E', farbe: '#112233', login: 'ali-e2e' } });
+  const danach = await office('GET', 'personal');
+  ok('Office ohne Shop: 502 shop_weg, Version und Farbe unverändert', r.s === 502 && r.d.fehler === 'shop_weg' && danach.d.version_shop === v0 + 2
+    && danach.d.personen.find((p) => p.id === ali).farbe === '#00AA55', r.d);
+
   // Office lehnt eine falsche Signatur ab (direkt am Office, ohne Spur)
   const koerper = JSON.stringify({ v: 1, aktion: 'stand', heute, personen: [{ id: bea, name: 'Bea E2E' }] });
   const falsch = signieren(koerper, 'falsches-geheimnis-falsches-geheimnis-0000');
@@ -283,6 +390,9 @@ const uuid = () => crypto.randomUUID();
   process.env.OFFICE_URL = 'http://localhost:9';
   r = await ipad('stempeln', { person_id: cem, art: 'beginn', schluessel: uuid(), zeit: vor(0) });
   ok('Office weg: 503 office_weg, das iPad behält den Stempel', r.s === 503 && r.d.fehler === 'office_weg', r.d);
+  r = await dp(kubi, 'lesen', { woche: W });
+  ok('Office weg: Dienstplan liest ohne Kosten (die Seite zeigt „Kosten gerade nicht verfügbar“)', r.s === 200 && r.d.rolle === 'admin' && !('kosten' in r.d)
+    && r.d.version === v0 + 2, r.d);
   process.env.OFFICE_URL = OFFICE;
 
   // iPad entkoppeln: danach 401
