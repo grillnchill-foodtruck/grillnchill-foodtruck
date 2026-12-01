@@ -143,6 +143,26 @@
     background:var(--bg);border:1px solid var(--border-hi);color:var(--cream);border-radius:var(--r-sm)}
   .team-hinweis{font-size:.78rem;color:var(--dim);margin:-.2rem 0 .9rem}
 
+  /* Personalkosten (Teil Personal, nur Admins): leise neben dem Plan, tabellarische Ziffern, Bernstein nur für Hinweise */
+  .kosten{background:var(--card);border:1px solid var(--border);border-radius:var(--r-md);padding:.6rem .85rem;margin:0 0 .65rem;font-size:.85rem}
+  .kosten .k-zeile{display:flex;align-items:baseline;gap:.5rem}
+  .kosten .k-zeile span:first-child{color:var(--dim)}
+  .kosten .k-zeile b{margin-left:auto;font-variant-numeric:tabular-nums}
+  .kosten .k-weg{margin:0;color:var(--faint)}
+  .unv{color:var(--amber);font-size:.72rem;font-weight:600}
+  .k-minijob{display:flex;align-items:baseline;gap:.5rem;margin:.45rem 0 0;color:var(--amber);font-size:.8rem;line-height:1.35;font-variant-numeric:tabular-nums}
+  .k-minijob .punkt{width:9px;height:9px;border-radius:50%;flex:none;transform:translateY(-1px)}
+  .k-minijob.ueber{font-weight:700}
+  .schicht.mit-kosten{display:grid;grid-template-columns:14px minmax(0,1fr) auto auto;column-gap:.6rem;row-gap:.05rem}
+  .schicht.mit-kosten .punkt,.schicht.mit-kosten .wer{grid-row:1 / span 2}
+  .schicht.mit-kosten .zeit{grid-column:3;grid-row:1;text-align:right;align-self:end}
+  .schicht.mit-kosten .weg{grid-column:4;grid-row:1 / span 2}
+  .schicht .s-kosten{grid-column:3;grid-row:2;text-align:right;align-self:start;font-size:.72rem;line-height:1.3;color:var(--dim);font-variant-numeric:tabular-nums}
+  .schicht .s-kosten.fehlt{color:var(--amber)}
+  .tag-kopf .t-kosten{margin-left:auto;font-size:.74rem;color:var(--dim);font-variant-numeric:tabular-nums}
+  .tag-kopf .frei + .t-kosten{margin-left:.6rem}
+  .summen .zeile .z-kosten{min-width:4.2em;text-align:right;color:var(--dim);font-size:.8rem;font-variant-numeric:tabular-nums}
+
   html.native-tabbar body{padding-bottom:calc(env(safe-area-inset-bottom) + 110px)}
   html.native-tabbar .toast{bottom:calc(96px + env(safe-area-inset-bottom))}
   .toast{position:fixed;left:50%;bottom:calc(1.4rem + env(safe-area-inset-bottom));transform:translateX(-50%);
@@ -207,6 +227,8 @@
     <button class="heute-btn" id="heuteBtn" data-on-click="zuHeute()" hidden>Zur aktuellen Woche</button>
     <p class="hinweis-lesen" id="nurLesen" hidden>Du siehst den Plan – ändern kann ihn nur der Chef. 🔒</p>
 
+    <div class="kosten" id="kosten" hidden></div>
+
     <div id="tage"></div>
 
     <div class="summen" id="summen" hidden>
@@ -259,6 +281,7 @@
 
 <script src="/admin-anmeldung.js"></script>
 <script src="/app-leiste.js"></script>
+<script src="/dienstplan-kosten.js"></script>
 <script>
 // In der App: Team-Leiste (app-leiste.js), sie weicht den Blättern für Schicht und Team
 if (window.GNCAppLeiste) GNCAppLeiste.start({ modus: 'team', verdeckt: '.sheet.offen' });
@@ -284,6 +307,11 @@ let laedt = false;               // eine Woche laedt gerade: Bearbeiten gesperrt
 let ladeSeq = 0;                 // Zaehler je Anfrage: nur die juengste Antwort rendern
 let speicherKette = Promise.resolve();
 let offeneSaves = 0;
+let kosten = null;               // Kosten der geladenen Woche vom Office (nur Admins, Teil Personal), sonst null
+let kostenGesperrt = false;      // Inhaber hat diesen Login im Office nicht freigegeben: nichts von den Kosten zeigen, wie fürs Team
+let version = null;              // Version der Personalliste aus lesen (nur Admins): das Team speichert nur mit ihr
+const K = window.GNCDienstplanKosten;
+const MONATE = ['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
 
 /* ---- Warten sichtbar machen (Busy-Knopf) ---- */
 function gncBusy(btn, on) {
@@ -428,7 +456,7 @@ async function laden() {
 }
 /* Waehrend eine Woche laedt: alte Schichten gedimmt und nicht bedienbar. */
 function planGesperrt(on) {
-  ['tage', 'summen', 'aktionen'].forEach(id => {
+  ['kosten', 'tage', 'summen', 'aktionen'].forEach(id => {
     const el = $(id);
     el.style.opacity = (on && geladeneWoche !== null) ? '.5' : '';
     el.inert = on;
@@ -441,6 +469,9 @@ function zeigePlan(d, woche) {
   logins = Array.isArray(d.logins) ? d.logins : [];
   schichten = d.schichten || {};
   istAdmin = d.rolle === 'admin';
+  kostenGesperrt = istAdmin && !!d.kosten && d.kosten.gesperrt === true;
+  kosten = istAdmin && !kostenGesperrt && d.kosten && d.kosten.montag === geladeneWoche ? d.kosten : null;
+  version = Number.isInteger(d.version) ? d.version : null;
   $('login').hidden = true;
   $('plan').hidden = false;
   $('nurLesen').hidden = istAdmin;
@@ -459,6 +490,8 @@ function titelZeichnen() {
 function render() {
   // Wochen-Titel
   titelZeichnen();
+  const k = istAdmin && K ? kosten : null;   // Kosten rechnen bei jedem render() neu, also vor jedem Speichern
+  kostenZeichnen(k);
 
   // Tages-Karten
   const heute = iso(new Date(Date.now() - 0));
@@ -470,14 +503,15 @@ function render() {
     const ruhetag = i === 6;   // Sonntag
     html += '<div class="tag' + (tag === heute ? ' heute' : '') + (ruhetag && !liste.length ? ' ruhetag' : '') + '">'
       + '<div class="tag-kopf"><b>' + TAGE_NAMEN[i] + '</b><span>' + datumKurz(d) + '</span>'
-      + (ruhetag ? '<span class="frei">Ruhetag</span>' : '') + '</div>';
+      + (ruhetag ? '<span class="frei">Ruhetag</span>' : '') + (k && liste.length ? kostenTag(k, tag, liste) : '') + '</div>';
     if (!liste.length && !istAdmin) html += '<p class="leer">' + (ruhetag ? '–' : 'Noch niemand eingeteilt') + '</p>';
     for (const s of liste) {
       const p = person(s.pid);
       const idx = (schichten[tag] || []).indexOf(s);
-      html += '<div class="schicht"><span class="punkt" style="background:' + p.farbe + '"></span>'
+      html += '<div class="schicht' + (k ? ' mit-kosten' : '') + '"><span class="punkt" style="background:' + p.farbe + '"></span>'
         + '<span class="wer"><b>' + esc(p.name) + '</b>' + (s.notiz ? '<span>' + esc(s.notiz) + '</span>' : '') + '</span>'
         + '<span class="zeit">' + s.von + '–' + s.bis + '</span>'
+        + (k ? kostenSchicht(k, tag, s) : '')
         + (istAdmin ? '<button class="weg" aria-label="Schicht von ' + esc(p.name) + ' entfernen" data-on-click="schichtWeg(\'' + tag + '\',' + idx + ')">×</button>' : '')
         + '</div>';
     }
@@ -495,8 +529,34 @@ function render() {
   $('summen').hidden = !eintraege.length;
   $('summenListe').innerHTML = eintraege
     .sort((a,b) => b[1] - a[1])
-    .map(([pid,h]) => { const p = person(pid); return '<div class="zeile"><span class="punkt" style="background:' + p.farbe + '"></span>' + esc(p.name) + '<b>' + stundenText(h) + '</b></div>'; })
+    .map(([pid,h]) => { const p = person(pid); return '<div class="zeile"><span class="punkt" style="background:' + p.farbe + '"></span>' + esc(p.name) + '<b>' + stundenText(h) + '</b>' + (k ? kostenPerson(k, pid) : '') + '</div>'; })
     .join('');
+}
+/* ---------- Personalkosten (Teil Personal, nur Admins; Rechnung in dienstplan-kosten.js) ---------- */
+const unvollstaendig = (x) => x.unvollstaendig ? ' <span class="unv">unvollständig</span>' : '';
+function kostenSchicht(k, tag, s) {
+  const c = K.schichtCent(k, tag, s);
+  return c === null ? '<span class="s-kosten fehlt">Lohn fehlt</span>' : '<span class="s-kosten">' + K.euro(c) + '</span>';
+}
+function kostenTag(k, tag, liste) { const x = K.tagCent(k, tag, liste); return '<span class="t-kosten">' + K.euro(x.cent) + unvollstaendig(x) + '</span>'; }
+function kostenPerson(k, pid) { const x = K.personWocheCent(k, schichten, pid); return '<span class="z-kosten">' + K.euro(x.cent) + unvollstaendig(x) + '</span>'; }
+/* Kopf über dem Plan: Woche gesamt und Minijob-Hinweise. Ohne Kosten vom Office (Zeitlimit, Fehler) nur der Hinweis.
+   Gesperrt (Login im Office nicht freigegeben): gar nichts, wie fürs Team. */
+function kostenZeichnen(k) {
+  const box = $('kosten');
+  box.hidden = !istAdmin || kostenGesperrt;
+  if (box.hidden) return;
+  if (!k) { box.innerHTML = '<p class="k-weg">Kosten gerade nicht verfügbar</p>'; return; }
+  const w = K.wocheCent(k, schichten);
+  let html = '<div class="k-zeile"><span>Personalkosten</span><b>' + K.euro(w.cent) + '</b>' + unvollstaendig(w) + '</div>';
+  for (const m of K.minijobStand(k, schichten)) {
+    const p = personal.find(x => x.id === m.person_id);
+    if (m.stufe === 'ok' || !p) continue;
+    html += '<p class="k-minijob' + (m.stufe === 'ueber' ? ' ueber' : '') + '"><span class="punkt" style="background:' + p.farbe + '"></span><span>'
+      + esc(p.name) + ' kommt im ' + MONATE[Number(m.monat.slice(5, 7)) - 1] + ' auf ' + K.euro(m.cent) + ' von ' + K.euro(m.grenze_cent)
+      + (m.stufe === 'ueber' ? ', über der Minijob-Grenze' : '') + '</span></p>';
+  }
+  box.innerHTML = html;
 }
 function dauer(von, bis) {
   const [vh,vm] = von.split(':').map(Number), [bh,bm] = bis.split(':').map(Number);
@@ -654,8 +714,14 @@ async function teamSpeichernRun() {
     farbe: z.querySelector('input[type=color]').value,
     login: z.querySelector('select').value || undefined,
   })).filter(p => p.name);
-  const { status, d } = await api('personal', { personal: neu });
-  if (d.ok) { personal = d.personal; teamSheetZu(); render(); toast('Team gespeichert ✓'); }
+  const { status, d } = await api('personal', { personal: neu, version });
+  if (d.ok) { personal = d.personal; version = d.version; teamSheetZu(); render(); toast('Team gespeichert ✓'); }
+  else if (status === 409 && d.error === 'geaendert') {
+    // Inzwischen anders gespeichert (anderes Gerät oder das Office): aktuelle Liste und Version ins Blatt, dann noch einmal
+    personal = Array.isArray(d.personal) ? d.personal : personal; version = Number.isInteger(d.version) ? d.version : version;
+    $('teamListe').innerHTML = ''; personal.forEach(p => teamZeile(p));
+    render(); toast(d.hint || 'Inzwischen geändert, bitte noch einmal.', 'err');
+  }
   else if (status) toast(d.hint || 'Speichern fehlgeschlagen', 'err');
 }
 
