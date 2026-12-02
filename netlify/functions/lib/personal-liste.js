@@ -11,7 +11,8 @@
  * zusammengehöriges Paar. Gespeichert wird nur mit der Version, die der Aufrufer geladen hat. listeSchreiben liest einmal,
  * vergleicht die Version und schreibt Liste und neue Version bedingt auf den ETag dieser Lesung (onlyIfMatch, gibt es den Blob
  * noch nicht: onlyIfNew). Von zwei Speichervorgängen auf demselben Stand kommt so genau einer durch, der andere bekommt
- * geaendert mit dem aktuellen Stand. Ohne ETag (lokaler Speicher) schreibt es ohne Bedingung, aber ebenso in einem Schritt.
+ * geaendert mit dem aktuellen Stand. Ohne ETag (lokaler Speicher) schreibt es ohne Bedingung, aber ebenso in einem Schritt. Fehlt
+ * der ETag bei Netlify, steht das als Zeile im Log (siehe beiNetlify).
  * Altbestand ohne Metadaten hat Version 0. Den früheren Blob personal-version (nie live) liest und schreibt niemand mehr.
  */
 const { anOffice } = require('./office-zeit');
@@ -84,12 +85,19 @@ async function listeLesen(store) {
 
 // Schreiben nur, wenn sich seit dem Lesen nichts geändert hat (ETag). Ohne ETag (lokaler Speicher) ohne Bedingung.
 const bedingung = (x) => (!x.da ? { onlyIfNew: true } : x.etag ? { onlyIfMatch: x.etag } : {});
+// Läuft die Function bei Netlify? Die Functions laufen dort im Lambda-Kompatibilitätsmodus auf AWS Lambda, und Lambda setzt
+// LAMBDA_TASK_ROOT immer (reservierte Variable, lib/pdf-schrift.js liest sie schon). NETLIFY_BLOBS_CONTEXT, das @netlify/blobs selbst
+// liest, taugt nicht: Im Lambda-Kompatibilitätsmodus richtet Netlify es laut README von @netlify/blobs nicht ein. Lokal, in den Tests
+// und im E2E fehlt LAMBDA_TASK_ROOT.
+const beiNetlify = () => !!process.env.LAMBDA_TASK_ROOT;
 
 async function listeSchreiben(store, personal, erwarteteVersion) {
   const stand = await blobLesen(store);
   if (stand.version !== erwarteteVersion) return { ok: false, fehler: 'geaendert', personal: stand.personal, version: stand.version };
   const version = stand.version + 1;
   const b = bedingung(stand);
+  // Live hat jeder Blob einen ETag. Fehlt er dort, schreibt der Code ohne Schutz gegen gleichzeitiges Speichern: das gehört ins Log.
+  if (stand.da && !stand.etag && beiNetlify()) console.error('personal-liste: kein ETag, schreibe ohne Bedingung');
   // Liste und neue Version in einem Schreibvorgang
   const r = await store.setJSON(KEY, personal, { metadata: { version }, ...b });
   if (r && r.modified === false) return { ok: false, fehler: 'geaendert', ...(await listeLesen(store)) };

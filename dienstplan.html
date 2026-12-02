@@ -438,7 +438,7 @@ async function laden() {
   if (seq !== ladeSeq) return;
   laedt = false;
   planGesperrt(false);
-  if (status === 401) { anmeldung = null; try { sessionStorage.removeItem(PW_KEY); } catch(e) {} $('login').hidden = false; $('plan').hidden = true; return; }
+  if (status === 401) { anmeldung = null; kosten = null; try { sessionStorage.removeItem(PW_KEY); } catch(e) {} $('login').hidden = false; $('plan').hidden = true; return; }
   if (!d.ok) {
     // Netzfehler: Toast kam schon aus api(). Sonst Fehler hier melden.
     if (status) toast(d.hint || 'Plan konnte nicht geladen werden', 'err');
@@ -545,7 +545,8 @@ function kostenPerson(k, pid) { const x = K.personWocheCent(k, schichten, pid); 
 function kostenZeichnen(k) {
   const box = $('kosten');
   box.hidden = !istAdmin || kostenGesperrt;
-  if (box.hidden) return;
+  // Versteckt auch leeren: Nach dem Wechsel zu Team oder ohne Freigabe bleibt kein alter Betrag im DOM
+  if (box.hidden) { box.innerHTML = ''; return; }
   if (!k) { box.innerHTML = '<p class="k-weg">Kosten gerade nicht verfügbar</p>'; return; }
   const w = K.wocheCent(k, schichten);
   let html = '<div class="k-zeile"><span>Personalkosten</span><b>' + K.euro(w.cent) + '</b>' + unvollstaendig(w) + '</div>';

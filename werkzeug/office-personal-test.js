@@ -5,7 +5,7 @@
  * (office-personal.js): Signatur mit Präfix office-an-shop:, Prüfvektor, lesen, speichern, entfernen, 409 geaendert,
  * Prüfungen, Bremse. Blob-Speicher im Arbeitsspeicher mit ETag und Metadaten wie @netlify/blobs (onlyIfMatch, onlyIfNew,
  * getWithMetadata). Liste und Version stehen in einem Blob: ein Schreibvorgang je Speichern, Probe verlust.js nachgestellt,
- * bedingtes Schreiben ohne ETag in der Antwort gilt als gescheitert.
+ * bedingtes Schreiben ohne ETag in der Antwort gilt als gescheitert. Fehlt beim Lesen der ETag, steht bei Netlify eine Zeile im Log.
  *   node werkzeug/office-personal-test.js
  */
 const Module = require('module');
@@ -157,6 +157,35 @@ const call = (daten, o = {}) => { const k = JSON.stringify(daten); return roh(k,
   w = await PL.listeSchreiben(lokal, lies('dienstplan', 'personal'), 4);
   ok('Ohne ETag (lokaler Speicher): ein Schreibvorgang ohne Bedingung, Version 5 in den Metadaten', w.ok && w.version === 5
     && gleich(geschrieben().map((x) => x.o), [{ metadata: { version: 5 } }]) && gleich(metaVon('dienstplan', 'personal'), { version: 5 }), { w, protokoll });
+
+  // Befund I-1: Gibt es den Blob, aber beim Lesen keinen ETag, schreibt listeSchreiben ohne Bedingung. Läuft die Function bei Netlify
+  // (Merkmal LAMBDA_TASK_ROOT der Lambda-Laufzeit), steht das als eine Zeile im Log; lokal, in den Tests und im E2E nicht.
+  const errVorher = console.error, lambdaVorher = process.env.LAMBDA_TASK_ROOT;
+  const logZeilen = [];
+  console.error = (...a) => logZeilen.push(a.join(' '));
+  let i1 = {};
+  try {
+    delete process.env.LAMBDA_TASK_ROOT;
+    i1.ohne = await PL.listeSchreiben(lokal, lies('dienstplan', 'personal'), 5);
+    i1.logOhne = logZeilen.splice(0);
+    process.env.LAMBDA_TASK_ROOT = '/var/task';
+    i1.mit = await PL.listeSchreiben(lokal, lies('dienstplan', 'personal'), 6);
+    i1.logMit = logZeilen.splice(0);
+    // Blob gibt es noch nicht: onlyIfNew braucht keinen ETag, auch bei Netlify keine Zeile
+    i1.neu = await PL.listeSchreiben(store('dienstplan-leer'), [], 0);
+    i1.logNeu = logZeilen.splice(0);
+    // Mit ETag (wie live erwartet): keine Zeile
+    i1.etag = await PL.listeSchreiben(s, lies('dienstplan', 'personal'), 7);
+    i1.logEtag = logZeilen.splice(0);
+  } finally {
+    console.error = errVorher;
+    if (lambdaVorher === undefined) delete process.env.LAMBDA_TASK_ROOT; else process.env.LAMBDA_TASK_ROOT = lambdaVorher;
+  }
+  ok('Ohne ETag beim Lesen: Merkmal nicht gesetzt, keine Zeile im Log; geschrieben wie bisher', i1.ohne.ok && i1.ohne.version === 6 && gleich(i1.logOhne, []), i1);
+  ok('… Merkmal gesetzt (bei Netlify): genau die Zeile „personal-liste: kein ETag, schreibe ohne Bedingung“, geschrieben wird trotzdem',
+    i1.mit.ok && i1.mit.version === 7 && gleich(i1.logMit, ['personal-liste: kein ETag, schreibe ohne Bedingung']), i1);
+  ok('… Merkmal gesetzt, aber erster Blob (onlyIfNew) oder ETag vorhanden: keine Zeile', i1.neu.ok && i1.neu.version === 1 && gleich(i1.logNeu, [])
+    && i1.etag.ok && i1.etag.version === 8 && gleich(i1.logEtag, []) && gleich(metaVon('dienstplan', 'personal'), { version: 8 }), i1);
 
   // Altbestand: Live steht die Liste ohne Metadaten im Store (Task 6 war nie live)
   setze('dienstplan', 'personal', [{ id: 'p-alt', name: 'Alt', farbe: '#4FA3D1' }]);
