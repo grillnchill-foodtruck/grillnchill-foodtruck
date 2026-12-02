@@ -438,7 +438,7 @@ async function laden() {
   if (seq !== ladeSeq) return;
   laedt = false;
   planGesperrt(false);
-  if (status === 401) { anmeldung = null; kosten = null; try { sessionStorage.removeItem(PW_KEY); } catch(e) {} $('login').hidden = false; $('plan').hidden = true; return; }
+  if (status === 401) { anmeldung = null; planLeeren(); try { sessionStorage.removeItem(PW_KEY); } catch(e) {} $('login').hidden = false; $('plan').hidden = true; return; }
   if (!d.ok) {
     // Netzfehler: Toast kam schon aus api(). Sonst Fehler hier melden.
     if (status) toast(d.hint || 'Plan konnte nicht geladen werden', 'err');
@@ -453,6 +453,14 @@ async function laden() {
     return;
   }
   zeigePlan(d, woche);
+}
+/* Nach 401: Kosten, Rolle und Plan vergessen. Am geteilten iPad bleiben so keine Lohnwerte versteckt im DOM stehen, auch wenn
+   sich niemand neu anmeldet oder das Laden danach scheitert. Die nächste Anmeldung lädt die Woche wie beim ersten Mal. */
+function planLeeren() {
+  kosten = null; istAdmin = false; kostenGesperrt = false; geladeneWoche = null;
+  $('kosten').hidden = true; $('kosten').innerHTML = '';
+  $('tage').innerHTML = '';
+  $('summen').hidden = true; $('summenListe').innerHTML = '';
 }
 /* Waehrend eine Woche laedt: alte Schichten gedimmt und nicht bedienbar. */
 function planGesperrt(on) {

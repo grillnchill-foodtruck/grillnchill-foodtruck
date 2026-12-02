@@ -87,9 +87,10 @@ async function listeLesen(store) {
 const bedingung = (x) => (!x.da ? { onlyIfNew: true } : x.etag ? { onlyIfMatch: x.etag } : {});
 // Läuft die Function bei Netlify? Die Functions laufen dort im Lambda-Kompatibilitätsmodus auf AWS Lambda, und Lambda setzt
 // LAMBDA_TASK_ROOT immer (reservierte Variable, lib/pdf-schrift.js liest sie schon). NETLIFY_BLOBS_CONTEXT, das @netlify/blobs selbst
-// liest, taugt nicht: Im Lambda-Kompatibilitätsmodus richtet Netlify es laut README von @netlify/blobs nicht ein. Lokal, in den Tests
-// und im E2E fehlt LAMBDA_TASK_ROOT.
-const beiNetlify = () => !!process.env.LAMBDA_TASK_ROOT;
+// liest, taugt nicht: Im Lambda-Kompatibilitätsmodus richtet Netlify es laut README von @netlify/blobs nicht ein. Unter netlify dev
+// setzt lambda-local LAMBDA_TASK_ROOT ebenfalls, und der lokale Blob-Server liefert beim Lesen keinen ETag; netlify dev setzt dort
+// NETLIFY_DEV, darum zählt es nicht. In den Tests und im E2E fehlt LAMBDA_TASK_ROOT.
+const beiNetlify = () => !!process.env.LAMBDA_TASK_ROOT && !process.env.NETLIFY_DEV;
 
 async function listeSchreiben(store, personal, erwarteteVersion) {
   const stand = await blobLesen(store);
