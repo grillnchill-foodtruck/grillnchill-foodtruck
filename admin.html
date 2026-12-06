@@ -208,6 +208,11 @@
   select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%);background-position:calc(100% - 20px) 50%,calc(100% - 14px) 50%;background-size:6px 6px;background-repeat:no-repeat}
   input:focus,textarea:focus,select:focus{outline:none;border-color:var(--ember)}
   input[type=date],input[type=number],input[type=search]{color-scheme:dark}
+  /* iOS-Safari gibt Datumsfeldern eine feste Mindestbreite; ohne das ragen sie aus Spalten und Blättern */
+  @supports (-webkit-touch-callout:none){
+    input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;display:block;min-height:2.875rem}
+    input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
+  }
   textarea{min-height:72px;resize:vertical}
   .field{margin-bottom:.95rem}
   .field:last-child{margin-bottom:0}
