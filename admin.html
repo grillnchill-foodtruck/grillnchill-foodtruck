@@ -865,6 +865,7 @@
   .vb-schalter .hint{display:block;color:var(--dim);font-size:.8rem;margin:.15rem 0 0;line-height:1.45}
   .vb-schalter .switch{display:block}
   .vb-sheet .bf-fuss .btn{max-width:none}
+  .vb-sheet .field,.vb-sheet .vb-schalter{scroll-margin-bottom:88px}
   /* Meldungen bleiben über dem offenen Blatt sichtbar */
   body:has(#vbOv:not([hidden])) .toast{z-index:11001}
   </style>
@@ -2051,7 +2052,7 @@ function resetPanelState(){
   try{ stopScan(); }catch(e){}
   try{ devReset(); }catch(e){}
   try{ bfZuruecksetzen(); }catch(e){}   // Neue Bestellung, Feedback, Wartezeit-Vorschau
-  try{ vbSchliessen(); }catch(e){}       // Blatt „Code bearbeiten“
+  try{ vbSchliessen(); vbLeeren(); }catch(e){}   // Blatt „Code bearbeiten“
 }
 function showLogin(){
   $('panelView').classList.add('hidden');
@@ -5096,7 +5097,7 @@ $('vCreateBtn').addEventListener('click',async()=>{
    beim Anlegen, vorausgefüllt. Reaktivieren öffnet dasselbe Blatt mit dem
    Fokus auf dem Feld, das den Code sperrt. Spec:
    docs/superpowers/specs/2026-12-06-gutschein-bearbeiten-design.md */
-const VB={offen:false,code:'',reakt:false,opener:null};
+const VB={offen:false,code:'',reakt:false,opener:null,nr:0};   // nr: laufende Nummer je geöffnetem Blatt, ordnet Antworten zu
 const VB_FEHLER_FELD={bad_value:'vbWert',bad_dates:'vbBis',noch_abgelaufen:'vbBis',noch_aufgebraucht:'vbUses'};
 const VB_TEXT={
   not_found:'Diesen Code gibt es nicht mehr. Lade die Liste neu.',
@@ -5110,12 +5111,12 @@ function vbArtSetzen(art){
   $('vbWertLabel').textContent=art==='percent'?'Prozent (1 bis 100)':'Betrag in €';
   $('vbDeckelFeld').hidden=art!=='percent';
 }
-/* Fokus aufs Feld und das ganze Feld mit Hinweis oder Fehler in die Mitte, sonst
-   verdeckt auf dem Handy der Fuß des Blatts den Text unter dem Feld */
+/* Fokus aufs Feld und das ganze Feld mit Hinweis oder Fehler ins Blatt, mit Abstand
+   in Höhe des Fußes (scroll-margin), sonst verdeckt er den Text unter dem Feld */
 function vbHinZu(id){
   const f=$(id);
   f.focus({preventScroll:true});
-  (f.closest('.field')||f).scrollIntoView({block:'center'});
+  (f.closest('.field')||f).scrollIntoView({block:'nearest'});
 }
 /* Feldfehler in Rot ersetzt den Hinweis in Bernstein am selben Feld, bis du dort tippst */
 function vbFeldFrei(id){
@@ -5138,6 +5139,7 @@ function vbOeffnen(code, reakt, opener){
   const abgelaufen=!!(v.validUntil&&v.validUntil<heute);
   const n=v.uses||0;
   const aufgebraucht=v.maxUses>0&&n>=v.maxUses;
+  VB.nr++; gncBusy($('vbSpeichern'),false);   // hängende Anfrage des vorigen Blatts sperrt den Knopf nicht
   VB.offen=true; VB.code=code; VB.reakt=!!reakt; VB.opener=opener||document.activeElement;
   $('vbTitel').textContent=code+(reakt?' reaktivieren':' bearbeiten');
   const proKunde=v.maxPerCustomer>0?v.maxPerCustomer:(v.oncePerCustomer?1:0);
@@ -5169,6 +5171,18 @@ function vbOeffnen(code, reakt, opener){
   const ziel=reakt&&abgelaufen?'vbBis':reakt&&aufgebraucht?'vbUses':'vbSheet';
   setTimeout(()=>{ if(!VB.offen) return; if(ziel==='vbSheet') $(ziel).focus(); else vbHinZu(ziel); },60);
 }
+/* Beim Abmelden: nichts vom letzten Code im versteckten Blatt stehen lassen */
+function vbLeeren(){
+  VB.nr++; VB.code=''; VB.opener=null;
+  $('vbTitel').textContent='Code bearbeiten';
+  $('vbStand').textContent='';
+  $('vbGrill5').hidden=true;
+  ['vbWert','vbDeckel','vbMin','vbUses','vbAb','vbBis','vbProKunde','vbNotiz'].forEach(id=>{ $(id).value=''; });
+  $('vbModus').value='any'; $('vbApp').checked=false; $('vbKomb').checked=false;
+  $('vbBisHinweis').textContent=''; $('vbUsesHinweis').textContent='';
+  vbArtSetzen('fixed'); vbFehlerWeg();
+  gncBusy($('vbSpeichern'),false);
+}
 function vbSchliessen(){
   if(!VB.offen) return;
   VB.offen=false;
@@ -5198,22 +5212,27 @@ async function vbSpeichern(){
     appOnly:$('vbApp').checked,
     note:$('vbNotiz').value.trim(),
   };
-  await withBusy(btn, async()=>{
+  const nr=VB.nr;
+  const gehoert=()=>VB.offen&&VB.nr===nr;   // Antwort gehört nur zum noch offenen Blatt dieser Anfrage
+  gncBusy(btn,true);
+  try{
     let r;
     try{ r=await vApi({action:'update',code,voucher,...(reakt?{reaktivieren:true}:{})}); }
-    catch(e){ toast('Keine Verbindung. Nichts gespeichert, deine Eingaben bleiben.','err'); return; }
-    if(!VB.offen||VB.code!==code) return;   // Blatt inzwischen geschlossen
+    catch(e){ toast(gehoert()?'Keine Verbindung. Nichts gespeichert, deine Eingaben bleiben.':'Keine Verbindung. Nichts gespeichert.','err'); return; }
     if(r.ok){
-      vbSchliessen();
+      if(gehoert()) vbSchliessen();
       if(r.d.unveraendert){ toast('Nichts geändert','ok'); return; }
+      // Karte sofort auf den neuen Stand, bevor die Liste neu geladen ist
+      const k=VOUCHERS.findIndex(x=>x.code===code);
+      if(k>=0&&r.d.voucher){ VOUCHERS[k]={...r.d.voucher,bearbeitbar:VOUCHERS[k].bearbeitbar,uniqueCustomers:VOUCHERS[k].uniqueCustomers}; renderVouchers(); }
       toast(reakt?code+' ist wieder aktiv':'Gespeichert','ok');
       await loadVouchers();
       return;
     }
     const feld=VB_FEHLER_FELD[r.d.error];
-    if(feld){ vbFehler(feld,r.d.hint||'Bitte prüfen.'); return; }
+    if(gehoert()&&feld){ vbFehler(feld,r.d.hint||'Bitte prüfen.'); return; }
     toast(r.d.hint||VB_TEXT[r.d.error]||'Nicht gespeichert. Bitte noch einmal versuchen.','err');
-  });
+  }finally{ if(VB.nr===nr) gncBusy(btn,false); }
 }
 $('vbOv').addEventListener('click',(e)=>{
   if(e.target===$('vbOv')){ vbSchliessen(); return; }
@@ -5223,6 +5242,7 @@ $('vbOv').addEventListener('click',(e)=>{
 $('vbZu').addEventListener('click',vbSchliessen);
 $('vbSpeichern').addEventListener('click',vbSpeichern);
 ['vbWert','vbUses','vbBis'].forEach(id=>$(id).addEventListener('input',()=>vbFeldFrei(id)));
+$('vbAb').addEventListener('input',()=>vbFeldFrei('vbBis'));   // bad_dates hängt an beiden Daten
 document.addEventListener('keydown',(e)=>{
   if(!VB.offen) return;
   if(e.key==='Escape'){ e.preventDefault(); vbSchliessen(); return; }
