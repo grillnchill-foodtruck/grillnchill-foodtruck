@@ -857,7 +857,7 @@
   .vb-stand{font-size:.8rem;color:var(--dim);line-height:1.5;margin:0 0 1rem;font-variant-numeric:tabular-nums}
   .vb-sheet .bf-felder{margin-bottom:.95rem}
   .vb-sheet .bf-hinweis:empty,.vb-fehler:empty{display:none}
-  .vb-sheet #vbGrill5{margin:0 0 1rem}
+  .vb-sheet #vbGrill5,.vb-sheet #vbSpaet{margin:0 0 1rem}
   .vb-fehler{color:var(--red);font-size:.8rem;font-weight:700;margin:.45rem 0 0;line-height:1.45}
   .vb-leise{color:var(--faint);font-weight:400}
   .vb-schalter{min-height:44px;margin:0 0 .95rem;cursor:pointer;font-weight:400}
@@ -1604,6 +1604,7 @@
     </div>
     <div class="bf-inhalt">
       <p class="vb-stand" id="vbStand"></p>
+      <p class="bf-hinweis" id="vbSpaet" role="status"></p>
       <p class="bf-hinweis" id="vbGrill5" hidden>Die Bedingungen von GRILL5 stehen auch in den AGB. Änderst du Wert oder Limits, sag Pasquale Bescheid.</p>
       <div class="field">
         <label id="vbArtT">Art des Rabatts</label>
@@ -2052,7 +2053,8 @@ function resetPanelState(){
   try{ stopScan(); }catch(e){}
   try{ devReset(); }catch(e){}
   try{ bfZuruecksetzen(); }catch(e){}   // Neue Bestellung, Feedback, Wartezeit-Vorschau
-  try{ vbSchliessen(); vbLeeren(); }catch(e){}   // Blatt „Code bearbeiten“
+  try{ vbSchliessen(); }catch(e){}        // Blatt „Code bearbeiten“
+  try{ vbLeeren(); }catch(e){}
 }
 function showLogin(){
   $('panelView').classList.add('hidden');
@@ -5097,7 +5099,7 @@ $('vCreateBtn').addEventListener('click',async()=>{
    beim Anlegen, vorausgefüllt. Reaktivieren öffnet dasselbe Blatt mit dem
    Fokus auf dem Feld, das den Code sperrt. Spec:
    docs/superpowers/specs/2026-12-06-gutschein-bearbeiten-design.md */
-const VB={offen:false,code:'',reakt:false,opener:null,nr:0};   // nr: laufende Nummer je geöffnetem Blatt, ordnet Antworten zu
+const VB={offen:false,code:'',reakt:false,opener:null,nr:0,sitzung:0};   // sitzung: zählt nur beim Abmelden, Antworten der alten Anmeldung werden verworfen   // nr: laufende Nummer je geöffnetem Blatt, ordnet Antworten zu
 const VB_FEHLER_FELD={bad_value:'vbWert',bad_dates:'vbBis',noch_abgelaufen:'vbBis',noch_aufgebraucht:'vbUses'};
 const VB_TEXT={
   not_found:'Diesen Code gibt es nicht mehr. Lade die Liste neu.',
@@ -5164,6 +5166,7 @@ function vbOeffnen(code, reakt, opener){
   $('vbBisHinweis').textContent=reakt&&abgelaufen?'Abgelaufen am '+vbDatum(v.validUntil)+'. Neues Ende wählen oder leer lassen, dann gilt der Code ohne Ende.':'';
   $('vbUsesHinweis').textContent=reakt&&aufgebraucht?'Bisher '+n+' eingelöst. Neues Limit über '+n+' oder 0 für unbegrenzt.':'';
   vbFehlerWeg();
+  $('vbSpaet').textContent='';
   setBtnLabel($('vbSpeichern'),reakt?'Reaktivieren':'Speichern');
   $('vbOv').hidden=false;
   $('vbOv').querySelector('.bf-inhalt').scrollTop=0;
@@ -5173,9 +5176,9 @@ function vbOeffnen(code, reakt, opener){
 }
 /* Beim Abmelden: nichts vom letzten Code im versteckten Blatt stehen lassen */
 function vbLeeren(){
-  VB.nr++; VB.code=''; VB.opener=null;
+  VB.nr++; VB.sitzung++; VB.code=''; VB.opener=null;
   $('vbTitel').textContent='Code bearbeiten';
-  $('vbStand').textContent='';
+  $('vbStand').textContent=''; $('vbSpaet').textContent='';
   $('vbGrill5').hidden=true;
   ['vbWert','vbDeckel','vbMin','vbUses','vbAb','vbBis','vbProKunde','vbNotiz'].forEach(id=>{ $(id).value=''; });
   $('vbModus').value='any'; $('vbApp').checked=false; $('vbKomb').checked=false;
@@ -5212,26 +5215,33 @@ async function vbSpeichern(){
     appOnly:$('vbApp').checked,
     note:$('vbNotiz').value.trim(),
   };
-  const nr=VB.nr;
+  const nr=VB.nr, sit=VB.sitzung;
   const gehoert=()=>VB.offen&&VB.nr===nr;   // Antwort gehört nur zum noch offenen Blatt dieser Anfrage
   gncBusy(btn,true);
   try{
     let r;
     try{ r=await vApi({action:'update',code,voucher,...(reakt?{reaktivieren:true}:{})}); }
-    catch(e){ toast(gehoert()?'Keine Verbindung. Nichts gespeichert, deine Eingaben bleiben.':'Keine Verbindung. Nichts gespeichert.','err'); return; }
+    catch(e){
+      if(VB.sitzung!==sit) return;   // inzwischen abgemeldet
+      toast(gehoert()?'Keine Verbindung. Nichts gespeichert, deine Eingaben bleiben.':code+': Keine Verbindung. Nichts gespeichert.','err'); return;
+    }
+    if(VB.sitzung!==sit) return;     // Antwort der alten Anmeldung: nichts mehr anzeigen, nichts nachladen
+    const dazu=gehoert();
+    const vorn=dazu?'':code+': ';   // gehört das Blatt nicht mehr dazu, steht der Code vor der Meldung
     if(r.ok){
-      if(gehoert()) vbSchliessen();
-      if(r.d.unveraendert){ toast('Nichts geändert','ok'); return; }
+      if(dazu) vbSchliessen();
+      else if(VB.offen&&VB.code===code&&!r.d.unveraendert) $('vbSpaet').textContent='Inzwischen gespeichert. Blatt neu öffnen.';
+      if(r.d.unveraendert){ toast(vorn+'Nichts geändert','ok'); return; }
       // Karte sofort auf den neuen Stand, bevor die Liste neu geladen ist
       const k=VOUCHERS.findIndex(x=>x.code===code);
       if(k>=0&&r.d.voucher){ VOUCHERS[k]={...r.d.voucher,bearbeitbar:VOUCHERS[k].bearbeitbar,uniqueCustomers:VOUCHERS[k].uniqueCustomers}; renderVouchers(); }
-      toast(reakt?code+' ist wieder aktiv':'Gespeichert','ok');
+      toast(reakt?code+' ist wieder aktiv':vorn+'Gespeichert','ok');
       await loadVouchers();
       return;
     }
     const feld=VB_FEHLER_FELD[r.d.error];
-    if(gehoert()&&feld){ vbFehler(feld,r.d.hint||'Bitte prüfen.'); return; }
-    toast(r.d.hint||VB_TEXT[r.d.error]||'Nicht gespeichert. Bitte noch einmal versuchen.','err');
+    if(dazu&&feld){ vbFehler(feld,r.d.hint||'Bitte prüfen.'); return; }
+    toast(vorn+(r.d.hint||VB_TEXT[r.d.error]||'Nicht gespeichert. Bitte noch einmal versuchen.'),'err');
   }finally{ if(VB.nr===nr) gncBusy(btn,false); }
 }
 $('vbOv').addEventListener('click',(e)=>{
