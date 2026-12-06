@@ -848,6 +848,25 @@
   .bf-fb-eintrag p{margin:.45rem 0 0;font-size:.88rem;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
   .bf-fb-eintrag .bf-ref{font-family:var(--mono);font-size:.66rem;color:var(--faint);margin-top:.35rem}
   @media (prefers-reduced-motion:reduce){ .bf-ov,.bf-sheet{animation:none} .bf-kachel:active{transform:none} }
+
+  /* Aktionscode bearbeiten und reaktivieren: Blatt im Muster von bf-ov/bf-sheet */
+  /* Oben bleibt ein Streifen frei: Tippen neben das Blatt schließt es auch auf dem Handy */
+  .vb-sheet{max-width:560px;max-height:calc(100dvh - env(safe-area-inset-top) - 48px)}
+  @media (min-width:760px){ .vb-sheet{max-height:min(92dvh,940px)} }
+  .vb-sheet:focus{outline:none}
+  .vb-stand{font-size:.8rem;color:var(--dim);line-height:1.5;margin:0 0 1rem;font-variant-numeric:tabular-nums}
+  .vb-sheet .bf-felder{margin-bottom:.95rem}
+  .vb-sheet .bf-hinweis:empty,.vb-fehler:empty{display:none}
+  .vb-sheet #vbGrill5{margin:0 0 1rem}
+  .vb-fehler{color:var(--red);font-size:.8rem;font-weight:700;margin:.45rem 0 0;line-height:1.45}
+  .vb-leise{color:var(--faint);font-weight:400}
+  .vb-schalter{min-height:44px;margin:0 0 .95rem;cursor:pointer;font-weight:400}
+  .vb-schalter b{display:block;font-size:.9rem;font-weight:700}
+  .vb-schalter .hint{display:block;color:var(--dim);font-size:.8rem;margin:.15rem 0 0;line-height:1.45}
+  .vb-schalter .switch{display:block}
+  .vb-sheet .bf-fuss .btn{max-width:none}
+  /* Meldungen bleiben über dem offenen Blatt sichtbar */
+  body:has(#vbOv:not([hidden])) .toast{z-index:11001}
   </style>
 <script src="/unterschrift.js"></script>
 <script src="/ereignisse.js"></script>
@@ -1573,6 +1592,91 @@
   </div>
 </div>
 
+<!-- ================= AKTIONSCODE BEARBEITEN UND REAKTIVIEREN (Tab Gutscheine) ================= -->
+<div class="bf-ov" id="vbOv" hidden>
+  <div class="bf-sheet vb-sheet" id="vbSheet" role="dialog" aria-modal="true" aria-labelledby="vbTitel" aria-describedby="vbStand" tabindex="-1">
+    <div class="bf-kopf">
+      <h2 id="vbTitel">Code bearbeiten</h2>
+      <button type="button" class="icon-btn" id="vbZu" aria-label="Schließen">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="bf-inhalt">
+      <p class="vb-stand" id="vbStand"></p>
+      <p class="bf-hinweis" id="vbGrill5" hidden>Die Bedingungen von GRILL5 stehen auch in den AGB. Änderst du Wert oder Limits, sag Pasquale Bescheid.</p>
+      <div class="field">
+        <label id="vbArtT">Art des Rabatts</label>
+        <div class="chip-grid" role="group" aria-labelledby="vbArtT">
+          <button type="button" class="chip" data-vb-art="fixed" aria-pressed="true">Festbetrag (€)</button>
+          <button type="button" class="chip" data-vb-art="percent" aria-pressed="false">Prozent (%)</button>
+        </div>
+      </div>
+      <div class="bf-felder">
+        <div class="field">
+          <label for="vbWert" id="vbWertLabel">Betrag in €</label>
+          <input type="number" id="vbWert" min="0" step="0.5" inputmode="decimal" aria-describedby="vbWertFehler">
+          <p class="vb-fehler" id="vbWertFehler"></p>
+        </div>
+        <div class="field" id="vbDeckelFeld" hidden>
+          <label for="vbDeckel">Rabatt-Deckel in € <span class="vb-leise">(0 = ohne)</span></label>
+          <input type="number" id="vbDeckel" min="0" step="0.5" inputmode="decimal">
+        </div>
+      </div>
+      <div class="bf-felder">
+        <div class="field">
+          <label for="vbMin">Mindestbestellwert in €</label>
+          <input type="number" id="vbMin" min="0" step="1" inputmode="decimal">
+        </div>
+        <div class="field">
+          <label for="vbUses">Einlösungen gesamt <span class="vb-leise">(0 = unbegrenzt)</span></label>
+          <input type="number" id="vbUses" min="0" step="1" inputmode="numeric" aria-describedby="vbUsesHinweis vbUsesFehler">
+          <p class="bf-hinweis" id="vbUsesHinweis"></p>
+          <p class="vb-fehler" id="vbUsesFehler"></p>
+        </div>
+      </div>
+      <div class="bf-felder">
+        <div class="field">
+          <label for="vbAb">Gültig ab</label>
+          <input type="date" id="vbAb">
+        </div>
+        <div class="field">
+          <label for="vbBis">Gültig bis (einschließlich)</label>
+          <input type="date" id="vbBis" aria-describedby="vbBisHinweis vbBisFehler">
+          <p class="bf-hinweis" id="vbBisHinweis"></p>
+          <p class="vb-fehler" id="vbBisFehler"></p>
+        </div>
+      </div>
+      <div class="field">
+        <label for="vbModus">Abholung oder Lieferung</label>
+        <select id="vbModus">
+          <option value="any">Abholung und Lieferung</option>
+          <option value="pickup">Nur Abholung</option>
+          <option value="delivery">Nur Lieferung</option>
+        </select>
+      </div>
+      <label class="switch-row vb-schalter">
+        <span><b>Nur in der App</b><span class="hint">Gilt nur in der iPhone- und Android-App. Im Browser steht dann „Dieser Code gilt nur in der App“.</span></span>
+        <span class="switch"><input type="checkbox" id="vbApp"><span class="slider"></span></span>
+      </label>
+      <div class="field">
+        <label for="vbProKunde">Einlösungen pro Kunde <span class="vb-leise">(0 = unbegrenzt)</span></label>
+        <input type="number" id="vbProKunde" min="0" max="50" step="1" inputmode="numeric">
+      </div>
+      <label class="switch-row vb-schalter">
+        <span><b>Kombinierbar</b><span class="hint">Mit Aktionscode und Treuebonus kombinierbar. Aus: Der Code ersetzt andere Rabatte.</span></span>
+        <span class="switch"><input type="checkbox" id="vbKomb"><span class="slider"></span></span>
+      </label>
+      <div class="field">
+        <label for="vbNotiz">Interne Notiz <span class="vb-leise">(nur für euch)</span></label>
+        <input type="text" id="vbNotiz" maxlength="120" autocomplete="off">
+      </div>
+    </div>
+    <div class="bf-fuss">
+      <button type="button" class="btn" id="vbSpeichern">Speichern</button>
+    </div>
+  </div>
+</div>
+
 <script src="/admin-anmeldung.js"></script>
 <script src="/app-leiste.js"></script>
 <script>
@@ -1947,6 +2051,7 @@ function resetPanelState(){
   try{ stopScan(); }catch(e){}
   try{ devReset(); }catch(e){}
   try{ bfZuruecksetzen(); }catch(e){}   // Neue Bestellung, Feedback, Wartezeit-Vorschau
+  try{ vbSchliessen(); }catch(e){}       // Blatt „Code bearbeiten“
 }
 function showLogin(){
   $('panelView').classList.add('hidden');
@@ -4398,13 +4503,17 @@ async function vApi(payload){
   });
   return {ok:res.ok,d:await res.json().catch(()=>({}))};
 }
+/* Heute in Berlin (JJJJ-MM-TT), wie der Server beim Reaktivieren prüft */
+function vHeute(){ return new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin'}).format(new Date()); }
+/* Abgelaufen und Aufgebraucht vor Pausiert: send-email pausiert einen
+   aufgebrauchten Code von selbst, er soll trotzdem „Aufgebraucht“ heißen. */
 function vStatus(v){
-  const today=new Date().toISOString().slice(0,10);
+  const today=vHeute();
   if(v.archived) return ['Archiv','bdg abandoned'];
   if(v.system) return v.active?['Aktiv · System','bdg online']:['Beendet','bdg abandoned'];
-  if(!v.active) return ['Pausiert','bdg abandoned'];
   if(v.validUntil && v.validUntil<today) return ['Abgelaufen','bdg abandoned'];
   if(v.maxUses>0 && (v.uses||0)>=v.maxUses) return ['Aufgebraucht','bdg abandoned'];
+  if(!v.active) return ['Pausiert','bdg abandoned'];
   if(v.validFrom && v.validFrom>today) return ['Geplant','bdg pre'];
   return ['Aktiv','bdg online'];
 }
@@ -4463,7 +4572,10 @@ function renderVouchers(){
       +'<div style="display:flex;flex-direction:column;gap:.35rem;flex:none;">'
       +(v.system
         ? '<small style="color:var(--faint);font-size:.62rem;max-width:90px;text-align:right;">wird im Shop verwaltet</small>'
-        : '<button class="btn-ghost" data-v-toggle="'+esc2(v.code)+'">'+(v.active?'Pausieren':'Aktivieren')+'</button>'
+        : (v.bearbeitbar?'<button class="btn-ghost" data-v-edit="'+esc2(v.code)+'">Bearbeiten</button>':'')
+          +(v.bearbeitbar&&(stLabel==='Abgelaufen'||stLabel==='Aufgebraucht')
+            ? '<button class="btn-ghost" data-v-reakt="'+esc2(v.code)+'">Reaktivieren</button>'
+            : '<button class="btn-ghost" data-v-toggle="'+esc2(v.code)+'">'+(v.active?'Pausieren':'Aktivieren')+'</button>')
           +'<button class="btn-ghost" data-v-del="'+esc2(v.code)+'" style="color:var(--red);border-color:rgba(224,72,72,.35);">Löschen</button>')
       +'</div></div></div>';
   }).join('');
@@ -4925,6 +5037,10 @@ document.addEventListener('click',async(e)=>{
     await vAktion(mn,{action:'markUnused',code:mn.dataset.vUnused},'Einlösung zurückgenommen','Fehlgeschlagen');
     return;
   }
+  const ed=e.target.closest('[data-v-edit]');
+  if(ed){ vbOeffnen(ed.dataset.vEdit,false,ed); return; }
+  const rk=e.target.closest('[data-v-reakt]');
+  if(rk){ vbOeffnen(rk.dataset.vReakt,true,rk); return; }
   const tg=e.target.closest('[data-v-toggle]');
   if(tg){
     await vAktion(tg,{action:'toggle',code:tg.dataset.vToggle},r=>r.d.active?'Gutschein aktiviert':'Gutschein pausiert','Umschalten fehlgeschlagen');
@@ -4973,6 +5089,150 @@ $('vCreateBtn').addEventListener('click',async()=>{
   } else {
     toast(r.d.hint||r.d.error||'Anlegen fehlgeschlagen','err');
   }
+});
+
+/* ---- Aktionscode bearbeiten und reaktivieren (Blatt #vbOv) ----
+   vouchers-admin action 'update' (lib/gutschein-felder.js). Die Felder wie
+   beim Anlegen, vorausgefüllt. Reaktivieren öffnet dasselbe Blatt mit dem
+   Fokus auf dem Feld, das den Code sperrt. Spec:
+   docs/superpowers/specs/2026-12-06-gutschein-bearbeiten-design.md */
+const VB={offen:false,code:'',reakt:false,opener:null};
+const VB_FEHLER_FELD={bad_value:'vbWert',bad_dates:'vbBis',noch_abgelaufen:'vbBis',noch_aufgebraucht:'vbUses'};
+const VB_TEXT={
+  not_found:'Diesen Code gibt es nicht mehr. Lade die Liste neu.',
+  unauthorized:'Anmeldung abgelaufen. Bitte neu anmelden.',
+};
+const vbDatum=(d)=>d?String(d).slice(0,10).split('-').reverse().join('.'):'';
+const vbTag=(iso)=>{ try{ return new Date(iso).toLocaleDateString('de-DE',{timeZone:'Europe/Berlin',day:'2-digit',month:'2-digit',year:'numeric'}); }catch(e){ return ''; } };
+function vbArt(){ const c=document.querySelector('#vbOv [data-vb-art][aria-pressed="true"]'); return c?c.dataset.vbArt:'fixed'; }
+function vbArtSetzen(art){
+  document.querySelectorAll('#vbOv [data-vb-art]').forEach(c=>c.setAttribute('aria-pressed',c.dataset.vbArt===art?'true':'false'));
+  $('vbWertLabel').textContent=art==='percent'?'Prozent (1 bis 100)':'Betrag in €';
+  $('vbDeckelFeld').hidden=art!=='percent';
+}
+/* Fokus aufs Feld und das ganze Feld mit Hinweis oder Fehler in die Mitte, sonst
+   verdeckt auf dem Handy der Fuß des Blatts den Text unter dem Feld */
+function vbHinZu(id){
+  const f=$(id);
+  f.focus({preventScroll:true});
+  (f.closest('.field')||f).scrollIntoView({block:'center'});
+}
+/* Feldfehler in Rot ersetzt den Hinweis in Bernstein am selben Feld, bis du dort tippst */
+function vbFeldFrei(id){
+  $(id).removeAttribute('aria-invalid');
+  $(id+'Fehler').textContent='';
+  if($(id+'Hinweis')) $(id+'Hinweis').hidden=false;
+}
+function vbFehlerWeg(){ ['vbWert','vbUses','vbBis'].forEach(vbFeldFrei); }
+function vbFehler(id,text){
+  vbFehlerWeg();
+  $(id).setAttribute('aria-invalid','true');
+  $(id+'Fehler').textContent=text;
+  if($(id+'Hinweis')) $(id+'Hinweis').hidden=true;
+  vbHinZu(id);
+}
+function vbOeffnen(code, reakt, opener){
+  const v=VOUCHERS.find(x=>x.code===code);
+  if(!v||!v.bearbeitbar) return;
+  const heute=vHeute();
+  const abgelaufen=!!(v.validUntil&&v.validUntil<heute);
+  const n=v.uses||0;
+  const aufgebraucht=v.maxUses>0&&n>=v.maxUses;
+  VB.offen=true; VB.code=code; VB.reakt=!!reakt; VB.opener=opener||document.activeElement;
+  $('vbTitel').textContent=code+(reakt?' reaktivieren':' bearbeiten');
+  const proKunde=v.maxPerCustomer>0?v.maxPerCustomer:(v.oncePerCustomer?1:0);
+  const stand=[n+(n===1?' Einlösung':' Einlösungen')];
+  if(proKunde>0) stand.push((v.uniqueCustomers||0)+((v.uniqueCustomers||0)===1?' Kunde':' Kunden'));
+  stand.push('angelegt'+(v.createdBy?' von '+v.createdBy:'')+(v.createdAt?' am '+vbTag(v.createdAt):''));
+  if(v.editedAt) stand.push('zuletzt geändert'+(v.editedBy?' von '+v.editedBy:'')+' am '+vbTag(v.editedAt));
+  $('vbStand').textContent=stand.join(' · ');
+  $('vbGrill5').hidden=code!=='GRILL5';
+  vbArtSetzen(v.type==='percent'?'percent':'fixed');
+  $('vbWert').value=v.value!=null?v.value:'';
+  $('vbDeckel').value=v.maxDiscount||0;
+  $('vbMin').value=v.minOrder||0;
+  $('vbUses').value=v.maxUses||0;
+  $('vbAb').value=v.validFrom||'';
+  $('vbBis').value=reakt&&abgelaufen?'':(v.validUntil||'');
+  $('vbModus').value=['pickup','delivery'].includes(v.mode)?v.mode:'any';
+  $('vbApp').checked=!!v.appOnly;
+  $('vbProKunde').value=proKunde;
+  $('vbKomb').checked=!!v.combinable;
+  $('vbNotiz').value=v.note||'';
+  $('vbBisHinweis').textContent=reakt&&abgelaufen?'Abgelaufen am '+vbDatum(v.validUntil)+'. Neues Ende wählen oder leer lassen, dann gilt der Code ohne Ende.':'';
+  $('vbUsesHinweis').textContent=reakt&&aufgebraucht?'Bisher '+n+' eingelöst. Neues Limit über '+n+' oder 0 für unbegrenzt.':'';
+  vbFehlerWeg();
+  setBtnLabel($('vbSpeichern'),reakt?'Reaktivieren':'Speichern');
+  $('vbOv').hidden=false;
+  $('vbOv').querySelector('.bf-inhalt').scrollTop=0;
+  document.body.style.overflow='hidden';
+  const ziel=reakt&&abgelaufen?'vbBis':reakt&&aufgebraucht?'vbUses':'vbSheet';
+  setTimeout(()=>{ if(!VB.offen) return; if(ziel==='vbSheet') $(ziel).focus(); else vbHinZu(ziel); },60);
+}
+function vbSchliessen(){
+  if(!VB.offen) return;
+  VB.offen=false;
+  $('vbOv').hidden=true;
+  document.body.style.overflow='';
+  const zurueck=VB.opener&&VB.opener.isConnected?VB.opener:document.querySelector('#vList [data-v-edit="'+CSS.escape(VB.code)+'"]');
+  if(zurueck) zurueck.focus();
+}
+async function vbSpeichern(){
+  const btn=$('vbSpeichern');
+  if(btn.classList.contains('is-busy')) return;
+  vbFehlerWeg();
+  const code=VB.code, reakt=VB.reakt;
+  const proKunde=parseInt($('vbProKunde').value,10)||0;
+  const voucher={
+    type:vbArt(),
+    value:parseFloat($('vbWert').value)||0,
+    maxDiscount:parseFloat($('vbDeckel').value)||0,
+    minOrder:parseFloat($('vbMin').value)||0,
+    maxUses:parseInt($('vbUses').value,10)||0,
+    validFrom:$('vbAb').value||null,
+    validUntil:$('vbBis').value||null,
+    maxPerCustomer:proKunde,
+    oncePerCustomer:proKunde===1,
+    combinable:$('vbKomb').checked,
+    mode:$('vbModus').value,
+    appOnly:$('vbApp').checked,
+    note:$('vbNotiz').value.trim(),
+  };
+  await withBusy(btn, async()=>{
+    let r;
+    try{ r=await vApi({action:'update',code,voucher,...(reakt?{reaktivieren:true}:{})}); }
+    catch(e){ toast('Keine Verbindung. Nichts gespeichert, deine Eingaben bleiben.','err'); return; }
+    if(!VB.offen||VB.code!==code) return;   // Blatt inzwischen geschlossen
+    if(r.ok){
+      vbSchliessen();
+      if(r.d.unveraendert){ toast('Nichts geändert','ok'); return; }
+      toast(reakt?code+' ist wieder aktiv':'Gespeichert','ok');
+      await loadVouchers();
+      return;
+    }
+    const feld=VB_FEHLER_FELD[r.d.error];
+    if(feld){ vbFehler(feld,r.d.hint||'Bitte prüfen.'); return; }
+    toast(r.d.hint||VB_TEXT[r.d.error]||'Nicht gespeichert. Bitte noch einmal versuchen.','err');
+  });
+}
+$('vbOv').addEventListener('click',(e)=>{
+  if(e.target===$('vbOv')){ vbSchliessen(); return; }
+  const art=e.target.closest('[data-vb-art]');
+  if(art){ vbArtSetzen(art.dataset.vbArt); return; }
+});
+$('vbZu').addEventListener('click',vbSchliessen);
+$('vbSpeichern').addEventListener('click',vbSpeichern);
+['vbWert','vbUses','vbBis'].forEach(id=>$(id).addEventListener('input',()=>vbFeldFrei(id)));
+document.addEventListener('keydown',(e)=>{
+  if(!VB.offen) return;
+  if(e.key==='Escape'){ e.preventDefault(); vbSchliessen(); return; }
+  if(e.key!=='Tab') return;
+  // Fokus im Blatt halten
+  const fokusierbar=[...$('vbOv').querySelectorAll('button:not([disabled]),input:not([disabled]),select,textarea')].filter(x=>x.offsetParent!==null);
+  if(!fokusierbar.length) return;
+  const erster=fokusierbar[0], letzter=fokusierbar[fokusierbar.length-1];
+  if(e.shiftKey&&(document.activeElement===erster||document.activeElement===$('vbSheet'))){ e.preventDefault(); letzter.focus(); }
+  else if(!e.shiftKey&&document.activeElement===letzter){ e.preventDefault(); erster.focus(); }
 });
 
 /* ---------------- Team-Verwaltung (Admin) ---------------- */
