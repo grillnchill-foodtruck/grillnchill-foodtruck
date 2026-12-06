@@ -5099,8 +5099,10 @@ $('vCreateBtn').addEventListener('click',async()=>{
    beim Anlegen, vorausgefüllt. Reaktivieren öffnet dasselbe Blatt mit dem
    Fokus auf dem Feld, das den Code sperrt. Spec:
    docs/superpowers/specs/2026-12-06-gutschein-bearbeiten-design.md */
-const VB={offen:false,code:'',reakt:false,opener:null,nr:0,sitzung:0};   // sitzung: zählt nur beim Abmelden, Antworten der alten Anmeldung werden verworfen   // nr: laufende Nummer je geöffnetem Blatt, ordnet Antworten zu
-const VB_FEHLER_FELD={bad_value:'vbWert',bad_dates:'vbBis',noch_abgelaufen:'vbBis',noch_aufgebraucht:'vbUses'};
+// sitzung: zählt nur beim Abmelden, Antworten der alten Anmeldung werden verworfen
+// nr: laufende Nummer je geöffnetem Blatt, ordnet Antworten zu
+const VB={offen:false,code:'',reakt:false,opener:null,nr:0,sitzung:0};
+const VB_FEHLER_FELD={bad_value:'vbWert',bad_dates:'vbBis',noch_abgelaufen:'vbBis',ende_fehlt:'vbBis',noch_aufgebraucht:'vbUses'};
 const VB_TEXT={
   not_found:'Diesen Code gibt es nicht mehr. Lade die Liste neu.',
   unauthorized:'Anmeldung abgelaufen. Bitte neu anmelden.',
@@ -5163,7 +5165,7 @@ function vbOeffnen(code, reakt, opener){
   $('vbProKunde').value=proKunde;
   $('vbKomb').checked=!!v.combinable;
   $('vbNotiz').value=v.note||'';
-  $('vbBisHinweis').textContent=reakt&&abgelaufen?'Abgelaufen am '+vbDatum(v.validUntil)+'. Neues Ende wählen oder leer lassen, dann gilt der Code ohne Ende.':'';
+  $('vbBisHinweis').textContent=reakt&&abgelaufen?'Abgelaufen am '+vbDatum(v.validUntil)+'. Neues Ende wählen.':'';
   $('vbUsesHinweis').textContent=reakt&&aufgebraucht?'Bisher '+n+' eingelöst. Neues Limit über '+n+' oder 0 für unbegrenzt.':'';
   vbFehlerWeg();
   $('vbSpaet').textContent='';
@@ -5230,12 +5232,16 @@ async function vbSpeichern(){
     const vorn=dazu?'':code+': ';   // gehört das Blatt nicht mehr dazu, steht der Code vor der Meldung
     if(r.ok){
       if(dazu) vbSchliessen();
-      else if(VB.offen&&VB.code===code&&!r.d.unveraendert) $('vbSpaet').textContent='Inzwischen gespeichert. Blatt neu öffnen.';
+      else if(VB.offen&&VB.code===code&&!r.d.unveraendert){
+        $('vbSpaet').textContent='Inzwischen gespeichert. Blatt neu öffnen.';
+        $('vbSpaet').scrollIntoView({block:'nearest'});   // auch sichtbar, wenn das Blatt nach unten gescrollt ist
+      }
       if(r.d.unveraendert){ toast(vorn+'Nichts geändert','ok'); return; }
       // Karte sofort auf den neuen Stand, bevor die Liste neu geladen ist
       const k=VOUCHERS.findIndex(x=>x.code===code);
       if(k>=0&&r.d.voucher){ VOUCHERS[k]={...r.d.voucher,bearbeitbar:VOUCHERS[k].bearbeitbar,uniqueCustomers:VOUCHERS[k].uniqueCustomers}; renderVouchers(); }
-      toast(reakt?code+' ist wieder aktiv':vorn+'Gespeichert','ok');
+      const ab=r.d.voucher&&r.d.voucher.validFrom;
+      toast(reakt?(ab&&ab>vHeute()?code+' startet am '+vbDatum(ab):code+' ist wieder aktiv'):vorn+'Gespeichert','ok');
       await loadVouchers();
       return;
     }

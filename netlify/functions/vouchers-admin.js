@@ -312,6 +312,9 @@ exports.handler = async (event) => {
         const neu = { ...alt, ...f };
         if (reaktivieren) {
           const bisher = alt.uses || 0;
+          if (!neu.validUntil && alt.validUntil && alt.validUntil < heuteBerlin()) {
+            return json(400, { error: 'ende_fehlt', hint: 'Bitte ein neues Ende wählen. Ohne Ende geht über Bearbeiten.' });
+          }
           if (neu.validUntil && neu.validUntil < heuteBerlin()) {
             return json(400, { error: 'noch_abgelaufen', hint: 'Bitte ein neues Ende ab heute wählen.' });
           }

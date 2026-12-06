@@ -32,7 +32,7 @@ Die festen Einträge der Übersicht (`system: true`, zum Beispiel WM) liegen nic
 
 **Eingabe:** `{ action: 'update', code, voucher: { type, value, maxDiscount, minOrder, validFrom, validUntil, maxUses, maxPerCustomer, oncePerCustomer, combinable, mode, appOnly, note }, reaktivieren?: true }`.
 
-**Prüfen:** Dieselben Regeln wie `create`. Die Prüfung der Felder zieht in eine gemeinsame reine Funktion `felderAus(inV)` in `netlify/functions/lib/gutschein-felder.js`, die `create` und `update` beide nutzen. Sie liefert entweder die bereinigten Felder oder `{ error, hint }` mit den heutigen Codes und Texten (`bad_value`, `bad_dates`).
+**Prüfen:** Dieselben Regeln wie `create`. Die Prüfung der Felder zieht in eine gemeinsame reine Funktion `felderAus(inV)` in `netlify/functions/lib/gutschein-felder.js`, die `create` und `update` beide nutzen. Sie liefert entweder die bereinigten Felder oder `{ error, hint }` mit den heutigen Codes und Texten (`bad_value`, `bad_dates`). Zusätzlich müssen `validFrom` und `validUntil` leer oder genau `JJJJ-MM-TT` mit gültigem Kalendertag sein, sonst `bad_dates` mit Hinweis „Datum bitte als JJJJ-MM-TT.“
 
 **Wirkung:**
 
@@ -45,6 +45,7 @@ Die festen Einträge der Übersicht (`system: true`, zum Beispiel WM) liegen nic
 **Reaktivieren:** Mit `reaktivieren: true` muss der Code nach dem Speichern einlösbar sein. Sonst lehnt der Server ab und schreibt nichts:
 
 - `validUntil` liegt vor heute (Berliner Datum): 400 `noch_abgelaufen`, Hinweis „Bitte ein neues Ende ab heute wählen.“
+- Der Code war abgelaufen (gespeichertes `validUntil` vor heute) und das neue `validUntil` ist leer: 400 `ende_fehlt`, Hinweis „Bitte ein neues Ende wählen. Ohne Ende geht über Bearbeiten.“ Geprüft wird vor `noch_abgelaufen`. Ein Code ohne Ablauf (zum Beispiel nur aufgebraucht) braucht kein Datum. Einen abgelaufenen Code ganz ohne Ende freizugeben geht über „Bearbeiten“ (Gültig bis leer) und dann „Aktivieren“.
 - `maxUses > 0` und `uses >= maxUses`: 400 `noch_aufgebraucht`, Hinweis „Bisher N eingelöst. Neues Limit über N oder 0 für unbegrenzt.“
 
 Ein Start in der Zukunft ist erlaubt, der Code steht dann als „Geplant“ in der Liste.
@@ -66,6 +67,7 @@ Bekannte Grenze: `send-email` selbst schreibt ohne Bedingung. Fällt dessen Lese
 | Code unbekannt | 404 `not_found` |
 | Geschenk-, Bonus- oder Empfehlungscode | 403 `nicht_bearbeitbar` |
 | Feld ungültig | 400 `bad_value` bzw. `bad_dates`, Hinweis wie beim Anlegen |
+| Reaktivieren, abgelaufen ohne neues Ende | 400 `ende_fehlt` |
 | Reaktivieren, noch abgelaufen | 400 `noch_abgelaufen` |
 | Reaktivieren, noch aufgebraucht | 400 `noch_aufgebraucht` |
 | Dreimal gleichzeitig geändert | 409 `parallel` |
@@ -93,15 +95,15 @@ Geschenk-, Bonus- und Empfehlungscodes zeigen keinen Bearbeiten-Knopf.
 
 **Reaktivieren:**
 
-- Abgelaufen: „Gültig bis“ ist leer und hat den Fokus. Darunter in Bernstein: „Abgelaufen am 31.10.2026. Neues Ende wählen oder leer lassen, dann gilt der Code ohne Ende.“
+- Abgelaufen: „Gültig bis“ ist leer und hat den Fokus. Darunter in Bernstein: „Abgelaufen am 31.10.2026. Neues Ende wählen.“
 - Aufgebraucht: „Einlösungen gesamt“ hat den Fokus. Darunter in Bernstein: „Bisher N eingelöst. Neues Limit über N oder 0 für unbegrenzt.“
 - Ist beides der Fall, stehen beide Hinweise da, der Fokus liegt auf „Gültig bis“.
 
 **Rückmeldung:**
 
-- Erfolg: Blatt zu, Toast „Gespeichert“ bzw. „UNI15 ist wieder aktiv“, Liste lädt neu.
+- Erfolg: Blatt zu, Toast „Gespeichert“ bzw. „UNI15 ist wieder aktiv“ (bei Start in der Zukunft „UNI15 startet am TT.MM.JJJJ“), Liste lädt neu.
 - `unveraendert`: Toast „Nichts geändert“, Blatt zu.
-- Feldfehler (`bad_value`, `bad_dates`, `noch_abgelaufen`, `noch_aufgebraucht`): Hinweis des Servers am betroffenen Feld, Blatt bleibt offen.
+- Feldfehler (`bad_value`, `bad_dates`, `ende_fehlt`, `noch_abgelaufen`, `noch_aufgebraucht`): Hinweis des Servers am betroffenen Feld, Blatt bleibt offen.
 - `parallel` und Netzfehler: Toast, Blatt bleibt offen mit den Eingaben.
 
 **Bedienung:** Schließen über das X, Escape und Tippen neben das Blatt, ohne Rückfrage. Tippflächen mindestens 44 px. Rot nur für Fehler, Hinweise in Bernstein. Keine Inline-Handler (CSP), Klicks über `data-*` und den vorhandenen Klick-Verteiler des Tabs.
@@ -113,7 +115,7 @@ Neues Testskript `werkzeug/gutschein-bearbeiten-test.js` mit Speicher im Arbeits
 - `felderAus`: gleiche Ergebnisse wie die bisherige Prüfung in `create` (Grenzen für Prozent und Betrag, Daten, Limits, Notiz).
 - `update` ändert die Felder und lässt `uses`, `usedBy`, `createdAt`, `createdBy` und die Zähler je Kunde unverändert.
 - Geschenk-, Bonus- und Empfehlungscode: 403 `nicht_bearbeitbar`, nichts geschrieben.
-- Reaktivieren eines abgelaufenen Codes ohne neues Ende: 400 `noch_abgelaufen`, nichts geschrieben. Mit neuem Ende: aktiv.
+- Reaktivieren eines abgelaufenen Codes mit leerem Ende: 400 `ende_fehlt`, mit altem oder gestrigem Ende `noch_abgelaufen`, nichts geschrieben. Mit neuem Ende: aktiv.
 - Reaktivieren eines aufgebrauchten Codes ohne höheres Limit: 400 `noch_aufgebraucht`. Mit höherem Limit: aktiv.
 - Keine Änderung: `unveraendert`, kein Protokoll.
 - Protokolltext mit Vorher und Nachher.

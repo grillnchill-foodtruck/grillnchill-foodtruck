@@ -22,6 +22,13 @@
  * ----------------------------------------------------------------------------
  */
 
+/* Datum: leer oder genau JJJJ-MM-TT mit gültigem Kalendertag (kein 2026-02-30). */
+function datumOk(d) {
+  if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  const t = new Date(d + 'T00:00:00Z');
+  return !isNaN(t) && t.toISOString().slice(0, 10) === d;
+}
+
 const runden = (x) => Math.round((parseFloat(x) || 0) * 100) / 100;
 
 function felderAus(eingabe) {
@@ -35,8 +42,8 @@ function felderAus(eingabe) {
     value,
     maxDiscount: type === 'percent' ? Math.max(0, runden(inV.maxDiscount)) : 0,
     minOrder: Math.max(0, runden(inV.minOrder)),
-    validFrom: inV.validFrom ? String(inV.validFrom).slice(0, 10) : null,
-    validUntil: inV.validUntil ? String(inV.validUntil).slice(0, 10) : null,
+    validFrom: inV.validFrom ? String(inV.validFrom) : null,
+    validUntil: inV.validUntil ? String(inV.validUntil) : null,
     maxUses: Math.max(0, parseInt(inV.maxUses, 10) || 0),
     oncePerCustomer: !!inV.oncePerCustomer,
     maxPerCustomer: Math.min(50, Math.max(0, parseInt(inV.maxPerCustomer, 10) || 0)),
@@ -45,6 +52,9 @@ function felderAus(eingabe) {
     appOnly: !!inV.appOnly,
     note: String(inV.note || '').slice(0, 120),
   };
+  if ((felder.validFrom && !datumOk(felder.validFrom)) || (felder.validUntil && !datumOk(felder.validUntil))) {
+    return { error: 'bad_dates', hint: 'Datum bitte als JJJJ-MM-TT.' };
+  }
   if (felder.validFrom && felder.validUntil && felder.validFrom > felder.validUntil) {
     return { error: 'bad_dates', hint: '„Gültig bis" liegt vor „Gültig ab"' };
   }

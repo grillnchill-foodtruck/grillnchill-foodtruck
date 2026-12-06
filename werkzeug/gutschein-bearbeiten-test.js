@@ -146,7 +146,7 @@ const UNI15 = () => ({
     { type: 'percent', value: 0.99 }, { type: 'percent', value: 1 }, { type: 'percent', value: 100 }, { type: 'percent', value: 100.5 },
     { type: 'percent', value: 15, maxDiscount: '7.555' }, { type: 'percent', value: 15, maxDiscount: -3 }, { type: 'fixed', value: 5, maxDiscount: 9 },
     { type: 'quatsch', value: 3, minOrder: '19.999' }, { value: 5, minOrder: -1 },
-    { value: 5, validFrom: '2026-12-24T10:00:00Z', validUntil: '2026-12-31' }, { value: 5, validFrom: '2026-12-31', validUntil: '2026-12-24' },
+    { value: 5, validFrom: '2026-12-24', validUntil: '2026-12-31' }, { value: 5, validFrom: '2026-12-31', validUntil: '2026-12-24' },
     { value: 5, validFrom: '2026-12-24', validUntil: '2026-12-24' }, { value: 5, validFrom: '', validUntil: null },
     { value: 5, maxUses: '7' }, { value: 5, maxUses: -2 }, { value: 5, maxUses: 'viele' },
     { value: 5, maxPerCustomer: 99 }, { value: 5, maxPerCustomer: -1 }, { value: 5, maxPerCustomer: '3', oncePerCustomer: 1 },
@@ -155,6 +155,14 @@ const UNI15 = () => ({
   ];
   const abweichend = faelle.filter((e) => !gleich(felder.felderAus(e), bisherigePruefung(e)));
   ok('felderAus: ' + faelle.length + ' Eingaben ergeben dasselbe wie die bisherige Prüfung in create', abweichend.length === 0, abweichend);
+  const schlecht = ['31.12.2026', '2026-02-30', '2026-13-01', '2026-12-24T10:00:00Z', '2026-1-5', 'morgen', ' 2026-12-24', 20261224];
+  const schlechtOk = schlecht.every((d) => ['validFrom', 'validUntil'].every((f) => {
+    const x = felder.felderAus({ value: 5, [f]: d });
+    return x.error === 'bad_dates' && x.hint === 'Datum bitte als JJJJ-MM-TT.';
+  }));
+  ok('felderAus: schlecht geformte Daten (' + schlecht.length + ' Fälle, Ab und Bis) abgewiesen mit bad_dates', schlechtOk);
+  ok('felderAus: 29.02.2028 (Schaltjahr) gilt, 29.02.2027 nicht',
+    !felder.felderAus({ value: 5, validUntil: '2028-02-29' }).error && felder.felderAus({ value: 5, validUntil: '2027-02-29' }).error === 'bad_dates');
   ok('felderAus: Prozent 0,99 abgewiesen, Hinweis wie bisher', gleich(felder.felderAus({ type: 'percent', value: 0.99 }), { error: 'bad_value', hint: 'Prozent: 1–100' }));
   ok('felderAus: Betrag 200,01 abgewiesen, Hinweis wie bisher', gleich(felder.felderAus({ value: 200.01 }), { error: 'bad_value', hint: 'Betrag: 0,50–200 €' }));
   ok('felderAus: Ende vor Start abgewiesen (bad_dates)', felder.felderAus({ value: 5, validFrom: '2026-12-31', validUntil: '2026-12-24' }).error === 'bad_dates');
@@ -168,6 +176,10 @@ const UNI15 = () => ({
   ok('create: Prozent über 100 abgewiesen, Hinweis wie bisher', r.s === 400 && r.d.error === 'bad_value' && r.d.hint === 'Prozent: 1–100' && !lies('vouchers', 'c:NEU10'), r);
   r = await rufe({ action: 'create', voucher: { code: 'neu10', value: 5, validFrom: '2026-12-31', validUntil: '2026-12-01' } });
   ok('create: Ende vor Start abgewiesen, nichts geschrieben', r.s === 400 && r.d.error === 'bad_dates' && !lies('vouchers', 'c:NEU10'), r);
+  for (const d of ['31.12.2026', '2026-02-30']) {
+    r = await rufe({ action: 'create', voucher: { code: 'neu11', value: 5, validUntil: d } });
+    ok('create: Datum ' + d + ' abgewiesen (bad_dates), nichts geschrieben', r.s === 400 && r.d.error === 'bad_dates' && r.d.hint === 'Datum bitte als JJJJ-MM-TT.' && !lies('vouchers', 'c:NEU11'), r);
+  }
   const eingabe = { code: 'neu10', type: 'percent', value: 10, maxDiscount: 6, minOrder: 15, validFrom: '2026-12-01', validUntil: '2026-12-31',
     maxUses: 50, maxPerCustomer: 2, combinable: true, mode: 'pickup', appOnly: true, note: 'Flyer Uni' };
   r = await rufe({ action: 'create', voucher: eingabe });
@@ -213,6 +225,12 @@ const UNI15 = () => ({
   ok('update Prozent 0: 400 bad_value mit Hinweis wie beim Anlegen, nichts geschrieben', r.s === 400 && r.d.error === 'bad_value' && r.d.hint === 'Prozent: 1–100' && etag('c:UNI15') === e0, r);
   r = await rufe({ action: 'update', code: 'UNI15', voucher: ausBlatt(lies('vouchers', 'c:UNI15'), { validFrom: '2026-12-31', validUntil: '2026-12-01' }) });
   ok('update Ende vor Start: 400 bad_dates, nichts geschrieben', r.s === 400 && r.d.error === 'bad_dates' && etag('c:UNI15') === e0, r);
+  for (const d of ['31.12.2026', '2026-02-30']) {
+    for (const feld of ['validFrom', 'validUntil']) {
+      r = await rufe({ action: 'update', code: 'UNI15', voucher: ausBlatt(lies('vouchers', 'c:UNI15'), { [feld]: d }) });
+      ok('update: ' + feld + ' ' + d + ' abgewiesen (bad_dates), nichts geschrieben', r.s === 400 && r.d.error === 'bad_dates' && r.d.hint === 'Datum bitte als JJJJ-MM-TT.' && etag('c:UNI15') === e0, r);
+    }
+  }
   r = await rufe({ action: 'update', code: 'UNI15', voucher: ausBlatt(lies('vouchers', 'c:UNI15'), { note: 'fremd' }) }, 'falsch');
   ok('update ohne Anmeldung: 401, nichts geschrieben', r.s === 401 && etag('c:UNI15') === e0, r);
 
@@ -251,9 +269,16 @@ const UNI15 = () => ({
   vc = await imShop('UNI15', true);
   ok('voucher-check: in der App gültig', vc.valid === true, vc);
   lege('vouchers', 'c:HEUTEAUS', { ...UNI15(), code: 'HEUTEAUS', appOnly: false, validUntil: tag(-3) });
+  e0 = etag('c:HEUTEAUS');
   r = await rufe({ action: 'update', code: 'HEUTEAUS', reaktivieren: true, voucher: ausBlatt(lies('vouchers', 'c:HEUTEAUS'), { validUntil: '' }) });
-  ok('Reaktivieren mit leerem Ende: aktiv ohne Ende („offen“ im Protokoll)',
-    r.s === 200 && lies('vouchers', 'c:HEUTEAUS').validUntil === null && / → offen$/.test(protokoll().pop()) && (await imShop('HEUTEAUS', false)).valid === true, r);
+  ok('Reaktivieren eines abgelaufenen Codes mit leerem Ende: 400 ende_fehlt mit Hinweis, nichts geschrieben',
+    r.s === 400 && r.d.error === 'ende_fehlt' && r.d.hint === 'Bitte ein neues Ende wählen. Ohne Ende geht über Bearbeiten.' && etag('c:HEUTEAUS') === e0, r);
+  const nProt = protokoll().length;
+  r = await rufe({ action: 'update', code: 'HEUTEAUS', reaktivieren: true, voucher: ausBlatt(lies('vouchers', 'c:HEUTEAUS'), { validUntil: null, maxUses: 5 }) });
+  ok('ende_fehlt kommt vor noch_aufgebraucht (null statt leer, auch mit Limit unter uses)', r.d.error === 'ende_fehlt' && etag('c:HEUTEAUS') === e0 && protokoll().length === nProt, r);
+  r = await rufe({ action: 'update', code: 'HEUTEAUS', voucher: ausBlatt(lies('vouchers', 'c:HEUTEAUS'), { validUntil: '' }) });
+  ok('Bearbeiten (ohne Reaktivieren) mit leerem Ende bleibt erlaubt („offen“ im Protokoll)',
+    r.s === 200 && lies('vouchers', 'c:HEUTEAUS').validUntil === null && / → offen$/.test(protokoll().pop()), r);
   lege('vouchers', 'c:BISHEUTE', { ...UNI15(), code: 'BISHEUTE', appOnly: false, active: false });
   r = await rufe({ action: 'update', code: 'BISHEUTE', reaktivieren: true, voucher: ausBlatt(lies('vouchers', 'c:BISHEUTE'), { validUntil: tag(0) }) });
   ok('Reaktivieren mit Ende heute: erlaubt, pausierter Code wird aktiv', r.s === 200 && lies('vouchers', 'c:BISHEUTE').active === true, r);
@@ -271,6 +296,7 @@ const UNI15 = () => ({
   ok('Reaktivieren ohne höheres Limit: 400 noch_aufgebraucht mit Zahl, nichts geschrieben',
     r.s === 400 && r.d.error === 'noch_aufgebraucht' && r.d.hint === 'Bisher 20 eingelöst. Neues Limit über 20 oder 0 für unbegrenzt.' && etag('c:FLYER5') === e0, r);
   r = await rufe({ action: 'update', code: 'FLYER5', reaktivieren: true, voucher: ausBlatt(lies('vouchers', 'c:FLYER5'), { maxUses: 30 }) });
+  ok('Reaktivieren eines aufgebrauchten Codes ohne Ende (nie befristet) braucht kein Datum', r.s === 200 && lies('vouchers', 'c:FLYER5').validUntil === null, r);
   ok('Reaktivieren mit Limit 30: aktiv, uses bleibt 20', r.s === 200 && lies('vouchers', 'c:FLYER5').active === true && lies('vouchers', 'c:FLYER5').uses === 20, r);
   ok('Protokoll: Reaktiviert mit Einlösungen gesamt', protokoll().pop() === 'Reaktiviert: FLYER5: Einlösungen gesamt 20 → 30', protokoll());
   vc = await imShop('FLYER5', false);
@@ -300,6 +326,23 @@ const UNI15 = () => ({
   ok('dreimal Konflikt: 409 parallel mit Hinweis, Felder unverändert, alle Einlösungen gezählt, kein Protokoll',
     r.s === 409 && r.d.error === 'parallel' && r.d.hint === 'Gerade gleichzeitig geändert. Bitte noch einmal speichern.'
     && eingeschoben === 3 && u.minOrder === 20 && u.uses === 24 && protokoll().length === anzahlVorher, [r, u.uses, u.minOrder]);
+  /* Reaktivieren, während eine Einlösung uses auf maxUses hebt */
+  lege('vouchers', 'c:RENNEN', { ...lies('vouchers', 'c:FLYER5'), code: 'RENNEN', active: false, maxUses: 20, uses: 19 });
+  eingeschoben = 0;
+  vorSchreiben = async (name, k, o) => { if (name === 'vouchers' && k === 'c:RENNEN' && o.onlyIfMatch && eingeschoben < 1) { eingeschoben++; einloesen(k); } };
+  r = await rufe({ action: 'update', code: 'RENNEN', reaktivieren: true, voucher: ausBlatt(lies('vouchers', 'c:RENNEN'), { maxUses: 20 }) });
+  vorSchreiben = null;
+  u = lies('vouchers', 'c:RENNEN');
+  ok('Reaktivieren, während eine Einlösung uses auf maxUses hebt: zweiter Versuch noch_aufgebraucht, Code bleibt aus',
+    eingeschoben === 1 && r.s === 400 && r.d.error === 'noch_aufgebraucht' && /^Bisher 20 eingelöst/.test(r.d.hint) && u.active === false && u.uses === 20, [r, u]);
+  /* Löschen zwischen Lesen und Schreiben */
+  lege('vouchers', 'c:WEGDAMIT', { ...lies('vouchers', 'c:FLYER5'), code: 'WEGDAMIT' });
+  eingeschoben = 0;
+  vorSchreiben = async (name, k, o) => { if (name === 'vouchers' && k === 'c:WEGDAMIT' && o.onlyIfMatch && eingeschoben < 1) { eingeschoben++; daten.delete('vouchers|' + k); } };
+  r = await rufe({ action: 'update', code: 'WEGDAMIT', voucher: ausBlatt(lies('vouchers', 'c:WEGDAMIT'), { minOrder: 40 }) });
+  vorSchreiben = null;
+  ok('Löschen zwischen Lesen und Schreiben: zweiter Versuch 404 not_found, nichts neu angelegt',
+    eingeschoben === 1 && r.s === 404 && r.d.error === 'not_found' && !lies('vouchers', 'c:WEGDAMIT'), r);
   ohneEtag = true;
   let bedingung = null;
   vorSchreiben = async (name, k, o) => { if (name === 'vouchers' && k === 'c:FLYER5') bedingung = o; };
