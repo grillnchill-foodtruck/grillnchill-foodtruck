@@ -37,6 +37,7 @@ const { passwortAusSitzung } = require('./lib/admin-sitzung');
 const { mitglied } = require('./lib/team-passwort');
 const { codeNormalisieren } = require('./lib/gutschein-code');
 const gutscheinNutzung = require('./lib/gutschein-nutzung');
+const { felderAus } = require('./lib/gutschein-felder');
 
 /* Reservierte Codes: die Aktion und der Code für Testbestellungen. Letzterer
    kommt aus TEST_ORDER_CODE – stünde er hier fest, liesse sich nach einer
@@ -258,35 +259,18 @@ exports.handler = async (event) => {
         return json(409, { error: 'exists', hint: 'Kollidiert mit einem persönlichen Gutschein' });
       }
 
-      const type = inV.type === 'percent' ? 'percent' : 'fixed';
-      const value = Math.round((parseFloat(inV.value) || 0) * 100) / 100;
-      if (type === 'percent' && (value < 1 || value > 100)) return json(400, { error: 'bad_value', hint: 'Prozent: 1–100' });
-      if (type === 'fixed' && (value < 0.5 || value > 200)) return json(400, { error: 'bad_value', hint: 'Betrag: 0,50–200 €' });
-
+      // Prüfung der Felder gemeinsam mit update (lib/gutschein-felder.js)
+      const f = felderAus(inV);
+      if (f.error) return json(400, f);
       const v = {
         code,
-        type,
-        value,
-        maxDiscount: type === 'percent' ? Math.max(0, Math.round((parseFloat(inV.maxDiscount) || 0) * 100) / 100) : 0,
-        minOrder: Math.max(0, Math.round((parseFloat(inV.minOrder) || 0) * 100) / 100),
-        validFrom: inV.validFrom ? String(inV.validFrom).slice(0, 10) : null,
-        validUntil: inV.validUntil ? String(inV.validUntil).slice(0, 10) : null,
-        maxUses: Math.max(0, parseInt(inV.maxUses, 10) || 0),
-        oncePerCustomer: !!inV.oncePerCustomer,
-        maxPerCustomer: Math.min(50, Math.max(0, parseInt(inV.maxPerCustomer, 10) || 0)),
-        combinable: !!inV.combinable,
-        mode: ['pickup', 'delivery'].includes(inV.mode) ? inV.mode : 'any',
-        appOnly: !!inV.appOnly,
+        ...f,
         active: true,
-        note: String(inV.note || '').slice(0, 120),
         createdAt: new Date().toISOString(),
         createdBy: who.name,
         uses: 0,
         usedBy: {},
       };
-      if (v.validFrom && v.validUntil && v.validFrom > v.validUntil) {
-        return json(400, { error: 'bad_dates', hint: '„Gültig bis" liegt vor „Gültig ab"' });
-      }
       await s.setJSON('c:' + code, v);
       if (code === 'GRILL5') {
         try { await s.delete('meta:grill5'); } catch (e) {}
