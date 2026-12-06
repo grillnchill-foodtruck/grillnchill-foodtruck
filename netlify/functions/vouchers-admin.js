@@ -6,6 +6,9 @@
  *   POST { password, action, ... }
  *     list                     → { vouchers: [...] }
  *     create { voucher }       → legt Kampagnen-Gutschein an (Store-Key c:<CODE>)
+ *     update { code, voucher, reaktivieren? }
+ *                              → ändert einen Aktionscode, mit reaktivieren: true
+ *                                auch wieder einlösbar (lib/gutschein-felder.js)
  *     toggle { code }          → aktiv <-> pausiert
  *     delete { code }          → löscht den Gutschein
  *
@@ -37,7 +40,7 @@ const { passwortAusSitzung } = require('./lib/admin-sitzung');
 const { mitglied } = require('./lib/team-passwort');
 const { codeNormalisieren } = require('./lib/gutschein-code');
 const gutscheinNutzung = require('./lib/gutschein-nutzung');
-const { felderAus } = require('./lib/gutschein-felder');
+const { felderAus, bearbeitbar, aenderungen, protokollText, heuteBerlin } = require('./lib/gutschein-felder');
 
 /* Reservierte Codes: die Aktion und der Code für Testbestellungen. Letzterer
    kommt aus TEST_ORDER_CODE – stünde er hier fest, liesse sich nach einer
@@ -111,6 +114,16 @@ function describe(v) {
 }
 
 
+/* Eintrag mit ETag lesen. Ohne getWithMetadata oder ohne ETag (lokaler Speicher)
+   ist etag null, dann schreibt update ohne Bedingung. */
+async function lesenMitEtag(s, key) {
+  if (typeof s.getWithMetadata === 'function') {
+    const g = await s.getWithMetadata(key, { type: 'json' });
+    return g ? { data: g.data, etag: g.etag || null } : { data: null, etag: null };
+  }
+  return { data: await s.get(key, { type: 'json' }), etag: null };
+}
+
 // GRILL5: dauerhafter Aktionscode. Legt sich beim ersten Kontakt selbst als echter
 // Gutschein an (zählt Einlösungen, im Admin steuerbar). Aktiv ab 20.07.2026.
 async function ensureGrill5(vs) {
@@ -165,6 +178,7 @@ exports.handler = async (event) => {
         if (!v) continue;
         const { usedBy, ...rest } = v; // Hashes bleiben serverseitig
         rest.uniqueCustomers = usedBy ? Object.keys(usedBy).length : 0;
+        rest.bearbeitbar = bearbeitbar(rest);   // nur Aktionscodes, siehe lib/gutschein-felder.js
         out.push(rest);
       }
       out.sort((a, b2) => new Date(b2.createdAt || 0) - new Date(a.createdAt || 0));
@@ -184,6 +198,7 @@ exports.handler = async (event) => {
         validUntil: '2026-07-20',
         combinable: false,
         note: 'WM-Aktion – fest im Shop hinterlegt, endet automatisch am 20.07.2026',
+        bearbeitbar: false,
       });
       // Gekaufte Geschenkgutscheine (Kauf-Vorgänge aus dem Bestell-Store)
       const purchases = [];
@@ -277,6 +292,46 @@ exports.handler = async (event) => {
       }
       await auditLog(who, 'Gutschein', 'Angelegt: ' + describe(v) + (v.note ? ' – ' + v.note : ''));
       return json(200, { ok: true, code });
+    }
+
+    /* Aktionscode bearbeiten, mit reaktivieren: true auch wieder einschalten.
+       send-email zählt Einlösungen im selben Eintrag hoch. Deshalb wird nur auf
+       den gelesenen Stand geschrieben (ETag); hat sich der Eintrag dazwischen
+       geändert, kommen dieselben Felder auf den frischen Stand, höchstens
+       dreimal. Zähler, Anlage und Einlöse-Felder bleiben, wie sie sind. */
+    if (action === 'update') {
+      const code = cleanCode(input.code);
+      const key = 'c:' + code;
+      const reaktivieren = input.reaktivieren === true;
+      const f = felderAus(input.voucher);
+      for (let versuch = 0; versuch < 3; versuch++) {
+        const { data: alt, etag } = await lesenMitEtag(s, key);
+        if (!code || !alt) return json(404, { error: 'not_found' });
+        if (!bearbeitbar(alt)) return json(403, { error: 'nicht_bearbeitbar', hint: 'Geschenk-, Bonus- und Empfehlungscodes lassen sich nicht bearbeiten.' });
+        if (f.error) return json(400, f);
+        const neu = { ...alt, ...f };
+        if (reaktivieren) {
+          const bisher = alt.uses || 0;
+          if (neu.validUntil && neu.validUntil < heuteBerlin()) {
+            return json(400, { error: 'noch_abgelaufen', hint: 'Bitte ein neues Ende ab heute wählen.' });
+          }
+          if (neu.maxUses > 0 && bisher >= neu.maxUses) {
+            return json(400, { error: 'noch_aufgebraucht', hint: 'Bisher ' + bisher + ' eingelöst. Neues Limit über ' + bisher + ' oder 0 für unbegrenzt.' });
+          }
+          neu.active = true;
+        } else if (!aenderungen(alt, neu).length) {
+          return json(200, { ok: true, unveraendert: true });
+        }
+        neu.editedAt = new Date().toISOString();
+        neu.editedBy = who.name;
+        const erg = await s.setJSON(key, neu, etag ? { onlyIfMatch: etag } : {});
+        if (erg && erg.modified === false) continue;   // inzwischen eingelöst: neu lesen
+        try { await s.delete('stat:' + code); } catch (e) {}   // Auswertung rechnet mit den neuen Limits
+        await auditLog(who, 'Gutschein', protokollText(code, alt, neu, reaktivieren));
+        const { usedBy, ...ohneHashes } = neu;
+        return json(200, { ok: true, voucher: ohneHashes });
+      }
+      return json(409, { error: 'parallel', hint: 'Gerade gleichzeitig geändert. Bitte noch einmal speichern.' });
     }
 
     // Manuell als eingelöst markieren / Einlösung zurücknehmen (z. B. Einlösung am Truck)
