@@ -791,6 +791,15 @@ function t(key) {
       || key;
 }
 
+// Gibt es für den Schlüssel überhaupt einen Text? applyTranslations schreibt
+// nur dann. Sonst bliebe bei einem veralteten Sprachpaket der rohe Schlüssel
+// stehen: Google hat so „Cat.titel“ als Titel der Catering-Seite übernommen,
+// weil sein Renderer eine ältere i18n.js aus dem Zwischenspeicher nahm. Ohne
+// Text bleibt das ausgelieferte HTML stehen.
+function i18nVorhanden(key) {
+  return !!(key && ((I18N[currentLang] && I18N[currentLang][key]) || (I18N.de && I18N.de[key])));
+}
+
 // Platzhalter {name} aus data-i18n-vars='{"name":"…"}' einsetzen (Zahlen,
 // die der Build aus speisekarte.js schreibt, z. B. Kilometer und Gebühren)
 function i18nWert(el, key) {
@@ -806,6 +815,7 @@ function i18nWert(el, key) {
 }
 function applyTranslations() {
   document.querySelectorAll('[data-i18n]').forEach((el) => {
+    if (!i18nVorhanden(el.getAttribute('data-i18n'))) return;
     const val = i18nWert(el, el.getAttribute('data-i18n'));
     // Nur schreiben, wenn sich etwas ändert: Ein Neuschreiben gleichen Textes
     // zählt als neues Zeichnen und schob den LCP auf /firmen auf 6,8 s.
@@ -814,24 +824,29 @@ function applyTranslations() {
   // Texte mit Links oder Hervorhebungen (Unterseiten). Die Werte stammen aus
   // unseren eigenen Sprachpaketen, nie aus Eingaben.
   document.querySelectorAll('[data-i18n-html]').forEach((el) => {
+    if (!i18nVorhanden(el.getAttribute('data-i18n-html'))) return;
     const val = i18nWert(el, el.getAttribute('data-i18n-html'));
     if (val && el.innerHTML !== val) el.innerHTML = val;
   });
   document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
     const key = el.getAttribute('data-i18n-placeholder');
+    if (!i18nVorhanden(key)) return;
     const val = t(key);
     if (val) el.setAttribute('placeholder', val);
   });
   document.querySelectorAll('[data-i18n-alt]').forEach((el) => {
+    if (!i18nVorhanden(el.getAttribute('data-i18n-alt'))) return;
     const val = t(el.getAttribute('data-i18n-alt'));
     if (val) el.setAttribute('alt', val);
   });
   // Screenreader-Labels mitübersetzen (Sprachmix DE/EN vermeiden)
   document.querySelectorAll('[data-i18n-aria]').forEach((el) => {
+    if (!i18nVorhanden(el.getAttribute('data-i18n-aria'))) return;
     const val = i18nWert(el, el.getAttribute('data-i18n-aria'));
     if (val) el.setAttribute('aria-label', val);
   });
   document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+    if (!i18nVorhanden(el.getAttribute('data-i18n-title'))) return;
     const val = t(el.getAttribute('data-i18n-title'));
     if (val) el.setAttribute('title', val);
   });
