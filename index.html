@@ -19051,6 +19051,16 @@ async function zahlungRueckkehrPruefen(o) {
   try { pending = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); } catch (e) {}
   const offen = !!(pending && !pending.isTest && pending.checkoutId);
 
+  /* Hintergrund-Takt oder „Status prüfen“, aber im Speicher steht inzwischen
+     ein anderer Vorgang (zweiter Tab): Den hat der Server nur angelegt, weil
+     der geprüfte weder bezahlt noch unklar war. Die Prüfung ist damit
+     erledigt; den fremden Vorgang nicht anfassen, schon gar nicht stornieren. */
+  if ((o.leise || o.knopf) && ZAHLUNG_PRUEFUNG && ZAHLUNG_PRUEFUNG.ref && pending
+      && pending.reference !== ZAHLUNG_PRUEFUNG.ref) {
+    zahlungPruefungBeenden();
+    return;
+  }
+
   /* Sperre ZUERST, vor jedem await: Solange geprüft wird, bestellt niemand
      (auch nicht bar). Auch bei der Selbstheilung ohne ?payment=. */
   if (offen) zahlungPruefungSperren(pending);

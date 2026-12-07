@@ -523,6 +523,21 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
     const w6 = rueckkehrWelt({ suche: '', speicher: {}, netz: () => nie() });
     await w6.ctx.handlePaymentReturn();
     ok('D24 ohne offenen Vorgang: keine Sperre, keine Abfrage', !w6.ctx.__sperre() && w6.anfragen.length === 0);
+
+    // Zweiter Tab legt während des Prüfzustands einen neuen Vorgang an: der Takt
+    // beendet die Prüfung und fasst den fremden Vorgang nicht an (kein Storno)
+    const w7 = rueckkehrWelt({ suche: '?payment=return', speicher: { gnc_pending_v1: P('GNC-D25') }, netz: (url) => {
+      if (/sumup-status/.test(url)) return Promise.reject(new TypeError('Failed to fetch'));
+      return Promise.resolve(antwort(200, { ok: true, cancelled: true }));
+    } });
+    await w7.ctx.handlePaymentReturn();
+    await ruhe();
+    const vorTab = w7.anfragen.length;
+    w7.ls.setItem('gnc_pending_v1', P('GNC-NEU', { zurueck: false }));
+    await w7.uhr.vor(15000);
+    ok('D27 anderer Tab mit neuem Vorgang: Prüfzustand endet, keine Abfrage, kein Storno',
+      !w7.ctx.__sperre() && w7.anfragen.length === vorTab && JSON.parse(w7.ls.getItem('gnc_pending_v1')).reference === 'GNC-NEU'
+      && w7.uhr.intervalle().length === 0, { sperre: w7.ctx.__sperre(), n: w7.anfragen.length - vorTab });
   }
   {
     const hpr = funktion(HTML, 'zahlungRueckkehrPruefen') || '';
