@@ -8078,10 +8078,31 @@ const PENDING_STORE_KEY = 'gnc_pending_v1';
 function saveCart() {
   try { localStorage.setItem(CART_STORE_KEY, JSON.stringify(cart)); } catch (e) {}
 }
+/* Warenkorb-Einträge aus dem Speicher (loadCart), dem Konto („Nochmal
+   bestellen“), der letzten Bestellung und aus Dauerbestellungen prüfen, bevor
+   sie in den Warenkorb kommen. Schlüssel landen später in Attributen und
+   Aufrufen (data-on-click="updateQty('…')"), wo escG nicht schützt. Muster wie
+   grpSchluesselOk und group-order.js; Menge ganze Zahl von 1 bis 99 wie die
+   Menü- und Dip-Auswahl (configQty, dipQty) und die Preisprüfung des Servers.
+   Ungültige Einträge werden still verworfen. */
+const WK_MAX_MENGE = 99;
+function wkEintragOk(key, entry) {
+  return typeof key === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(key)
+    && !!entry && typeof entry === 'object' && !Array.isArray(entry)
+    && Number.isInteger(entry.qty) && entry.qty >= 1 && entry.qty <= WK_MAX_MENGE
+    && MENU.some(m => m.id === entry.menuId);
+}
 function loadCart() {
   try {
     const s = localStorage.getItem(CART_STORE_KEY);
-    if (s) { const c = JSON.parse(s); if (c && typeof c === 'object') cart = c; }
+    if (s) {
+      const c = JSON.parse(s);
+      if (c && typeof c === 'object' && !Array.isArray(c)) {
+        const sauber = {};
+        Object.keys(c).forEach(key => { if (wkEintragOk(key, c[key])) sauber[key] = c[key]; });
+        cart = sauber;
+      }
+    }
   } catch (e) {}
 }
 function saveCustomerData() {
@@ -9495,12 +9516,13 @@ function standingFill(id) {
 function fillCartFromItems(items, mode) {
   let dazu = 0;
   (items || []).forEach(i => {
-    if (!MENU.find(m => m.id === i.menuId)) return;   // Artikel gibt es nicht mehr
+    if (!i || !MENU.find(m => m.id === i.menuId)) return;   // Artikel gibt es nicht mehr
     const key = i.key || cartKey(i.menuId, i.double);
     const eintrag = { menuId: i.menuId, qty: i.qty, double: !!i.double };
     if (i.isMenu) { eintrag.isMenu = true; eintrag.side = i.side; eintrag.drink = i.drink; eintrag.dip = i.dip; }
     else if (i.dip) eintrag.dip = i.dip;
-    if (cart[key]) cart[key].qty += i.qty; else cart[key] = eintrag;
+    if (!wkEintragOk(key, eintrag)) return;   // fremder Schlüssel oder unplausible Menge
+    if (cart[key]) cart[key].qty = Math.min(WK_MAX_MENGE, cart[key].qty + i.qty); else cart[key] = eintrag;
     dazu += i.qty;
   });
   if (!dazu) { flashCartNotice(t('so.items_gone')); return; }
@@ -9681,8 +9703,7 @@ function accReorderFallback() {
   if (!last) { flashAccMsg(t('acc.reorder_gone')); return; }
   let any = false;
   for (const key in last) {
-    const e = last[key];
-    if (e && MENU.find(m => m.id === e.menuId)) { any = true; break; }
+    if (wkEintragOk(key, last[key])) { any = true; break; }
   }
   if (!any) { flashAccMsg(t('acc.reorder_gone')); return; }
   closeAccountOverlay();
@@ -9831,7 +9852,8 @@ function restoreCartSnapshot(snapObj) {
   let added = 0;
   for (const key in snapObj) {
     const entry = snapObj[key];
-    if (!entry || !MENU.find(m => m.id === entry.menuId)) continue; // unbekannte Artikel überspringen
+    // unbekannte Artikel, fremde Schlüssel und unplausible Mengen überspringen
+    if (!wkEintragOk(key, entry)) continue;
     cart[key] = { ...entry };
     added++;
   }
@@ -9844,8 +9866,9 @@ function repeatLastOrder() {
   let added = 0;
   for (const key in last) {
     const entry = last[key];
-    if (!entry || !MENU.find(m => m.id === entry.menuId)) continue; // unbekannte Artikel überspringen
-    if (cart[key]) cart[key].qty += entry.qty;
+    // unbekannte Artikel, fremde Schlüssel und unplausible Mengen überspringen
+    if (!wkEintragOk(key, entry)) continue;
+    if (cart[key]) cart[key].qty = Math.min(WK_MAX_MENGE, cart[key].qty + entry.qty);
     else cart[key] = { ...entry };
     added += entry.qty;
   }
