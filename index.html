@@ -18581,15 +18581,19 @@ async function passKaufen(btn) {
   try {
     var alt = null;
     try { alt = JSON.parse(localStorage.getItem(PASS_PENDING_KEY) || 'null'); } catch (e) {}
-    var r = await fetch('/burger-pass', {
+    var r = await fetchMitFrist('/burger-pass', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'kaufen', email: ACCOUNT.email, token: ACCOUNT.token, lang: currentLang,
         appMode: APP_FORCED ? 1 : 0,
         supersedes: (alt && alt.reference && alt.checkoutId) ? { reference: alt.reference, checkoutId: alt.checkoutId } : null,
       }),
-    });
+    }, FRISTEN.pass);
     var d = await r.json().catch(function () { return {}; });
+    // Voriger Kauf schon bezahlt (Befund D1): keine neue Kasse, über den Rückkehr-Weg abschließen
+    if (r.status === 409 && d && d.error === 'vorheriger_bezahlt') { passRueckkehr(true, t('pay.prev_paid')); return; }
+    // Stand des vorigen Kaufs unklar: Hinweis mit „Status prüfen“, nicht noch einmal kassieren
+    if (r.status === 503 && d && d.error === 'vorheriger_unklar') { passPruefHinweis(); return; }
     if (r.status === 403) {
       if (SHOP_STATUS.zahlung) SHOP_STATUS.zahlung.pass = null;
       renderAccount();
@@ -18602,7 +18606,7 @@ async function passKaufen(btn) {
     weiter = true;
     window.location.href = d.hosted_checkout_url;
   } catch (e) {
-    flashAccMsg(t('acc.err_network'), btn);
+    flashAccMsg(t(istZeitlimit(e) ? 'co.net_timeout' : 'acc.err_network'), btn);
   } finally {
     // Beim Sprung zu SumUp bleibt der Knopf im Wartezustand
     if (!weiter) gncBusy(btn, false);
@@ -18624,31 +18628,42 @@ function passKontoOeffnen(meldung, fehler) {
 
 /* Rückkehr von der SumUp-Seite (?pass=return) und Link aus den
    Erinnerungsmails (?pass=konto). Ausgestellt wird nur, wenn der Server bei
-   SumUp PAID bestätigt (burger-pass.js, Aktion 'pruefen'). */
-async function passRueckkehr() {
+   SumUp PAID bestätigt (burger-pass.js, Aktion 'pruefen').
+   erzwungen: ohne ?pass=, aus passKaufen (vorheriger_bezahlt) oder „Status
+   prüfen“; meldungBezahlt: der Server meldet den vorigen Kauf als bezahlt. */
+async function passRueckkehr(erzwungen, meldungBezahlt) {
   var q = new URLSearchParams(location.search);
-  var modus = q.get('pass');
+  var modus = erzwungen ? 'return' : q.get('pass');
   if (!modus) return;
-  try { window.history.replaceState({}, '', window.location.pathname + gncAppSuche()); } catch (e) {}
+  if (!erzwungen) { try { window.history.replaceState({}, '', window.location.pathname + gncAppSuche()); } catch (e) {} }
   if (modus !== 'return') { setTimeout(function () { passKontoOeffnen(); }, 400); return; }
   var p = null;
   try { p = JSON.parse(localStorage.getItem(PASS_PENDING_KEY) || 'null'); } catch (e) {}
-  if (!p || !p.reference || !p.checkoutId) { setTimeout(function () { passKontoOeffnen(); }, 400); return; }
-  gncWaitOverlay(t('wait.paying'), t('wait.paying_sub'));
+  if (!p || !p.reference || !p.checkoutId) { setTimeout(function () { passKontoOeffnen(meldungBezahlt); }, 400); return; }
+  if (meldungBezahlt) gncWaitOverlay(meldungBezahlt, '');
+  else gncWaitOverlay(t('wait.paying'), t('wait.paying_sub'));
   var st = 'UNKNOWN', d = null;
   for (var i = 0; i < 3 && st === 'UNKNOWN'; i++) {
     if (i) await new Promise(function (r) { setTimeout(r, 900 * i); });
     try {
-      var r = await fetch('/burger-pass', {
+      var r = await fetchMitFrist('/burger-pass', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'pruefen', reference: p.reference, checkoutId: p.checkoutId }),
-      });
+      }, FRISTEN.pass);
       d = await r.json().catch(function () { return null; });
       if (r.ok && d && d.status) st = String(d.status).toUpperCase();
-    } catch (e) {}
+    } catch (e) {
+      if (istZeitlimit(e)) break;   // keine Antwort nach 20 s: nicht noch zweimal warten
+    }
   }
   gncWaitHide();
-  var weg = function () { try { localStorage.removeItem(PASS_PENDING_KEY); } catch (e) {} };
+  // Nur löschen, was noch derselbe Kauf ist (ein neuer Kaufversuch bleibt)
+  var weg = function () {
+    try {
+      var j = JSON.parse(localStorage.getItem(PASS_PENDING_KEY) || 'null');
+      if (!j || j.reference === p.reference) localStorage.removeItem(PASS_PENDING_KEY);
+    } catch (e) {}
+  };
   if (st === 'PAID') {
     weg();
     if (accountLoggedIn()) await refreshAccount();
@@ -18656,19 +18671,50 @@ async function passRueckkehr() {
     passKontoOeffnen(t('pass.active').replace('{name}', pa.name || passNameKunde()).replace('{menus}', pa.menus || '').replace('{date}', passDatum(pa.bis)));
     return;
   }
-  if (st === 'PENDING') {
-    // Zurück ohne Zahlung: Vorgang stornieren, ohne Meldung (wie bei Bestellungen)
-    try {
-      fetch('/burger-pass', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'abbrechen', supersedes: { reference: p.reference, checkoutId: p.checkoutId } }) }).catch(function () {});
-    } catch (e) {}
-    weg();
+  if (st === 'PENDING' && !meldungBezahlt) {
+    /* Zurück ohne Zahlung: Vorgang stornieren, ohne Meldung (wie bei
+       Bestellungen). Der Zwischenspeicher geht erst nach cancelled: true weg;
+       bei unklarem Stand schickt der nächste Kauf ihn als supersedes, und der
+       Server prüft erneut. */
+    fetchMitFrist('/burger-pass', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'abbrechen', supersedes: { reference: p.reference, checkoutId: p.checkoutId } }) }, FRISTEN.pass)
+      .then(function (r) { return r.json(); })
+      .then(function (a) {
+        if (a && a.cancelled === true) weg();
+        else if (a && a.bezahlt === true) passRueckkehr(true, t('pay.prev_paid'));
+      })
+      .catch(function () {});
     passKontoOeffnen();
     return;
   }
   if (st === 'FAILED' || st === 'EXPIRED') { weg(); passKontoOeffnen(t('pass.failed'), true); return; }
-  // Keine Antwort: Zwischenspeicher behalten, der Webhook stellt bei Zahlung ohnehin aus
-  passKontoOeffnen(t('pass.pending'));
+  // Keine Antwort (oder bezahlt gemeldet, aber noch nicht bestätigt): Zwischenspeicher
+  // behalten, der Webhook stellt bei Zahlung ohnehin aus. Hinweis mit „Status prüfen“
+  passPruefHinweis();
+}
+
+/* Stand eines Pass-Kaufs unklar: Hinweis unter der Pass-Karte mit dem Knopf
+   „Status prüfen“. Nicht noch einmal kaufen lassen, bevor das geklärt ist. */
+function passPruefHinweis() {
+  passKontoOeffnen();
+  setTimeout(function () {
+    var k = document.getElementById('accPass');
+    if (!k) { if (typeof showToast === 'function') showToast(t('pass.pending')); return; }
+    var alt = document.getElementById('passPruef');
+    if (alt) alt.remove();
+    var box = document.createElement('div');
+    box.id = 'passPruef';
+    box.className = 'cart-warn-banner zahl-pruef';
+    box.setAttribute('role', 'status');
+    box.innerHTML = '<p>' + escG(t('pass.pending')) + '</p>'
+      + '<button type="button" class="btn btn-secondary btn-sm" data-on-click="passStatusPruefen()">' + escG(t('co.pay_check_now')) + '</button>';
+    k.appendChild(box);
+  }, 400);
+}
+function passStatusPruefen() {
+  var b = document.getElementById('passPruef');
+  if (b) b.remove();
+  passRueckkehr(true);
 }
 
 /* ====================================================================

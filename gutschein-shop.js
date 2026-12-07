@@ -76,6 +76,35 @@
   function lade(k, s) { try { return JSON.parse((s || sessionStorage).getItem(k) || 'null'); } catch (e) { return null; } }
   function sichere(k, v, s) { try { (s || sessionStorage).setItem(k, JSON.stringify(v)); } catch (e) {} }
   function weg(k, s) { try { (s || sessionStorage).removeItem(k); } catch (e) {} }
+  /* fetch mit Frist (Befund N3): bricht nach ms ab und wirft dann einen Fehler
+     mit name 'Zeitlimit'. Die Frist gilt, bis die Antwort ganz gelesen ist. */
+  function holeMitFrist(url, optionen, ms) {
+    var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    var o = Object.assign({}, optionen || {});
+    if (ctrl) o.signal = ctrl.signal;
+    return new Promise(function (fertig, fehler) {
+      var vorbei = false;
+      var uhr = setTimeout(function () {
+        vorbei = true;
+        try { if (ctrl) ctrl.abort(); } catch (e) {}
+        var err = new Error('Zeitlimit: keine Antwort nach ' + ms + ' ms');
+        err.name = 'Zeitlimit';
+        fehler(err);
+      }, ms);
+      fetch(url, o).then(function (r) {
+        return r.text().then(function (text) {
+          var ohneInhalt = r.status === 204 || r.status === 205 || r.status === 304;
+          return new Response(ohneInhalt ? null : text, { status: r.status, statusText: r.statusText, headers: r.headers });
+        });
+      }).then(function (r) {
+        if (vorbei) return;
+        clearTimeout(uhr); fertig(r);
+      }, function (e) {
+        if (vorbei) return;
+        clearTimeout(uhr); fehler(e);
+      });
+    });
+  }
   function urlOhneParameter() {
     try { history.replaceState(null, '', '/gutscheine' + (inApp ? '?app=1' : '') + location.hash); } catch (e) {}
   }
@@ -517,13 +546,22 @@
         terms: $('gs-terms').checked,
         supersedes: alt && alt.reference && alt.checkoutId ? { reference: alt.reference, checkoutId: alt.checkoutId } : null,
       };
-      fetch(API + 'giftcard-checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, d: d }; }); })
+      holeMitFrist(API + 'giftcard-checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 20000)
+        .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { ok: r.ok, status: r.status, d: d }; }); })
         .then(function (res) {
           if (res.ok && res.d.hosted_checkout_url) {
             sichere(PENDING_KEY, { checkoutId: res.d.id, reference: res.d.reference, email: body.email, at: Date.now() }, localStorage);
             merken();
             location.href = res.d.hosted_checkout_url;
+            return;
+          }
+          /* Voriger Kauf bezahlt oder sein Stand unklar (Befund D1): keine neue
+             Kasse. Der offene Kauf steht noch im Speicher; die Rückkehr-Ansicht
+             fragt seinen Stand ab und zeigt den Code, sonst „Noch einmal prüfen“. */
+          var vorher = res.status === 409 && res.d.error === 'vorheriger_bezahlt';
+          if (vorher || (res.status === 503 && res.d.error === 'vorheriger_unklar')) {
+            merken();
+            location.href = '/gutscheine?payment=return' + (vorher ? '&vorher=1' : '') + (inApp ? '&app=1' : '');
             return;
           }
           throw res.d || {};
@@ -533,7 +571,10 @@
           knopf.classList.remove('busy');
           knopf.disabled = false;
           var f = FEHLER[d && d.error];
-          meldung(f ? T(f[0], f[1]) : T('gs.js_f_netz', 'Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.'), true);
+          var zeit = d && d.name === 'Zeitlimit';
+          meldung(f ? T(f[0], f[1])
+            : zeit ? T('co.net_timeout', 'Die Verbindung ist gerade zu langsam. Versuch es gleich noch einmal.')
+              : T('gs.js_f_netz', 'Das hat nicht geklappt. Prüf deine Verbindung und versuch es noch einmal.'), true);
           $('gs-alert').scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
         });
     });
@@ -554,6 +595,8 @@
   function danke(shopApi) {
     var p = new URLSearchParams(location.search);
     if (p.get('payment') !== 'return') return;
+    // vorher=1: Der Server meldet den vorigen Kauf als bezahlt (vorheriger_bezahlt)
+    var vorher = p.get('vorher') === '1';
     urlOhneParameter();
     var offen = lade(PENDING_KEY, localStorage);
     $('shopAnsicht').hidden = true;
@@ -572,16 +615,25 @@
     var versuche = 0, seit = Date.now(), daten = null;
     function abfragen() {
       versuche++;
-      fetch(API + 'giftcard-status?ref=' + encodeURIComponent(offen.reference) + '&id=' + encodeURIComponent(offen.checkoutId), { cache: 'no-store' })
+      holeMitFrist(API + 'giftcard-status?ref=' + encodeURIComponent(offen.reference) + '&id=' + encodeURIComponent(offen.checkoutId), { cache: 'no-store' }, 15000)
         .then(function (r) { if (r.status === 404) throw { fehlt: true }; return r.json(); })
         .then(function (d) {
           if (d.state === 'paid') return bezahlt(d);
           if (d.state === 'failed') { weg(PENDING_KEY, localStorage); return zeige('fehler'); }
-          if (d.state === 'open') {
-            // Ohne Zahlung zurück: Vorgang still stornieren, Formular mit den Angaben zeigen
-            fetch(API + 'giftcard-checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ cancelOnly: true, supersedes: { reference: offen.reference, checkoutId: offen.checkoutId } }) }).catch(function () {});
-            weg(PENDING_KEY, localStorage);
+          // Als bezahlt gemeldet, aber noch offen: nie stornieren, weiter abfragen
+          if (d.state === 'open' && !vorher) {
+            /* Ohne Zahlung zurück: Vorgang still stornieren, Formular mit den
+               Angaben zeigen. Den offenen Kauf erst nach cancelled: true
+               vergessen; sonst schickt ihn der nächste Kauf als supersedes,
+               und der Server prüft ihn erneut. */
+            holeMitFrist(API + 'giftcard-checkout', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ cancelOnly: true, supersedes: { reference: offen.reference, checkoutId: offen.checkoutId } }) }, 20000)
+              .then(function (r) { return r.json(); })
+              .then(function (a) {
+                var jetzt = lade(PENDING_KEY, localStorage);
+                if (a && a.cancelled === true && (!jetzt || jetzt.reference === offen.reference)) weg(PENDING_KEY, localStorage);
+              })
+              .catch(function () {});
             return zumShop(T('gs.js_offen', 'Die Zahlung wurde nicht abgeschlossen. Wir haben nichts abgebucht, deine Angaben sind noch da.'));
           }
           weiter();
@@ -607,6 +659,7 @@
       else if (d.delivery === 'mail' && d.sendOn && !d.recipientMailed) t = T('gs.js_w_datum', '{wer} bekommt ihn am {datum} um 8 Uhr per Mail.', { wer: d.recipientName || T('gs.js_wer', 'Die beschenkte Person'), datum: datum(d.sendOn, true) });
       else if (d.delivery === 'mail') t = T('gs.js_w_mail', 'Wir haben ihn an {wer} geschickt.', { wer: d.recipientName || T('gs.js_wer_klein', 'die beschenkte Person') });
       else t = T('gs.js_w_selbst', 'Gib den Code weiter oder bestell selbst damit.');
+      if (vorher) t = T('pay.prev_paid', 'Dein vorheriger Kauf ist bezahlt. Du bekommst ihn gleich per E-Mail.') + ' ' + t;
       $('dk-weg').textContent = t;
       // Satz als Ganzes übersetzen, die Adresse steht je nach Sprache an anderer Stelle
       $('dk-mailsatz').innerHTML = T('gs.js_mailsatz', 'Die Bestätigung mit Code, Gutschein-PDF und Kaufbeleg ist an {mail} unterwegs. Schau auch im Spam-Ordner nach.',
