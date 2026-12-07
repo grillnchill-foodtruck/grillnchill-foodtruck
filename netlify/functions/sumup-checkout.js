@@ -52,7 +52,7 @@ const { getStore } = require('@netlify/blobs');
 const { pruefeUndKorrigiere } = require('./lib/preisberechnung');
 const { schutz, saeubern, grenzen } = require('./lib/bremse');
 const { telegram } = require('./lib/telegram');
-const { kasseAbloesen } = require('./lib/kasse-abloesen');
+const { kasseAbloesen, anlegeFrist, abrufMitFrist } = require('./lib/kasse-abloesen');
 function ordersStore() {
   const opts = { name: 'orders', consistency: 'strong' };
   if (process.env.NETLIFY_BLOBS_SITE_ID && process.env.NETLIFY_BLOBS_TOKEN) {
@@ -83,6 +83,7 @@ const html = (statusCode, htmlBody) => ({
 
 // Idempotenz-Hülle siehe Dateiende (lib/idempotenz.js)
 const kasseHandler = async (event) => {
+  const start = Date.now();   // Frist für das Anlegen bei SumUp (anlegeFrist, unter dem Netlify-Limit)
   // Grundschutz: Anfragen je Absender und Größe begrenzen (lib/bremse.js)
   const bremseHalt = await schutz(event, { name: 'kasse', max: 20, maxKB: 96 });
   if (bremseHalt) return bremseHalt;
@@ -257,9 +258,11 @@ const kasseHandler = async (event) => {
     if (abl.ergebnis === 'unklar') return json(503, { error: 'vorheriger_unklar' });
   }
 
-  // SumUp API aufrufen
+  // SumUp API aufrufen. Mit Frist (bis 9 s nach Beginn, mindestens 3 s): Läuft
+  // sie ab, antwortet die Kasse mit 502 wie bei anderen SumUp-Fehlern, die
+  // Idempotenz-Marke wird gelöscht und der Browser darf es erneut versuchen.
   try {
-    const response = await fetch(`${SUMUP_API_BASE}/checkouts`, {
+    const { res: response, daten: data } = await abrufMitFrist(`${SUMUP_API_BASE}/checkouts`, {
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${apiKey}`,
@@ -267,9 +270,7 @@ const kasseHandler = async (event) => {
         'Accept':        'application/json',
       },
       body: JSON.stringify(payload),
-    });
-
-    const data = await response.json().catch(() => null);
+    }, anlegeFrist(start));
 
     if (!response.ok) {
       // SumUp liefert Validierungsfehler oft als Array: [{ message, error_code, param }]

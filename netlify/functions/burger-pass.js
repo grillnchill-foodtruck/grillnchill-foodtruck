@@ -30,7 +30,7 @@ const { schutz, saeubern } = require('./lib/bremse');
 const { tokenGueltig } = require('./lib/kunden-token');
 const einstellungen = require('./lib/zahl-einstellungen');
 const bp = require('./lib/burger-pass');
-const { kasseAbloesen } = require('./lib/kasse-abloesen');
+const { kasseAbloesen, anlegeFrist, abrufMitFrist } = require('./lib/kasse-abloesen');
 
 const SUMUP_API_BASE = 'https://api.sumup.com/v0.1';
 const SPRACHEN = ['de', 'en', 'tr', 'it', 'es', 'pt', 'fr', 'nl'];
@@ -97,6 +97,7 @@ async function adminRolle(event, pw) {
 }
 
 exports.handler = async (event) => {
+  const start = Date.now();   // Frist für das Anlegen bei SumUp (anlegeFrist, unter dem Netlify-Limit)
   const halt = await schutz(event, { name: 'burgerpass', max: 30, maxKB: 8 });
   if (halt) return halt;
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
@@ -206,12 +207,12 @@ exports.handler = async (event) => {
       if (abl.ergebnis === 'bezahlt') return json(409, { error: 'vorheriger_bezahlt', reference: abl.reference });
       if (abl.ergebnis === 'unklar') return json(503, { error: 'vorheriger_unklar' });
     }
-    const res = await fetch(`${SUMUP_API_BASE}/checkouts`, {
+    // Mit Frist (bis 9 s nach Beginn, mindestens 3 s); Zeitablauf endet unten als 502
+    const { res, daten: data } = await abrufMitFrist(`${SUMUP_API_BASE}/checkouts`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(payload),
-    });
-    const data = await res.json().catch(() => null);
+    }, anlegeFrist(start));
     if (!res.ok || !data || !data.id) {
       console.error('SumUp Burger-Pass:', res.status, JSON.stringify(data).slice(0, 500));
       return json(502, { error: 'sumup_error' });

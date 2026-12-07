@@ -22,7 +22,7 @@ const { getStore } = require('@netlify/blobs');
 const { schutz, saeubern } = require('./lib/bremse');
 
 const { eingabePruefen, MIN_BETRAG, MAX_BETRAG } = require('./lib/geschenk');
-const { kasseAbloesen } = require('./lib/kasse-abloesen');
+const { kasseAbloesen, anlegeFrist, abrufMitFrist } = require('./lib/kasse-abloesen');
 
 const SUMUP_API_BASE = 'https://api.sumup.com/v0.1';
 
@@ -47,6 +47,7 @@ function ordersStore() {
 }
 
 exports.handler = async (event) => {
+  const start = Date.now();   // Frist für das Anlegen bei SumUp (anlegeFrist, unter dem Netlify-Limit)
   // Grundschutz: Anfragen je Absender und Größe begrenzen (lib/bremse.js)
   const bremseHalt = await schutz(event, { name: 'gutscheinkauf', max: 10, maxKB: 16 });
   if (bremseHalt) return bremseHalt;
@@ -106,12 +107,12 @@ exports.handler = async (event) => {
   }
 
   try {
-    const response = await fetch(`${SUMUP_API_BASE}/checkouts`, {
+    // Mit Frist (bis 9 s nach Beginn, mindestens 3 s); Zeitablauf endet unten als 502
+    const { res: response, daten: data } = await abrufMitFrist(`${SUMUP_API_BASE}/checkouts`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-    });
-    const data = await response.json().catch(() => null);
+    }, anlegeFrist(start));
     if (!response.ok || !data || !data.id) {
       { console.error('SumUp Gutschein:', JSON.stringify(data).slice(0, 500)); return json(502, { error: 'sumup_error' }); }
     }
