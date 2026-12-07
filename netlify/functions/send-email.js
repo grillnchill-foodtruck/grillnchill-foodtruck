@@ -1250,7 +1250,10 @@ async function addRevenue(s, patch) {
    landeten rohe Werte (Menge, Zähler, Aktionscode) in Mails vom echten
    Absender. Gibt false zurück, wenn die Referenz unbrauchbar ist. */
 const REFERENZ_MUSTER = /^[A-Za-z0-9-]{1,60}$/;
-const PROMO_MUSTER = /^[A-Z0-9ÄÖÜŞĞÇ]{3,20}$/;   // gleiches Muster wie im Shop (index.html)
+// Zeichen wie im Shop (index.html), aber ab 2 Zeichen: Aktionscodes aus
+// speisekarte.js (PROMO_CODE, z. B. 'WM') können zweistellig sein. Die
+// Preisprüfung erkennt den Aktionsrabatt nur über promo.code.
+const PROMO_MUSTER = /^[A-Z0-9ÄÖÜŞĞÇ]{2,20}$/;
 function bestellungNormalisieren(order) {
   if (typeof order.reference !== 'string' || !REFERENZ_MUSTER.test(order.reference)) return false;
   order.items = Array.isArray(order.items)

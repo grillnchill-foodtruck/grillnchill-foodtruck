@@ -10,12 +10,14 @@
  * Geprüft:
  *   A3  Rohe Werte aus dem Browser landen nicht in Mails und Telegram:
  *       Referenz nur [A-Za-z0-9-], Mengen 1 bis 99, Stammkunden-Zähler nur
- *       als Zahl, Aktionscode nur im Shop-Muster. Gilt auch für die
+ *       als Zahl, Aktionscode nur mit Shop-Zeichen und 2 bis 20 Stellen
+ *       (WM aus speisekarte.js bleibt). Gilt auch für die
  *       gespeicherte Bestellung, die bei Online-Zahlung an ihre Stelle tritt.
  *   D3  „Online bezahlt“ von außen nur mit Kassen-Datensatz und einer bei
  *       SumUp bestätigten Zahlung. Dann zählt die gespeicherte Bestellung,
  *       nicht die aus dem Browser. Interne Aufrufe (Webhook, Abgleich) und
- *       Testbestellungen mit gültigem Code fragen SumUp nicht.
+ *       Testbestellungen mit gültigem Code fragen SumUp nicht. Speicher-
+ *       fehler, fehlender Schlüssel, Netzfehler und Zeitüberschreitung: 503.
  *       Felder, die nur der Server setzt (paidWith, paymentPending, card),
  *       werden von außen verworfen.
  *
@@ -28,8 +30,9 @@ const F = path.join(__dirname, '..', 'netlify', 'functions');
 
 /* ---- Speicher ------------------------------------------------------------- */
 const daten = new Map();
+let lesefehler = null;   // 'store|key': genau dieser Lesezugriff scheitert
 const ablage = (name) => ({
-  async get(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
+  async get(k, o) { if (lesefehler === name + '|' + k) throw new Error('Speicher gestört'); const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
   async getWithMetadata(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : { data: o && o.type === 'json' ? JSON.parse(v) : v, etag: '"e"', metadata: {} }; },
   async setJSON(k, v, o) { const id = name + '|' + k; if (o && o.onlyIfNew && daten.has(id)) return { modified: false }; daten.set(id, JSON.stringify(v)); return { modified: true, etag: '"e"' }; },
   async set(k, v, o) { const id = name + '|' + k; if (o && o.onlyIfNew && daten.has(id)) return { modified: false }; daten.set(id, String(v)); return { modified: true }; },
@@ -63,7 +66,7 @@ delete process.env.LOYALTY_TRUST_CASH;
 
 /* ---- Netz: Brevo, Telegram, SumUp ---------------------------------------- */
 const netz = [];
-const SUMUP = new Map();   // checkoutId -> { status, ref } | 'netzfehler' | { http }
+const SUMUP = new Map();   // checkoutId -> { status, ref } | 'netzfehler' | 'haengt' | { http }
 const sumupAufrufe = [];
 global.fetch = async (url, opts) => {
   const u = String(url);
@@ -75,6 +78,15 @@ global.fetch = async (url, opts) => {
     const c = SUMUP.get(id);
     if (!c) throw new Error('SumUp-Attrappe: Checkout ' + id + ' nicht vorgesehen');
     if (c === 'netzfehler') throw new TypeError('fetch failed');
+    if (c === 'haengt') {
+      // Antwortet erst nach 3 s mit PAID. Bricht die Funktion vorher über das
+      // Signal ab, endet der Aufruf wie fetch mit einem AbortError.
+      return new Promise((gut, schlecht) => {
+        const t = setTimeout(() => gut({ ok: true, status: 200, json: async () => ({ id, status: 'PAID', checkout_reference: id.slice(3), transactions: [] }) }), 3000);
+        const sig = opts && opts.signal;
+        if (sig) sig.addEventListener('abort', () => { clearTimeout(t); const e = new Error('This operation was aborted'); e.name = 'AbortError'; schlecht(e); });
+      });
+    }
     if (c.http) return { ok: false, status: c.http, json: async () => ({}), text: async () => '' };
     return { ok: true, status: 200, json: async () => ({ id, status: c.status, checkout_reference: c.ref, transactions: [] }), text: async () => '' };
   }
@@ -174,6 +186,17 @@ const kasse = (ref, order, extra) => lege('orders', 'o:' + ref, Object.assign({
     const rr = neueRef();
     await post({ type: 'order_confirmation', order: bestellung(rr, 7, { customerOrderNo: wert }) });
     ok('3c. customerOrderNo ' + was + ' wird null', lies('orders', 'o:' + rr).order.customerOrderNo === null);
+  }
+
+  // 3d. Aktionscodes aus speisekarte.js können zweistellig sein (WM)
+  const ref3d = neueRef();
+  await post({ type: 'order_confirmation', order: bestellung(ref3d, 24, { promo: { code: 'WM', pct: 10 } }) });
+  const a3d = lies('orders', 'o:' + ref3d);
+  ok('3d. promo { code: WM, pct: 10 } bleibt erhalten', a3d && a3d.order.promo && a3d.order.promo.code === 'WM' && a3d.order.promo.pct === 10, a3d && JSON.stringify(a3d.order.promo));
+  for (const [promo, was] of [[{ code: 'W', pct: 10 }, 'W (1 Zeichen)'], [{ code: '<b>WM</b>', pct: 10 }, 'HTML'], [{ code: 'wm', pct: 10 }, 'Kleinbuchstaben']]) {
+    const rr = neueRef();
+    await post({ type: 'order_confirmation', order: bestellung(rr, 24, { promo }) });
+    ok('3d. promo ' + was + ' wird null', lies('orders', 'o:' + rr).order.promo === null);
   }
 
   // Statuslink in der Kundenmail
@@ -324,6 +347,53 @@ const kasse = (ref, order, extra) => lege('orders', 'o:' + ref, Object.assign({
   ok('10b. Falscher Testcode: 402, keine Mail', r.s === 402 && r.d.error === 'not_paid' && brevo().length === 0 && sumupAufrufe.length === 0, r.raw);
   r = await post({ type: 'order_confirmation', order: bestellung(neueRef(), 22, { payment: 'sumup', isTest: true }) });
   ok('10c. isTest ohne Code: 402', r.s === 402, r.raw);
+
+  // 7c. Lesefehler im Speicher beim Laden von o:<ref>
+  const ref7c = neueRef();
+  kasse(ref7c, bestellung(ref7c, 25, { payment: 'sumup' }));
+  SUMUP.set('ck-' + ref7c, { status: 'PAID', ref: ref7c });
+  lesefehler = 'orders|o:' + ref7c;
+  netz.length = 0; sumupAufrufe.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref7c, 25, { payment: 'sumup' }) });
+  lesefehler = null;
+  ok('7c. Lesefehler beim Laden von o:<ref>: 503 pruefung, keine Mail, kein Telegram, keine SumUp-Abfrage',
+    r.s === 503 && r.d.error === 'pruefung' && brevo().length === 0 && telegramme().length === 0 && sumupAufrufe.length === 0 && !abholnrVergeben(ref7c), r.raw);
+
+  // 7d. SUMUP_API_KEY fehlt
+  const ref7d = neueRef();
+  kasse(ref7d, bestellung(ref7d, 26, { payment: 'sumup' }));
+  SUMUP.set('ck-' + ref7d, { status: 'PAID', ref: ref7d });
+  const schluessel = process.env.SUMUP_API_KEY;
+  delete process.env.SUMUP_API_KEY;
+  netz.length = 0; sumupAufrufe.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref7d, 26, { payment: 'sumup' }) });
+  process.env.SUMUP_API_KEY = schluessel;
+  ok('7d. Ohne SUMUP_API_KEY: 503 pruefung, keine Mail, Datensatz bleibt pending',
+    r.s === 503 && r.d.error === 'pruefung' && brevo().length === 0 && telegramme().length === 0 && lies('orders', 'o:' + ref7d).status === 'pending', r.raw);
+
+  // 7e. Zeitüberschreitung: der 8-s-Zeitgeber der Funktion läuft im Test nach 5 ms ab
+  const ref7e = neueRef();
+  kasse(ref7e, bestellung(ref7e, 27, { payment: 'sumup' }));
+  SUMUP.set('ck-' + ref7e, 'haengt');
+  const echterTimer = global.setTimeout;
+  global.setTimeout = (fn, ms, ...rest) => echterTimer(fn, ms === 8000 ? 5 : ms, ...rest);
+  netz.length = 0; sumupAufrufe.length = 0;
+  const start7e = Date.now();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref7e, 27, { payment: 'sumup' }) });
+  const dauer7e = Date.now() - start7e;
+  global.setTimeout = echterTimer;
+  ok('7e. SumUp hängt, Abbruch über das Signal nach 8 s: 503 pruefung, keine Mail',
+    r.s === 503 && r.d.error === 'pruefung' && brevo().length === 0 && telegramme().length === 0 && sumupAufrufe.length === 1 && dauer7e < 2000,
+    r.raw + ' (' + dauer7e + ' ms)');
+  ok('7e. … Datensatz bleibt pending, keine Abholnummer', lies('orders', 'o:' + ref7e).status === 'pending' && !abholnrVergeben(ref7e));
+
+  // 12. payment in Großbuchstaben bei Barbestellung
+  netz.length = 0; sumupAufrufe.length = 0;
+  const ref12 = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref12, 28, { payment: 'SUMUP' }) });
+  ok('12. payment SUMUP von außen: kein „Online bezahlt“ in Mails und Telegram, keine SumUp-Abfrage',
+    r.s === 200 && brevo().length === 2 && !alles().includes('Online bezahlt') && sumupAufrufe.length === 0
+    && kundenMail('kunde28@example.org').htmlContent.includes('<strong>Zahlung:</strong> Vor Ort'), r.raw);
 
   // Barzahlung bleibt von außen möglich
   netz.length = 0; sumupAufrufe.length = 0;
