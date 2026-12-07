@@ -1,0 +1,360 @@
+#!/usr/bin/env node
+/**
+ * werkzeug/geld-sperre-test.js
+ * ----------------------------------------------------------------------------
+ * Eine Bestellung wird genau einmal bestätigt (Befund D4), und die
+ * Idempotenz-Hülle setzt ihre Laufmarke bedingt (Befund D6). Die echten
+ * Handler laufen dafür gleichzeitig:
+ *
+ *   node werkzeug/geld-sperre-test.js
+ *
+ * Speicher im Arbeitsspeicher mit ETag, onlyIfNew und onlyIfMatch wie
+ * @netlify/blobs v10 und 10 bis 20 ms Latenz je Zugriff (fester Startwert,
+ * jeder Lauf gleich). Brevo, Telegram und SumUp sind abgefangen und zählen mit.
+ *
+ * Geprüft:
+ *   1  Zwei interne Bestätigungen gleichzeitig: ein Mailsatz, ein Telegramm,
+ *      die zweite Antwort ist duplicate, beide tragen dieselbe Abholnummer.
+ *   2  Dasselbe mit Firmenrechnung: eine Rechnungsnummer, ein inv:-Eintrag.
+ *      2b Sperre nicht setzbar (Speicher gestört): Bestellung geht trotzdem
+ *      durch, und beide Läufe nutzen dieselbe Rechnungsnummer (ref: onlyIfNew).
+ *   3  Webhook intern und Rückkehr extern (SumUp meldet PAID): ein Mailsatz.
+ *   4  Sperre älter als 120 s: genau ein Aufruf übernimmt und bestätigt, auch
+ *      ohne getWithMetadata. Eine frische Sperre hält den Aufruf an.
+ *   5  Halter scheitert (Brevo 500, send-email >= 500): Sperre ist danach weg,
+ *      der nächste Aufruf bestätigt.
+ *   6  Barbestellung zweimal gleichzeitig ohne Idempotency-Key: ein Mailsatz.
+ *   7  mitIdempotenz: gleicher Schlüssel und Inhalt gleichzeitig, der Handler
+ *      läuft genau einmal.
+ *
+ * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
+ * ----------------------------------------------------------------------------
+ */
+const Module = require('module');
+const path = require('path');
+const F = path.join(__dirname, '..', 'netlify', 'functions');
+
+/* ---- Speicher mit ETag und Latenz ---------------------------------------- */
+const daten = new Map();   // 'store|key' -> { v, etag }
+let etagZ = 0;
+let zufall = 20261207;     // fester Startwert für die Latenz
+const latenz = () => { zufall = (zufall * 1103515245 + 12345) % 2147483648; return 10 + (zufall % 11); };
+const warte = (ms) => new Promise((r) => setTimeout(r, ms));
+let schreibStoerung = null;   // (store, key) => true: dieser Schreibzugriff wirft
+let ohneMetadaten = false;    // true: Speicher ohne getWithMetadata
+
+function bedingtSchreiben(id, wert, o) {
+  const e = daten.get(id);
+  if (o && o.onlyIfNew && e) return { modified: false };
+  if (o && o.onlyIfMatch && (!e || e.etag !== o.onlyIfMatch)) return { modified: false };
+  const etag = '"e' + (++etagZ) + '"';
+  daten.set(id, { v: wert, etag });
+  return { modified: true, etag };
+}
+const ablage = (name) => {
+  const s = {
+    async get(k, o) {
+      await warte(latenz());
+      const e = daten.get(name + '|' + k);
+      if (!e) return null;
+      return o && o.type === 'json' ? JSON.parse(e.v) : e.v;
+    },
+    async setJSON(k, v, o) {
+      await warte(latenz());
+      if (schreibStoerung && schreibStoerung(name, k)) throw new Error('Speicher gestört');
+      return bedingtSchreiben(name + '|' + k, JSON.stringify(v), o);
+    },
+    async set(k, v, o) {
+      await warte(latenz());
+      if (schreibStoerung && schreibStoerung(name, k)) throw new Error('Speicher gestört');
+      return bedingtSchreiben(name + '|' + k, String(v), o);
+    },
+    async delete(k) { await warte(latenz()); daten.delete(name + '|' + k); },
+    async list({ prefix } = {}) {
+      await warte(latenz());
+      return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) };
+    },
+  };
+  if (!ohneMetadaten) {
+    s.getWithMetadata = async (k, o) => {
+      await warte(latenz());
+      const e = daten.get(name + '|' + k);
+      if (!e) return null;
+      return { data: o && o.type === 'json' ? JSON.parse(e.v) : e.v, etag: e.etag, metadata: {} };
+    };
+  }
+  return s;
+};
+const lies = (name, k) => { const e = daten.get(name + '|' + k); return e ? JSON.parse(e.v) : null; };
+const lege = (name, k, v) => daten.set(name + '|' + k, { v: JSON.stringify(v), etag: '"e' + (++etagZ) + '"' });
+
+const origLoad = Module._load;
+Module._load = function (anfrage, ...rest) {
+  if (anfrage === '@netlify/blobs') return { getStore: (o) => ablage(typeof o === 'string' ? o : o.name) };
+  if (anfrage === 'web-push') return { setVapidDetails() {}, sendNotification: async () => ({}) };
+  return origLoad.call(this, anfrage, ...rest);
+};
+
+/* ---- Umgebung (erfundene Werte) ------------------------------------------ */
+Object.assign(process.env, {
+  BREVO_API_KEY: 'test-nicht-echt', BREVO_SENDER_EMAIL: 'test@example.org',
+  OWNER_EMAIL: 'inhaber@example.org', STATUS_UPDATE_SECRET: 'test-status-geheim',
+  INTERNAL_HOOK_SECRET: 'test-intern-geheim',
+  SUMUP_API_KEY: 'sup_sk_test_erfunden', SUMUP_MERCHANT_CODE: 'MERFUNDEN1',
+  TELEGRAM_BOT_TOKEN: 'test-bot', TELEGRAM_CHAT_ID: '42',
+  SITE_URL: 'https://example.org', URL: 'https://example.org',
+});
+delete process.env.ZWEI_FAKTOR;
+delete process.env.NETLIFY_BLOBS_SITE_ID;
+delete process.env.LOYALTY_TRUST_CASH;
+
+/* ---- Netz: Brevo, Telegram, SumUp ---------------------------------------- */
+const netz = [];
+const SUMUP = new Map();      // checkoutId -> { status, ref }
+let brevoStoerung = false;    // true: Brevo antwortet 500
+global.fetch = async (url, opts) => {
+  const u = String(url);
+  netz.push({ url: u, body: (opts && opts.body) || '' });
+  await warte(40);            // Brevo, Telegram und SumUp brauchen in echt länger als der Speicher
+  if (u.includes('api.brevo.com')) {
+    if (brevoStoerung) return { ok: false, status: 500, json: async () => ({ message: 'Attrappe gestört' }), text: async () => '' };
+    return { ok: true, status: 201, json: async () => ({ messageId: 'm' }), text: async () => '' };
+  }
+  if (u.startsWith('https://api.sumup.com/v0.1/checkouts/')) {
+    const id = decodeURIComponent(u.split('/checkouts/')[1] || '');
+    const c = SUMUP.get(id);
+    if (!c) return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+    return { ok: true, status: 200, json: async () => ({ id, status: c.status, checkout_reference: c.ref, transactions: [] }), text: async () => '' };
+  }
+  return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
+};
+const brevo = () => netz.filter((x) => x.url.includes('api.brevo.com')).map((x) => JSON.parse(x.body));
+const telegramme = () => netz.filter((x) => x.url.includes('api.telegram.org'));
+console.error = () => {}; console.warn = () => {};
+
+const mail = require(F + '/send-email.js');
+const { mitIdempotenz } = require(F + '/lib/idempotenz.js');
+const { internHeader } = require(F + '/lib/bremse.js');
+
+/* ---- Hilfen --------------------------------------------------------------- */
+let fehler = 0, n = 0;
+const ok = (name, b, info) => {
+  n++;
+  console.log((b ? '✅ ' : '❌ ') + name + (!b && info ? '\n     ' + info : ''));
+  if (!b) fehler++;
+};
+const body = (r) => { try { return JSON.parse(r.body); } catch (e) { return {}; } };
+
+let ipZ = 1, refZ = 0, kundeZ = 0;
+const neueRef = () => 'GNC-' + (1765100000000 + (++refZ) * 1000);
+const bestellung = (ref, extra) => {
+  const k = ++kundeZ;
+  return {
+    reference: ref, name: 'Lena Test', email: 'lena' + k + '@example.org', phone: '0170 55' + String(k).padStart(5, '0'),
+    mode: 'pickup', payment: 'sumup', items: [{ name: 'Classic Burger', qty: 2, price: 8, total: 16 }],
+    cartSnapshot: { classic: { menuId: 'classic', qty: 2, double: false } }, subtotal: 16, total: 16, ...(extra || {}),
+  };
+};
+// Kassen-Datensatz wie aus sumup-checkout.js
+const offen = (ref, order) => lege('orders', 'o:' + ref, {
+  status: 'pending', createdAt: new Date().toISOString(), checkoutId: 'ck-' + ref, zahlweg: 'weiterleitung', order,
+});
+const ev = (b, headers) => ({
+  httpMethod: 'POST',
+  headers: { 'x-nf-client-connection-ip': '10.30.0.' + (ipZ++ % 250), ...(headers || {}) },
+  body: JSON.stringify(b),
+});
+// SumUp-Webhook und Abgleich rufen so auf
+const intern = (order) => ev({ type: 'order_confirmation', order, internalSecret: process.env.INTERNAL_HOOK_SECRET }, internHeader());
+// Browser (Rückkehr von SumUp, Bar- und Firmenbestellung)
+const extern = (order, key) => ev({ type: 'order_confirmation', order }, key ? { 'Idempotency-Key': key } : {});
+const status = (ref) => (lies('orders', 'o:' + ref) || {}).status;
+const firma = { company: 'Muster GmbH', invoiceAddress: { street: 'Weg 1', zip: '33602', city: 'Bielefeld' } };
+const invSchluessel = () => [...daten.keys()].filter((k) => k.startsWith('invoices|inv:'));
+const rechnungenFuer = (ref) => invSchluessel().map((k) => JSON.parse(daten.get(k).v)).filter((r) => !r.platzhalter && r.reference === ref);
+
+// Zwei gleichzeitige Aufrufe: genau ein Mailsatz, genau ein Telegramm, eine
+// Antwort bestätigt, die andere ist duplicate, beide mit derselben Abholnummer
+function einmalBestaetigt(was, rs, ref) {
+  const a = rs.map(body);
+  ok(was + ': beide Antworten 200', rs.every((r) => r.statusCode === 200), 'Status: ' + rs.map((r) => r.statusCode).join('/'));
+  ok(was + ': genau ein Mailsatz (Kunde und Inhaber)', brevo().length === 2, 'Brevo-Aufrufe: ' + brevo().length);
+  ok(was + ': genau ein Telegramm', telegramme().length === 1, 'Telegramme: ' + telegramme().length);
+  ok(was + ': eine Antwort bestätigt, die andere ist duplicate',
+    a.filter((x) => x.sent === 2).length === 1 && a.filter((x) => x.duplicate === true && x.sent === 0).length === 1,
+    JSON.stringify(a));
+  ok(was + ': beide Antworten tragen dieselbe Abholnummer',
+    Number.isInteger(a[0].abholnr) && a[0].abholnr === a[1].abholnr, 'abholnr: ' + a.map((x) => x.abholnr).join('/'));
+  ok(was + ': Bestellung steht auf completed', status(ref) === 'completed', 'Status: ' + status(ref));
+}
+
+(async () => {
+  /* 1) Zwei interne Bestätigungen gleichzeitig ---------------------------- */
+  console.log('\n[1] Webhook und Abgleich bestätigen gleichzeitig');
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    netz.length = 0;
+    const rs = await Promise.all([mail.handler(intern(o)), mail.handler(intern(o))]);
+    einmalBestaetigt('[1]', rs, ref);
+  }
+
+  /* 2) Firmenrechnung: eine Nummer ---------------------------------------- */
+  console.log('\n[2] Firmenkunde: zwei interne Bestätigungen gleichzeitig');
+  {
+    const ref = neueRef(); const o = bestellung(ref, firma); offen(ref, o);
+    const vorher = invSchluessel().length;
+    netz.length = 0;
+    const rs = await Promise.all([mail.handler(intern(o)), mail.handler(intern(o))]);
+    einmalBestaetigt('[2]', rs, ref);
+    const neu = invSchluessel().length - vorher;
+    const r = rechnungenFuer(ref);
+    ok('[2] genau eine Rechnungsnummer vergeben (ein neuer inv:-Eintrag)', neu === 1, 'neue inv:-Einträge: ' + neu);
+    ok('[2] genau ein inv:-Eintrag für die Bestellung, Zuordnung ref: zeigt darauf',
+      r.length === 1 && (lies('invoices', 'ref:' + ref) || {}).invoiceNo === r[0].invoiceNo,
+      'Rechnungen: ' + r.map((x) => x.invoiceNo).join('+') + ', ref: ' + JSON.stringify(lies('invoices', 'ref:' + ref)));
+  }
+
+  console.log('\n[2b] Sperre nicht setzbar: zweite Schranke für die Rechnungsnummer');
+  {
+    const ref = neueRef(); const o = bestellung(ref, firma); offen(ref, o);
+    schreibStoerung = (name, k) => name === 'orders' && k.startsWith('ol:');
+    netz.length = 0;
+    const rs = await Promise.all([mail.handler(intern(o)), mail.handler(intern(o))]);
+    schreibStoerung = null;
+    ok('[2b] Speicherfehler an der Sperre blockiert die Bestellung nicht',
+      rs.some((r) => r.statusCode === 200 && body(r).sent === 2) && status(ref) === 'completed',
+      'Status: ' + rs.map((r) => r.statusCode + ' ' + r.body).join(' | ') + ', o: ' + status(ref));
+    const r = rechnungenFuer(ref);
+    const nummern = new Set(brevo().filter((m) => m.to[0].email === o.email)
+      .map((m) => ((m.htmlContent || '').match(/GNC-\d{4}-\d{4}/) || [''])[0]));
+    ok('[2b] beide Läufe nutzen dieselbe Rechnungsnummer, ein inv:-Eintrag',
+      r.length === 1 && nummern.size === 1 && nummern.has(r[0].invoiceNo),
+      'inv:-Einträge: ' + r.map((x) => x.invoiceNo).join('+') + ', Nummern in Kundenmails: ' + [...nummern].join('+'));
+  }
+
+  /* 3) Webhook intern + Rückkehr extern ------------------------------------ */
+  // Die Rückkehr fragt erst SumUp (D3-Block) und ist damit langsamer. Der
+  // Webhook startet deshalb um 0 bis 200 ms versetzt, damit sich beide Läufe
+  // an jeder Stelle des Zweigs treffen können.
+  console.log('\n[3] Webhook (intern, versetzt) und Rückkehr des Kunden (extern, SumUp PAID)');
+  {
+    const stand = [];
+    let alle200 = true, gleicheNr = true, erledigt = true, mailsOk = true;
+    for (const versatz of [0, 25, 50, 75, 100, 125, 150, 175, 200]) {
+      const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+      SUMUP.set('ck-' + ref, { status: 'PAID', ref });
+      netz.length = 0;
+      const rs = await Promise.all([
+        mail.handler(extern(o, 'bestaetigung-' + ref)),
+        warte(versatz).then(() => mail.handler(intern(o))),
+      ]);
+      const a = rs.map(body);
+      alle200 = alle200 && rs.every((r) => r.statusCode === 200);
+      gleicheNr = gleicheNr && Number.isInteger(a[0].abholnr) && a[0].abholnr === a[1].abholnr;
+      erledigt = erledigt && status(ref) === 'completed';
+      mailsOk = mailsOk && brevo().length === 2 && telegramme().length === 1;
+      stand.push(versatz + ' ms: ' + brevo().length + ' Mails/' + telegramme().length + ' Tg');
+    }
+    ok('[3] beide Antworten 200 bei jedem Versatz', alle200);
+    ok('[3] bei jedem Versatz genau ein Mailsatz und ein Telegramm', mailsOk, stand.join(' | '));
+    ok('[3] beide Antworten tragen dieselbe Abholnummer', gleicheNr);
+    ok('[3] Bestellung steht jeweils auf completed', erledigt);
+  }
+
+  /* 4) Hängengebliebene Sperre --------------------------------------------- */
+  console.log('\n[4] Sperre älter als 120 s');
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    lege('orders', 'ol:' + ref, { at: Date.now() - 130000 });
+    netz.length = 0;
+    const r = await mail.handler(intern(o));
+    ok('[4] nächster Aufruf übernimmt die alte Sperre und bestätigt',
+      r.statusCode === 200 && body(r).sent === 2 && brevo().length === 2 && status(ref) === 'completed',
+      'Antwort: ' + r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length + ', o: ' + status(ref));
+  }
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    lege('orders', 'ol:' + ref, { at: Date.now() - 130000 });
+    netz.length = 0;
+    const rs = await Promise.all([mail.handler(intern(o)), mail.handler(intern(o))]);
+    einmalBestaetigt('[4] zwei Aufrufe gegen eine alte Sperre (nur einer übernimmt)', rs, ref);
+  }
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    lege('orders', 'ol:' + ref, { at: Date.now() - 130000 });
+    ohneMetadaten = true;
+    netz.length = 0;
+    const r = await mail.handler(intern(o));
+    ohneMetadaten = false;
+    ok('[4] Speicher ohne getWithMetadata: alte Sperre wird trotzdem übernommen',
+      r.statusCode === 200 && body(r).sent === 2 && brevo().length === 2 && status(ref) === 'completed',
+      'Antwort: ' + r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length);
+  }
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    lege('orders', 'ol:' + ref, { at: Date.now() - 5000 });
+    netz.length = 0;
+    const r = await mail.handler(intern(o));
+    const a = body(r);
+    ok('[4] frische Sperre: kein Versand, Antwort duplicate und laeuft mit Abholnummer',
+      r.statusCode === 200 && a.duplicate === true && a.laeuft === true && a.sent === 0 && Number.isInteger(a.abholnr)
+        && brevo().length === 0 && telegramme().length === 0 && status(ref) === 'pending',
+      'Antwort: ' + r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length + ', o: ' + status(ref));
+  }
+
+  /* 5) Halter scheitert ---------------------------------------------------- */
+  console.log('\n[5] Halter scheitert am Mailversand');
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    brevoStoerung = true;
+    netz.length = 0;
+    const r1 = await mail.handler(intern(o));
+    brevoStoerung = false;
+    ok('[5] Brevo 500: send-email antwortet mit >= 500', r1.statusCode >= 500, 'Status: ' + r1.statusCode);
+    ok('[5] danach ist die Sperre weg und die Bestellung offen',
+      lies('orders', 'ol:' + ref) === null && status(ref) === 'pending',
+      'ol: ' + JSON.stringify(lies('orders', 'ol:' + ref)) + ', o: ' + status(ref));
+    netz.length = 0;
+    const r2 = await mail.handler(intern(o));
+    ok('[5] zweiter Aufruf läuft durch und bestätigt',
+      r2.statusCode === 200 && body(r2).sent === 2 && brevo().length === 2 && status(ref) === 'completed',
+      'Antwort: ' + r2.statusCode + ' ' + r2.body + ', Brevo: ' + brevo().length);
+  }
+
+  /* 6) Barbestellung zweimal gleichzeitig ---------------------------------- */
+  console.log('\n[6] Barbestellung zweimal gleichzeitig, ohne Idempotency-Key');
+  {
+    const ref = neueRef(); const o = bestellung(ref, { payment: 'cash' });
+    netz.length = 0;
+    const rs = await Promise.all([mail.handler(extern(o)), mail.handler(extern(o))]);
+    einmalBestaetigt('[6]', rs, ref);
+  }
+
+  /* 7) Idempotenz-Hülle ---------------------------------------------------- */
+  console.log('\n[7] mitIdempotenz: gleicher Schlüssel, gleicher Inhalt, gleichzeitig');
+  {
+    let laeufe = 0;
+    const h = mitIdempotenz(async () => {
+      laeufe++;
+      await warte(50);
+      return { statusCode: 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lauf: laeufe }) };
+    }, { bereich: 'geld-test' });
+    const KEY = 'geld-11111111-2222-4333-8444-555555555555';
+    const anfrage = () => ({ httpMethod: 'POST', headers: { 'idempotency-key': KEY }, body: '{"betrag":20}' });
+    const rs = await Promise.all([h(anfrage()), h(anfrage())]);
+    ok('[7] Handler läuft genau einmal', laeufe === 1, 'Läufe: ' + laeufe);
+    const echt = rs.filter((r) => r.statusCode === 200 && !(r.headers || {})['Idempotent-Replayed']);
+    const zweite = rs.filter((r) => r !== echt[0]);
+    ok('[7] zweite Antwort ist 409 mit Retry-After oder die wiedergegebene Antwort',
+      echt.length === 1 && zweite.length === 1 && (
+        (zweite[0].statusCode === 409 && (zweite[0].headers || {})['Retry-After'] === '1')
+        || ((zweite[0].headers || {})['Idempotent-Replayed'] === 'true' && zweite[0].body === echt[0].body)),
+      rs.map((r) => r.statusCode + ' ' + r.body).join(' | '));
+    const spaeter = await h(anfrage());
+    ok('[7] späterer Versuch bekommt die gespeicherte Antwort', laeufe === 1 && spaeter.headers['Idempotent-Replayed'] === 'true',
+      spaeter.statusCode + ' ' + spaeter.body);
+  }
+
+  console.log(`\n${n - fehler} von ${n} grün`);
+  process.exit(fehler ? 1 : 0);
+})().catch((e) => { console.log('Abbruch:', e && e.stack); process.exit(1); });

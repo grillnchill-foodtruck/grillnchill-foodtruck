@@ -14,6 +14,10 @@
  *  („Nr. 47", lib/abholnummer.js) und schreibt sie in Mails, Telegram, Archiv
  *  (abholnr, abholTag, quelle 'online') und in die Antwort an den Browser.
  *
+ *  Genau einmal: order_confirmation hält je Bestellung die Sperre
+ *  ol:<referenz> im Store "orders" (bestaetigungSperren). Ein gleichzeitiger
+ *  zweiter Aufruf verschickt nichts und antwortet mit duplicate und laeuft.
+ *
  *
  *  SETUP IN 5 SCHRITTEN
  *  ====================
@@ -1311,6 +1315,61 @@ function doppeltAntwort(rec, type) {
   return json(200, { sent: 0, duplicate: true, type, abholnr: nr });
 }
 
+/* Sperre je Bestellung für order_confirmation (Befund D4). Webhook, Rückkehr
+   des Kunden und Abgleich können dieselbe Bestellung gleichzeitig bestätigen;
+   die Prüfung auf "completed" allein hilft dann nicht, weil alle noch
+   "pending" sehen. Die Sperre ol:<referenz> im Store "orders" legt nur einer
+   an (onlyIfNew). Eine Sperre älter als 2 Minuten stammt von einem
+   abgebrochenen Lauf: dann darf der nächste sie übernehmen, bedingt per ETag,
+   damit nicht zwei gleichzeitig übernehmen.
+   Ergebnis: 'gehalten' (bestätigen, bei Misserfolg sperreLoesen), 'besetzt'
+   (ein anderer Lauf bestätigt gerade) oder 'ohne' (Speicher gestört: weiter
+   wie bisher, die completed-Prüfung bleibt die Schranke). */
+const BESTAETIGUNG_SPERRE_MS = 120000;
+async function bestaetigungSperren(key) {
+  try {
+    const os = blobStore('orders');
+    const r = await os.setJSON(key, { at: Date.now() }, { onlyIfNew: true });
+    if (!(r && r.modified === false)) return 'gehalten';
+    let alt = null, etag = null;
+    if (typeof os.getWithMetadata === 'function') {
+      const g = await os.getWithMetadata(key, { type: 'json' });
+      if (g) { alt = g.data; etag = g.etag || null; }
+    } else {
+      alt = await os.get(key, { type: 'json' });
+    }
+    if (alt && Date.now() - (Number(alt.at) || 0) < BESTAETIGUNG_SPERRE_MS) return 'besetzt';
+    // Alt oder inzwischen gelöst: übernehmen. Ohne ETag unbedingt (wie sperren() in lib/geschenk.js).
+    const bedingung = !alt ? { onlyIfNew: true } : (etag ? { onlyIfMatch: etag } : null);
+    const neu = { at: Date.now() };
+    const r2 = bedingung ? await os.setJSON(key, neu, bedingung) : await os.setJSON(key, neu);
+    return r2 && r2.modified === false ? 'besetzt' : 'gehalten';
+  } catch (e) {
+    console.error('Bestätigungssperre:', e && e.message);
+    return 'ohne';
+  }
+}
+async function sperreLoesen(key) {
+  try { await blobStore('orders').delete(key); } catch (e) { console.error('Bestätigungssperre lösen:', e && e.message); }
+}
+
+// Ein anderer Lauf bestätigt diese Bestellung gerade. Die Abholnummer ist je
+// Referenz fest (lib/abholnummer.js), so zeigt auch dieser Aufrufer die
+// richtige Nummer auf der Erfolgsseite.
+async function laeuftSchonAntwort(order, type) {
+  try {
+    const k = 'o:' + String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
+    const rec = await blobStore('orders').get(k, { type: 'json' });
+    if (rec && rec.status === 'completed') return doppeltAntwort(rec, type);
+  } catch (e) {}
+  let abholnr = null;
+  try {
+    const vergabe = await vergebeAbholnr(order.reference, abholTagFuer(order));
+    if (Number.isInteger(vergabe.nr)) abholnr = vergabe.nr;
+  } catch (e) { console.error('Abholnummer:', e && e.message); }
+  return json(200, { sent: 0, duplicate: true, laeuft: true, type, abholnr });
+}
+
 // Idempotenz-Hülle siehe Dateiende (lib/idempotenz.js)
 const mailHandler = async (event) => {
   // Grundschutz: Anfragen je Absender und Größe begrenzen (lib/bremse.js)
@@ -1600,166 +1659,193 @@ const mailHandler = async (event) => {
   try {
     // Type 1: Bestellbestätigung an Kunde + Notification an Pasquale
     if (type === 'order_confirmation') {
-      // Idempotenz: Webhook, Kunden-Rückkehr und 5-Min-Abgleich können sich
-      // überlappen – benachrichtigt wird pro Bestellung genau EINMAL.
+      // Sperre je Bestellung (ol:<referenz>): Webhook, Rückkehr des Kunden und
+      // Abgleich können gleichzeitig ankommen und sehen dann alle noch "pending".
+      // Nur wer die Sperre hält, verschickt Mails, Telegram und Rechnung.
+      const sperrKey = 'ol:' + String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
+      const sperre = await bestaetigungSperren(sperrKey);
+      if (sperre === 'besetzt') return laeuftSchonAntwort(order, type);
+      // true, sobald die Bestellung steht: dann bleibt die Sperre liegen
+      let erledigt = false;
       try {
+        // Zweite Schranke: Webhook, Kunden-Rückkehr und 5-Min-Abgleich können sich
+        // überlappen – benachrichtigt wird pro Bestellung genau EINMAL. Greift
+        // auch, wenn der Speicher keine Sperre setzen konnte.
+        try {
+          if (order.reference) {
+            const k = 'o:' + String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
+            const existing = await blobStore('orders').get(k, { type: 'json' });
+            if (existing && existing.status === 'completed') {
+              erledigt = true;
+              return doppeltAntwort(existing, type);
+            }
+          }
+        } catch (e) {}
+
+        // Abholnummer des Tages. Was der Browser hier mitschickt, zählt nicht:
+        // vergeben wird nur auf dem Server. Gleiche Bestellnummer = gleiche
+        // Nummer (Webhook, Rückkehr, Abgleich). Klemmt der Zähler, geht die
+        // Bestellung ohne Nummer durch.
+        delete order.abholnr; delete order.abholTag; delete order.quelle;
         if (order.reference) {
-          const k = 'o:' + String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
-          const existing = await blobStore('orders').get(k, { type: 'json' });
-          if (existing && existing.status === 'completed') return doppeltAntwort(existing, type);
-        }
-      } catch (e) {}
-
-      // Abholnummer des Tages. Was der Browser hier mitschickt, zählt nicht:
-      // vergeben wird nur auf dem Server. Gleiche Bestellnummer = gleiche
-      // Nummer (Webhook, Rückkehr, Abgleich). Klemmt der Zähler, geht die
-      // Bestellung ohne Nummer durch.
-      delete order.abholnr; delete order.abholTag; delete order.quelle;
-      if (order.reference) {
-        try {
-          const vergabe = await vergebeAbholnr(order.reference, abholTagFuer(order));
-          order.abholnr = vergabe.nr;
-          order.abholTag = vergabe.tag;
-        } catch (e) { console.error('Abholnummer:', e && e.message); }
-      }
-      order.quelle = 'online';
-
-      // Bestand: Buns und Patties abziehen, einmal je Bestellung (lib/bestand.js).
-      // Klemmt der Speicher, geht die Bestellung trotzdem durch.
-      if (order.reference && order.cartSnapshot && !order.isTest) {
-        try { await require('./lib/bestand').abziehen(order.reference, order.cartSnapshot, order.abholTag); }
-        catch (e) { console.error('Bestand:', e && e.message); }
-      }
-
-      // Firmenkunden bekommen eine Rechnung. Die Nummer wird hier vergeben –
-      // nach der Doppelt-Prüfung oben, also genau einmal je Bestellung.
-      if (order.company) {
-        try {
-          // Hat diese Bestellung schon eine Nummer? Die Sperre oben greift erst
-          // bei Status "completed", den erst afterOrderHooks setzt. Scheitert
-          // der Mailversand davor, ruft orders-reconcile fuenf Minuten spaeter
-          // erneut auf – ohne diese Zuordnung bekaeme derselbe Kauf eine
-          // ZWEITE Rechnungsnummer, und der Umsatz stuende doppelt in der
-          // Liste (§ 14c UStG: ausgewiesene Steuer wird geschuldet).
-          const refKey = order.reference
-            ? 'ref:' + String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60)
-            : null;
-          let bekannt = null;
-          if (refKey) {
-            try { bekannt = await blobStore('invoices').get(refKey, { type: 'json' }); } catch (e) {}
-          }
-          order.invoiceNo = (bekannt && bekannt.invoiceNo) || await nextInvoiceNo();
-          if (refKey && !bekannt) {
-            try {
-              await blobStore('invoices').setJSON(refKey, { invoiceNo: order.invoiceNo });
-            } catch (e) { console.error('Rechnungszuordnung ablegen fehlgeschlagen:', e); }
-          }
-          order.invoiceDate = deDate();
-          order.serviceDate = deDate();
-          // Ablegen fürs Admin-Tool. Rechnungen sind aufbewahrungspflichtig
-          // (§ 147 AO, 8 Jahre) – deshalb kein automatisches Löschen wie bei
-          // den Bestelldaten nach 90 Tagen.
           try {
-            await blobStore('invoices').setJSON('inv:' + order.invoiceNo, {
-              invoiceNo: order.invoiceNo,
-              invoiceDate: order.invoiceDate,
-              serviceDate: order.serviceDate,
-              reference: order.reference || null,
-              company: order.company,
-              invoiceAddress: order.invoiceAddress || null,
-              name: order.name || null,
-              email: order.email || null,
-              items: order.items || [],
-              vat: order.vat || [],
-              // Fuer das spaetere Neuerzeugen des PDFs (ZIP-Export) muss der
-              // Datensatz ALLES enthalten, was die Rechnung zeigt – sonst
-              // fehlen Zwischensumme, Rabatt und Gutscheincode.
-              subtotal: order.subtotal ?? null,
-              discount: order.discount || 0,
-              dealDiscount: order.dealDiscount || 0,
-              loyaltyDiscount: order.loyaltyDiscount || 0,
-              loyaltyType: order.loyaltyType || null,
-              deliveryFee: order.deliveryFee || 0,
-              promo: order.promo || null,
-              voucherCode: order.voucherCode || null,
-              card: order.card || null,
-              total: order.total,
-              tip: order.tip || 0,
-              payment: order.payment || null,
-              mode: order.mode || null,
-              createdAt: new Date().toISOString(),
-            });
-          } catch (e) { console.error('Rechnung ablegen fehlgeschlagen:', e); }
-        } catch (e) {
-          // Ohne Nummer keine Rechnung – die Bestätigung geht trotzdem raus,
-          // damit eine Störung im Zähler nie die Bestellung blockiert.
-          order.invoiceNo = null;
-          console.error('Rechnungsnummer fehlgeschlagen:', e);
+            const vergabe = await vergebeAbholnr(order.reference, abholTagFuer(order));
+            order.abholnr = vergabe.nr;
+            order.abholTag = vergabe.tag;
+          } catch (e) { console.error('Abholnummer:', e && e.message); }
         }
-      }
+        order.quelle = 'online';
 
-      // Firmenkunden bekommen die Rechnung zusaetzlich als Datei: das PDF zum
-      // Ablegen, die XRechnung fuer die Buchhaltung.
-      let anhaenge = [];
-      if (order.company && order.invoiceNo) {
-        try {
-          const pdf = await buildInvoicePdf(order);
-          anhaenge.push({ name: `Rechnung-${order.invoiceNo}.pdf`, content: pdf.toString('base64') });
-          const xml = buildInvoiceXml(order);
-          anhaenge.push({ name: `Rechnung-${order.invoiceNo}.xml`,
-                          content: Buffer.from(xml, 'utf8').toString('base64') });
-        } catch (e) {
-          // Ohne Anhang geht die Bestaetigung trotzdem raus – die Rechnung
-          // steht ja auch im Mailtext.
-          console.error('Rechnungsanhang fehlgeschlagen:', e);
-          anhaenge = [];
+        // Bestand: Buns und Patties abziehen, einmal je Bestellung (lib/bestand.js).
+        // Klemmt der Speicher, geht die Bestellung trotzdem durch.
+        if (order.reference && order.cartSnapshot && !order.isTest) {
+          try { await require('./lib/bestand').abziehen(order.reference, order.cartSnapshot, order.abholTag); }
+          catch (e) { console.error('Bestand:', e && e.message); }
         }
-      }
 
-      const customerMail = buildOrderConfirmationEmail(order);
-      const ownerMail = buildOwnerNotificationEmail(order, siteUrl);
-
-      await Promise.all([
-        // Kunde und Inhaber bekommen dieselben Rechnungsdateien
-        sendViaBreve(apiKey, senderEmail, senderName,
-          { email: order.email, name: order.name }, customerMail.subject, customerMail.html, anhaenge),
-        sendViaBreve(apiKey, senderEmail, senderName,
-          { email: ownerEmail, name: 'Grilln Chill' }, ownerMail.subject, ownerMail.html, anhaenge),
-        sendTelegram(order),
-      ]);
-
-      // S1/S4: Treue-/Umsatz-/Referral-Gutschrift nur für verifizierte Bestellungen.
-      //  - INTERNAL_HOOK_SECRET NICHT gesetzt  -> Schutz inaktiv, altes Verhalten (nichts bricht beim Deploy).
-      //  - INTERNAL_HOOK_SECRET gesetzt        -> Gutschrift nur, wenn der Aufrufer (SumUp-Webhook /
-      //    orders-reconcile, beide nach echtem PAID) dasselbe Secret mitschickt.
-      //  - Aufruf aus dem Browser nach bei SumUp bestätigter Zahlung (zahlungBestaetigt) zählt ebenso.
-      //  - LOYALTY_TRUST_CASH=true (optional)  -> auch Bar/EC-Bestellungen (payment!=='sumup') gutschreiben
-      //    (bewusst weniger streng; nur setzen, wenn Bar-Treue ohne Truck-Scan gewünscht ist).
-      const INTERNAL_SECRET = process.env.INTERNAL_HOOK_SECRET || '';
-      const enforceHook = INTERNAL_SECRET.length > 0;
-      const trustCash = String(process.env.LOYALTY_TRUST_CASH || '').toLowerCase() === 'true';
-      const verified = !enforceHook
-        || (typeof input.internalSecret === 'string' && input.internalSecret === INTERNAL_SECRET)
-        || (trustCash && order && order.payment && order.payment !== 'sumup')
-        // Rückkehr des Kunden vor dem Webhook: Zahlung oben direkt bei SumUp
-        // bestätigt (PAID für genau diese Referenz). Sonst ginge die Gutschrift
-        // verloren, weil Webhook und Abgleich danach nur noch "duplicate" sehen.
-        || zahlungBestaetigt;
-
-      await afterOrderHooks(order, verified, treueFreigabe);
-
-      // Firmen-Mittag: für Monatslimit und Sammelrechnung vermerken
-      if (order.firma) {
-        try { await firmen.bestellungVermerken(order); } catch (e) {
-          console.error('Firmenbestellung vermerken:', e.message);
-          const { telegram } = require('./lib/telegram');
-          await telegram('Firmenbestellung #' + order.reference + ' (' + (order.firmaName || order.firma)
-            + ') fehlt in der Monatsrechnung. Im Admin unter Firmen auf Abgleich tippen.');
+        // Firmenkunden bekommen eine Rechnung. Die Nummer wird hier vergeben –
+        // nach der Doppelt-Prüfung oben, also genau einmal je Bestellung.
+        if (order.company) {
+          try {
+            // Hat diese Bestellung schon eine Nummer? Scheitert der Mailversand,
+            // löst der Lauf die Sperre ol: wieder, und orders-reconcile ruft
+            // fuenf Minuten spaeter erneut auf – ohne diese Zuordnung bekaeme
+            // derselbe Kauf eine ZWEITE Rechnungsnummer, und der Umsatz stuende
+            // doppelt in der Liste (§ 14c UStG: ausgewiesene Steuer wird geschuldet).
+            const refKey = order.reference
+              ? 'ref:' + String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60)
+              : null;
+            let bekannt = null;
+            if (refKey) {
+              try { bekannt = await blobStore('invoices').get(refKey, { type: 'json' }); } catch (e) {}
+            }
+            order.invoiceNo = (bekannt && bekannt.invoiceNo) || await nextInvoiceNo();
+            if (refKey && !bekannt) {
+              try {
+                // Nur anlegen, nie überschreiben. Laufen doch zwei Bestätigungen
+                // gleichzeitig (Speicher konnte die Sperre nicht setzen), gilt die
+                // Nummer des schnelleren Laufs. Die eben gezogene bleibt als
+                // Platzhalter liegen: eine Lücke im Nummernkreis, keine zweite Rechnung.
+                const zuordnung = await blobStore('invoices').setJSON(refKey, { invoiceNo: order.invoiceNo }, { onlyIfNew: true });
+                if (zuordnung && zuordnung.modified === false) {
+                  const schneller = await blobStore('invoices').get(refKey, { type: 'json' });
+                  if (schneller && schneller.invoiceNo) order.invoiceNo = schneller.invoiceNo;
+                }
+              } catch (e) { console.error('Rechnungszuordnung ablegen fehlgeschlagen:', e); }
+            }
+            order.invoiceDate = deDate();
+            order.serviceDate = deDate();
+            // Ablegen fürs Admin-Tool. Rechnungen sind aufbewahrungspflichtig
+            // (§ 147 AO, 8 Jahre) – deshalb kein automatisches Löschen wie bei
+            // den Bestelldaten nach 90 Tagen.
+            try {
+              await blobStore('invoices').setJSON('inv:' + order.invoiceNo, {
+                invoiceNo: order.invoiceNo,
+                invoiceDate: order.invoiceDate,
+                serviceDate: order.serviceDate,
+                reference: order.reference || null,
+                company: order.company,
+                invoiceAddress: order.invoiceAddress || null,
+                name: order.name || null,
+                email: order.email || null,
+                items: order.items || [],
+                vat: order.vat || [],
+                // Fuer das spaetere Neuerzeugen des PDFs (ZIP-Export) muss der
+                // Datensatz ALLES enthalten, was die Rechnung zeigt – sonst
+                // fehlen Zwischensumme, Rabatt und Gutscheincode.
+                subtotal: order.subtotal ?? null,
+                discount: order.discount || 0,
+                dealDiscount: order.dealDiscount || 0,
+                loyaltyDiscount: order.loyaltyDiscount || 0,
+                loyaltyType: order.loyaltyType || null,
+                deliveryFee: order.deliveryFee || 0,
+                promo: order.promo || null,
+                voucherCode: order.voucherCode || null,
+                card: order.card || null,
+                total: order.total,
+                tip: order.tip || 0,
+                payment: order.payment || null,
+                mode: order.mode || null,
+                createdAt: new Date().toISOString(),
+              });
+            } catch (e) { console.error('Rechnung ablegen fehlgeschlagen:', e); }
+          } catch (e) {
+            // Ohne Nummer keine Rechnung – die Bestätigung geht trotzdem raus,
+            // damit eine Störung im Zähler nie die Bestellung blockiert.
+            order.invoiceNo = null;
+            console.error('Rechnungsnummer fehlgeschlagen:', e);
+          }
         }
-      }
 
-      return json(200, { sent: 2, type, statusUrl: order.reference ? statusPageUrl(order.reference) : null,
-        abholnr: Number.isInteger(order.abholnr) ? order.abholnr : null });
+        // Firmenkunden bekommen die Rechnung zusaetzlich als Datei: das PDF zum
+        // Ablegen, die XRechnung fuer die Buchhaltung.
+        let anhaenge = [];
+        if (order.company && order.invoiceNo) {
+          try {
+            const pdf = await buildInvoicePdf(order);
+            anhaenge.push({ name: `Rechnung-${order.invoiceNo}.pdf`, content: pdf.toString('base64') });
+            const xml = buildInvoiceXml(order);
+            anhaenge.push({ name: `Rechnung-${order.invoiceNo}.xml`,
+                            content: Buffer.from(xml, 'utf8').toString('base64') });
+          } catch (e) {
+            // Ohne Anhang geht die Bestaetigung trotzdem raus – die Rechnung
+            // steht ja auch im Mailtext.
+            console.error('Rechnungsanhang fehlgeschlagen:', e);
+            anhaenge = [];
+          }
+        }
+
+        const customerMail = buildOrderConfirmationEmail(order);
+        const ownerMail = buildOwnerNotificationEmail(order, siteUrl);
+
+        await Promise.all([
+          // Kunde und Inhaber bekommen dieselben Rechnungsdateien
+          sendViaBreve(apiKey, senderEmail, senderName,
+            { email: order.email, name: order.name }, customerMail.subject, customerMail.html, anhaenge),
+          sendViaBreve(apiKey, senderEmail, senderName,
+            { email: ownerEmail, name: 'Grilln Chill' }, ownerMail.subject, ownerMail.html, anhaenge),
+          sendTelegram(order),
+        ]);
+
+        // S1/S4: Treue-/Umsatz-/Referral-Gutschrift nur für verifizierte Bestellungen.
+        //  - INTERNAL_HOOK_SECRET NICHT gesetzt  -> Schutz inaktiv, altes Verhalten (nichts bricht beim Deploy).
+        //  - INTERNAL_HOOK_SECRET gesetzt        -> Gutschrift nur, wenn der Aufrufer (SumUp-Webhook /
+        //    orders-reconcile, beide nach echtem PAID) dasselbe Secret mitschickt.
+        //  - Aufruf aus dem Browser nach bei SumUp bestätigter Zahlung (zahlungBestaetigt) zählt ebenso.
+        //  - LOYALTY_TRUST_CASH=true (optional)  -> auch Bar/EC-Bestellungen (payment!=='sumup') gutschreiben
+        //    (bewusst weniger streng; nur setzen, wenn Bar-Treue ohne Truck-Scan gewünscht ist).
+        const INTERNAL_SECRET = process.env.INTERNAL_HOOK_SECRET || '';
+        const enforceHook = INTERNAL_SECRET.length > 0;
+        const trustCash = String(process.env.LOYALTY_TRUST_CASH || '').toLowerCase() === 'true';
+        const verified = !enforceHook
+          || (typeof input.internalSecret === 'string' && input.internalSecret === INTERNAL_SECRET)
+          || (trustCash && order && order.payment && order.payment !== 'sumup')
+          // Rückkehr des Kunden vor dem Webhook: Zahlung oben direkt bei SumUp
+          // bestätigt (PAID für genau diese Referenz). Sonst ginge die Gutschrift
+          // verloren, weil Webhook und Abgleich danach nur noch "duplicate" sehen.
+          || zahlungBestaetigt;
+
+        await afterOrderHooks(order, verified, treueFreigabe);
+
+        // Firmen-Mittag: für Monatslimit und Sammelrechnung vermerken
+        if (order.firma) {
+          try { await firmen.bestellungVermerken(order); } catch (e) {
+            console.error('Firmenbestellung vermerken:', e.message);
+            const { telegram } = require('./lib/telegram');
+            await telegram('Firmenbestellung #' + order.reference + ' (' + (order.firmaName || order.firma)
+              + ') fehlt in der Monatsrechnung. Im Admin unter Firmen auf Abgleich tippen.');
+          }
+        }
+
+        erledigt = true;
+        return json(200, { sent: 2, type, statusUrl: order.reference ? statusPageUrl(order.reference) : null,
+          abholnr: Number.isInteger(order.abholnr) ? order.abholnr : null });
+      } finally {
+        // Nicht bis "completed" gekommen (Ausnahme, z. B. Mailversand gescheitert,
+        // daraus wird unten 502): Sperre lösen, damit Webhook oder Abgleich sofort
+        // neu versuchen können
+        if (sperre === 'gehalten' && !erledigt) await sperreLoesen(sperrKey);
+      }
     }
 
     // Type 1c: Bestätigung einer Telefon-/Truck-Bestellung (bestellung-intern.js).
