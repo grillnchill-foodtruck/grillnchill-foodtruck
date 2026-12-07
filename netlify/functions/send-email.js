@@ -1527,6 +1527,8 @@ const mailHandler = async (event) => {
      eine größere bestätigen). Webhook und Abgleich rufen intern auf und haben
      selbst bei SumUp nachgesehen. Testbestellungen nur mit gültigem Code.
      Steht vor Preisprüfung, Abholnummer, Bestand, Rechnung und jeder Mail. */
+  // Bei SumUp bestätigt: zählt für Treue und Umsatz wie Webhook und Abgleich
+  let zahlungBestaetigt = false;
   if (type === 'order_confirmation' && !istIntern(event) && order.payment === 'sumup'
       && !(order.isTest && istTestCode(order.testCode))) {
     const ref = String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
@@ -1549,6 +1551,7 @@ const mailHandler = async (event) => {
     if (zahlung.status !== 'PAID' || zahlung.referenz !== ref) return json(402, { error: 'not_paid' });
     order = rec.order;
     order.reference = ref;
+    zahlungBestaetigt = true;
     if (!order.email) {
       return json(400, { error: 'Missing required fields', hint: 'order.email und order.reference sind Pflicht' });
     }
@@ -1729,6 +1732,7 @@ const mailHandler = async (event) => {
       //  - INTERNAL_HOOK_SECRET NICHT gesetzt  -> Schutz inaktiv, altes Verhalten (nichts bricht beim Deploy).
       //  - INTERNAL_HOOK_SECRET gesetzt        -> Gutschrift nur, wenn der Aufrufer (SumUp-Webhook /
       //    orders-reconcile, beide nach echtem PAID) dasselbe Secret mitschickt.
+      //  - Aufruf aus dem Browser nach bei SumUp bestätigter Zahlung (zahlungBestaetigt) zählt ebenso.
       //  - LOYALTY_TRUST_CASH=true (optional)  -> auch Bar/EC-Bestellungen (payment!=='sumup') gutschreiben
       //    (bewusst weniger streng; nur setzen, wenn Bar-Treue ohne Truck-Scan gewünscht ist).
       const INTERNAL_SECRET = process.env.INTERNAL_HOOK_SECRET || '';
@@ -1736,7 +1740,11 @@ const mailHandler = async (event) => {
       const trustCash = String(process.env.LOYALTY_TRUST_CASH || '').toLowerCase() === 'true';
       const verified = !enforceHook
         || (typeof input.internalSecret === 'string' && input.internalSecret === INTERNAL_SECRET)
-        || (trustCash && order && order.payment && order.payment !== 'sumup');
+        || (trustCash && order && order.payment && order.payment !== 'sumup')
+        // Rückkehr des Kunden vor dem Webhook: Zahlung oben direkt bei SumUp
+        // bestätigt (PAID für genau diese Referenz). Sonst ginge die Gutschrift
+        // verloren, weil Webhook und Abgleich danach nur noch "duplicate" sehen.
+        || zahlungBestaetigt;
 
       await afterOrderHooks(order, verified, treueFreigabe);
 

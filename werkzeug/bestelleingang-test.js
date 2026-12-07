@@ -289,6 +289,11 @@ const kasse = (ref, order, extra) => lege('orders', 'o:' + ref, Object.assign({
     a6 && JSON.stringify({ st: a6.status, q: a6.order.items[0].qty, t: a6.order.total, ck: a6.checkoutId }));
   ok('6. A3 gilt auch für die gespeicherte Bestellung: kein <b>9, Zähler null', !alles().includes('<b>9') && a6.order.customerOrderNo === null);
   ok('6. Telegram „Online bezahlt“ mit der gespeicherten Menge', telegramme().some((t) => t.includes('Online bezahlt') && t.includes('• 1× Classic Burger')));
+  ok('6. Treue: bei SumUp bestätigte Zahlung zählt wie der Webhook (accrued)', a6.accrued === true, JSON.stringify({ accrued: a6.accrued }));
+  const ref6t = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref6t, 13, { payment: 'cash' }) });
+  ok('6. Treue: Barbestellung von außen bleibt ohne Gutschrift', r.s === 200 && lies('orders', 'o:' + ref6t).accrued === false,
+    JSON.stringify({ s: r.s, accrued: (lies('orders', 'o:' + ref6t) || {}).accrued }));
   netz.length = 0; sumupAufrufe.length = 0;
   r = await post({ type: 'order_confirmation', order: browser6 });
   ok('6. Zweiter Aufruf nach Abschluss: duplicate, keine Mail, keine SumUp-Abfrage',
