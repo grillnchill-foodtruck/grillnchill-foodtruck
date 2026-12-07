@@ -8110,6 +8110,59 @@ function fetchMitFrist(url, optionen, ms) {
 function istZeitlimit(err) { return !!err && err.name === 'Zeitlimit'; }
 function warteMs(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
+/* ---- Neue Kasse bei sumup-checkout anlegen (Befunde D1, N4) ----
+   Ein Schlüssel und ein Inhalt für alle Versuche: Bei einer Wiederholung gibt
+   der Server die Antwort des ersten Versuchs zurück, nie eine zweite Kasse.
+   - 409 „Anfrage wird schon bearbeitet“ (Idempotenz-Hülle): Retry-After
+     abwarten und mit demselben Schlüssel weiter, insgesamt bis etwa 10 s.
+   - 409 vorheriger_bezahlt / 503 vorheriger_unklar (lib/kasse-abloesen.js):
+     sofort zurück, keine Wiederholung. Der alte Versuch ist bezahlt bzw. sein
+     Stand unklar; eine neue Kasse hieße doppelt zahlen.
+   - andere Fehler: höchstens 3 Versuche, je Versuch FRISTEN.kasse.
+   Liefert { art: 'ok' | 'bezahlt' | 'unklar' | 'fehler', daten, zeit, netz, roh }.
+   zeit: Zeitlimit oder Server noch beschäftigt, netz: keine Verbindung.
+   Wirft nie. */
+var KASSE_BESCHAEFTIGT_MS = 10000;
+async function kasseAnfragen(schluessel, inhalt) {
+  var bis = Date.now() + KASSE_BESCHAEFTIGT_MS;
+  var fehlversuche = 0, letzter = { roh: null };
+  for (;;) {
+    try {
+      var res = await fetchMitFrist(SUMUP_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': schluessel },
+        body: inhalt,
+      }, FRISTEN.kasse);
+      var data = await res.json().catch(function () { return null; });
+      if (res.ok && data) return { art: 'ok', daten: data };
+      var fehler = data && data.error;
+      if (res.status === 409 && fehler === 'vorheriger_bezahlt') return { art: 'bezahlt', daten: data };
+      if (res.status === 503 && fehler === 'vorheriger_unklar') return { art: 'unklar', daten: data };
+      if (res.status === 409 && fehler === 'Anfrage wird schon bearbeitet') {
+        // Der erste Versuch läuft auf dem Server noch: abwarten, gleicher Schlüssel
+        var warte = wartezeitAus(res, data);
+        if (Date.now() + warte <= bis) { await warteMs(warte); continue; }
+        letzter = { zeit: true, roh: data };
+      } else {
+        letzter = { roh: data || ('HTTP ' + res.status) };
+      }
+      console.error('SumUp-Fehler (Versuch ' + (fehlversuche + 1) + '):', res.status, data);
+    } catch (e) {
+      letzter = { zeit: istZeitlimit(e), netz: !istZeitlimit(e), roh: e };
+      console.error('SumUp-Netzwerkfehler (Versuch ' + (fehlversuche + 1) + '):', e);
+    }
+    if (++fehlversuche >= 3) break;
+    await warteMs(700);
+  }
+  return { art: 'fehler', zeit: !!letzter.zeit, netz: !!letzter.netz, roh: letzter.roh };
+}
+// Retry-After (Sekunden) aus dem Kopf, sonst retryAfter aus dem Inhalt; 0,5 bis 5 s
+function wartezeitAus(res, data) {
+  var s = Number((res && res.headers && res.headers.get('Retry-After')) || (data && data.retryAfter) || 1);
+  if (!isFinite(s) || s <= 0) s = 1;
+  return Math.round(Math.min(5, Math.max(0.5, s)) * 1000);
+}
+
 // TEST_MODE_NO_BACKEND:
 //   true  = simuliert Online-Zahlung, ohne dass Netlify-Function existiert
 //   false = nutzt echtes SumUp-Backend
@@ -13584,56 +13637,55 @@ async function submitOrder(e) {
       const mitApplePay = !mitGooglePay && apWunsch && applePayBereit()
         && ((document.querySelector('input[name="pay"]:checked') || {}).value === 'sumup');
       const mitWidget = !mitApplePay && !mitGooglePay && direktZahlungAktiv() && await kasseSdkLaden();
-      // Bis zu 2 Versuche: der allererste Aufruf nach dem Laden bzw. aus dem
-      // Function-Kaltstart schlägt gelegentlich fehl (bisher half ein manuelles
-      // Neuladen). Ein automatischer zweiter Versuch erspart das dem Kunden.
-      let res = null, data = null, lastErr = null, kasseAnfrage = null;
-      // Schlüssel und Referenz einmal je Bezahlvorgang: Der Server erkennt den
-      // zweiten Versuch und gibt die Antwort des ersten zurück (kein Doppel).
+      // Schlüssel und Referenz einmal je Bezahlvorgang: Der Server erkennt jeden
+      // weiteren Versuch und gibt die Antwort des ersten zurück (kein Doppel).
+      // Wiederholungen (Kaltstart, Netz, „wird schon bearbeitet“) regelt kasseAnfragen.
       const kasseSchluessel = idemSchluessel('kasse');
       const kasseReferenz = 'GNC-' + Date.now();
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (attempt > 0) await new Promise(r => setTimeout(r, res && res.status === 409 ? 1000 : 700));
+      // Alter, offener Versuch: Der Server fragt SumUp, bevor er ihn ablöst.
+      // Ist er bezahlt oder sein Stand unklar, legt der Server nichts Neues an.
+      const vorgaenger = (function () {
         try {
-          res = await fetch(SUMUP_ENDPOINT, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': kasseSchluessel },
-            body: JSON.stringify(kasseAnfrage = {
-              // Paket bezahlen: Wunsch nach dem Widget; ob es gilt, entscheidet der Server
-              zahlweg: mitApplePay ? 'applepay' : (mitGooglePay ? 'googlepay' : (mitWidget ? 'widget' : 'weiterleitung')),
-              amount: amountToCharge,
-              description: buildOrderDescription(orderData),
-              // In der App: Rueckkehr-URL soll den App-Modus behalten (app=1),
-              // sonst landet der Kunde nach dem Bezahlen auf der Browser-Ansicht
-              appMode: (typeof APP_FORCED !== 'undefined' && APP_FORCED) ? 1 : 0,
-              // Alten, nicht bezahlten Versuch serverseitig stornieren (kein Phantom im Admin)
-              supersedes: (function(){
-                try {
-                  const old = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null');
-                  if (old && old.reference && old.checkoutId && !old.isTest) {
-                    return { reference: old.reference, checkoutId: old.checkoutId };
-                  }
-                } catch(e) {}
-                return null;
-              })(),
-              customer: { name, email, phone },
-              reference: kasseReferenz,
-              order: orderData,   // fürs Bestell-Archiv + 15-Min-Zahlungsabgleich
-            }),
-          });
-          data = await res.json().catch(() => null);
-          if (res.ok) { lastErr = null; break; }
-          lastErr = data?.hint || data?.error || `HTTP ${res.status}`;
-          console.error(`SumUp-Fehler (Versuch ${attempt + 1}):`, data);
-        } catch (e) {
-          lastErr = e.message || 'Netzwerkfehler';
-          console.error(`SumUp-Netzwerkfehler (Versuch ${attempt + 1}):`, e);
-        }
-      }
+          const old = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null');
+          if (old && old.reference && old.checkoutId && !old.isTest) {
+            return { reference: old.reference, checkoutId: old.checkoutId };
+          }
+        } catch (e) {}
+        return null;
+      })();
+      const kasseAnfrage = {
+        // Paket bezahlen: Wunsch nach dem Widget; ob es gilt, entscheidet der Server
+        zahlweg: mitApplePay ? 'applepay' : (mitGooglePay ? 'googlepay' : (mitWidget ? 'widget' : 'weiterleitung')),
+        amount: amountToCharge,
+        description: buildOrderDescription(orderData),
+        // In der App: Rueckkehr-URL soll den App-Modus behalten (app=1),
+        // sonst landet der Kunde nach dem Bezahlen auf der Browser-Ansicht
+        appMode: (typeof APP_FORCED !== 'undefined' && APP_FORCED) ? 1 : 0,
+        // Alten, nicht bezahlten Versuch serverseitig stornieren (kein Phantom im Admin)
+        supersedes: vorgaenger,
+        customer: { name, email, phone },
+        reference: kasseReferenz,
+        order: orderData,   // fürs Bestell-Archiv + 15-Min-Zahlungsabgleich
+      };
+      const kasse = await kasseAnfragen(kasseSchluessel, JSON.stringify(kasseAnfrage));
 
-      if (lastErr) {
-        throw new Error(lastErr);
+      if (kasse.art === 'bezahlt') {
+        // Der vorige Versuch ist bei SumUp bezahlt (Befund D1): nicht neu
+        // kassieren, sondern die bezahlte Bestellung abschließen. Sie steht
+        // noch in gnc_pending_v1; handlePaymentReturn prüft selbst bei SumUp.
+        clearTimeout(checkoutHintT);
+        handlePaymentReturn({ nachBezahlt: true });
+        return;
       }
+      if (kasse.art === 'unklar') {
+        // Stand des vorigen Versuchs unklar (SumUp nicht erreichbar): keine
+        // neue Kasse und keine Wiederholung, sondern der Prüfzustand
+        clearTimeout(checkoutHintT);
+        zahlungUnklarZeigen();
+        return;
+      }
+      if (kasse.art !== 'ok') throw kasse;
+      const data = kasse.daten;
 
       const dataWithRef = { ...orderData, reference: data.reference };
 
@@ -18424,7 +18476,10 @@ function kasseWidgetSchliessen() {
 }
 
 /* Rückfall: Das Widget lädt nicht. Dann wie bisher zur SumUp-Seite, mit
-   einer neuen gehosteten Kasse; die Widget-Kasse wird dabei storniert. */
+   einer neuen gehosteten Kasse; die Widget-Kasse wird dabei storniert.
+   Ein Schlüssel je Rückfall (Befund D8): Wiederholungen legen keine zweite
+   Kasse an. Ist die Widget-Kasse doch bezahlt (vorheriger_bezahlt), wird sie
+   abgeschlossen; ist ihr Stand unklar, gilt der Prüfzustand. */
 async function kasseWidgetRueckfall() {
   var w = KASSE_W;
   if (!w || w.rueckfall) return;
@@ -18437,9 +18492,20 @@ async function kasseWidgetRueckfall() {
     supersedes: { reference: w.ref, checkoutId: w.checkoutId },
   });
   try {
-    var r = await fetch(SUMUP_ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(anfrage) });
-    var d = await r.json().catch(function () { return null; });
-    if (!r.ok || !d || !d.hosted_checkout_url) throw new Error('keine Zahlungs-URL');
+    var kasse = await kasseAnfragen(idemSchluessel('kasse'), JSON.stringify(anfrage));
+    if (kasse.art === 'bezahlt') {
+      if (KASSE_W === w) kasseWidgetAufraeumen();
+      handlePaymentReturn({ nachBezahlt: true });
+      return;
+    }
+    if (kasse.art === 'unklar') {
+      if (KASSE_W === w) kasseWidgetSchliessen();
+      zahlungUnklarZeigen();
+      return;
+    }
+    if (kasse.art !== 'ok') throw kasse;
+    var d = kasse.daten;
+    if (!d || !d.hosted_checkout_url) throw new Error('keine Zahlungs-URL');
     try {
       localStorage.setItem(PENDING_STORE_KEY, JSON.stringify({
         reference: d.reference, checkoutId: d.id || null,
@@ -18449,9 +18515,9 @@ async function kasseWidgetRueckfall() {
     try { if (w.karte && typeof w.karte.unmount === 'function') w.karte.unmount(); } catch (e) {}
     window.location.href = d.hosted_checkout_url;
   } catch (e) {
-    console.error('Rückfall zur SumUp-Seite:', e);
+    console.error('Rückfall zur SumUp-Seite:', (e && e.roh) || e);
     if (KASSE_W === w) kasseWidgetSchliessen();
-    flashCartNotice(t('co.submit_error'));
+    flashCartNotice(t((e && (e.zeit || e.netz)) || istZeitlimit(e) ? 'co.net_timeout' : 'co.submit_error'));
   }
 }
 
