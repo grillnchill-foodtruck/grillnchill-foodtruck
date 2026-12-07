@@ -24,6 +24,15 @@
  *   10   Randfälle: PAID mit fremder Referenz, FAILED, DELETE scheitert,
  *        Datensatz ändert sich während der Abfrage, Speicherfehler, Frist
  *   11   Abgleich: offene Vorgänge haben Vorrang vor der Nachprüfung
+ *   Nachbesserung (fix-server, F1-F9):
+ *   12   F4 erledigter (completed) oder stornierter Vorversuch
+ *   13   F5 Speicherfehler, nachdem SumUp die alte Kasse geschlossen hat
+ *   14   F6 DELETE scheitert: erneut bei SumUp fragen
+ *   15   F7 FAILED wird ebenfalls deaktiviert
+ *   16   F8 Zeitbudget der Ablösung und Frist für das Anlegen (Maßstab 1:10)
+ *   17   F9 Erstattung im Dashboard (transactions[])
+ *   18   F7/F9 im Abgleich
+ *   19   F1 Sperren ol:<ref> aufräumen
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -38,6 +47,7 @@ let etagZ = 0;
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 let vorSchreiben = null;      // async (name, key) => void: fremder Schreiber direkt vor unserem Schreibzugriff
 let leseStoerung = null;      // (name, key) => true: dieser Lesezugriff wirft
+let loeschStoerung = null;    // (name, key) => true: dieses Löschen wirft
 
 function bedingtSchreiben(id, wert, o) {
   const e = daten.get(id);
@@ -71,7 +81,11 @@ const ablage = (name) => ({
     await warte(1);
     return bedingtSchreiben(name + '|' + k, String(v), o);
   },
-  async delete(k) { await warte(1); daten.delete(name + '|' + k); },
+  async delete(k) {
+    await warte(1);
+    if (loeschStoerung && loeschStoerung(name, k)) throw new Error('Speicher gestört');
+    daten.delete(name + '|' + k);
+  },
   async list({ prefix } = {}) {
     await warte(1);
     return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) };
@@ -101,25 +115,36 @@ delete process.env.NETLIFY_BLOBS_SITE_ID;
 delete process.env.GOOGLE_PAY_MERCHANT_ID;
 
 /* ---- Netz: SumUp, Webhook, send-email ------------------------------------ */
-const SUMUP = new Map();      // checkoutId -> { status, ref, deleteFehler? }
-const aufrufe = [];           // { art: GET|DELETE|POST|WEBHOOK|MAIL, id?, kopf? }
+// checkoutId -> { status, ref, deleteFehler?, statusFolge?, transactions? }
+//   statusFolge: Status für die nächsten GETs der Reihe nach ('NETZ' = Netzfehler)
+//   transactions: wird beim GET mitgeliefert (Erstattung im Dashboard, F9)
+const SUMUP = new Map();
+const aufrufe = [];           // { art: GET|DELETE|POST|WEBHOOK|MAIL, id?, kopf?, haengt? }
 let sumupWeg = false;         // true: Netzfehler bei jedem SumUp-Aufruf
 let sumupHaengt = false;      // true: SumUp antwortet nie, nur der Abbruch (Frist) beendet den Aufruf
+let verzoegerung = null;      // (art, id) => ms oder 'haengt': SumUp antwortet später bzw. nie (nur die Frist beendet den Aufruf)
 let beimAbfragen = null;      // async (id) => void: läuft, während SumUp den Status liefert
 let ckZ = 0;
 const antwort = (status, d) => ({ ok: status >= 200 && status < 300, status, json: async () => d, text: async () => JSON.stringify(d) });
+const nieAntworten = (signal) => new Promise((_, nein) => {
+  if (signal) signal.addEventListener('abort', () => nein(new Error('abgebrochen')));
+});
+const warteAbbrechbar = (ms, signal) => new Promise((ja, nein) => {
+  const t = setTimeout(ja, ms);
+  if (signal) signal.addEventListener('abort', () => { clearTimeout(t); nein(new Error('abgebrochen')); });
+});
 let hook = null;
 global.fetch = async (url, opts = {}) => {
   const u = String(url);
   const art = String(opts.method || 'GET').toUpperCase();
   await warte(2);
   if (u.startsWith('https://api.sumup.com/v0.1/checkouts')) {
-    if (sumupHaengt) {
-      return new Promise((_, nein) => {
-        if (opts.signal) opts.signal.addEventListener('abort', () => nein(new Error('abgebrochen')));
-      });
-    }
+    if (sumupHaengt) return nieAntworten(opts.signal);
     if (sumupWeg) throw new TypeError('fetch failed');
+    const idRoh = decodeURIComponent(u.split('/checkouts/')[1] || '');
+    const v = verzoegerung ? verzoegerung(art, idRoh) : 0;
+    if (v === 'haengt') { aufrufe.push({ art, id: idRoh, haengt: true }); return nieAntworten(opts.signal); }
+    if (v) await warteAbbrechbar(v, opts.signal);
     if (art === 'POST') {
       const b = JSON.parse(opts.body);
       const id = 'ck-neu-' + (++ckZ);
@@ -127,18 +152,23 @@ global.fetch = async (url, opts = {}) => {
       aufrufe.push({ art: 'POST', id, ref: b.checkout_reference });
       return antwort(201, { id, status: 'PENDING', hosted_checkout_url: 'https://checkout.example/' + id });
     }
-    const id = decodeURIComponent(u.split('/checkouts/')[1] || '');
+    const id = idRoh;
     aufrufe.push({ art, id });
     const c = SUMUP.get(id);
     if (!c) return antwort(404, { message: 'not found' });
     if (art === 'DELETE') {
-      // Eine bezahlte Kasse lässt sich nicht deaktivieren
-      if (c.status !== 'PENDING' || c.deleteFehler) return antwort(409, { error_code: 'CHECKOUT_PROCESSED' });
+      // Eine bezahlte (oder schon abgelaufene) Kasse lässt sich nicht deaktivieren
+      if ((c.status !== 'PENDING' && c.status !== 'FAILED') || c.deleteFehler) return antwort(409, { error_code: 'CHECKOUT_PROCESSED' });
       c.status = 'EXPIRED';
       return antwort(200, { id, status: 'EXPIRED', checkout_reference: c.ref });
     }
+    if (c.statusFolge && c.statusFolge.length) {
+      const naechster = c.statusFolge.shift();
+      if (naechster === 'NETZ') throw new TypeError('fetch failed');
+      c.status = naechster;
+    }
     if (beimAbfragen) await beimAbfragen(id);
-    return antwort(200, { id, status: c.status, checkout_reference: c.ref });
+    return antwort(200, { id, status: c.status, checkout_reference: c.ref, ...(c.transactions ? { transactions: c.transactions } : {}) });
   }
   if (u.endsWith('/.netlify/functions/sumup-webhook')) {
     aufrufe.push({ art: 'WEBHOOK', kopf: opts.headers || {}, body: opts.body });
@@ -151,7 +181,12 @@ global.fetch = async (url, opts = {}) => {
   }
   return antwort(200, { ok: true });
 };
-console.error = () => {}; console.warn = () => {};
+// Fehlermeldungen nicht stumm schalten, sondern mitschreiben: einzelne Fälle
+// prüfen, dass der Server sie protokolliert (z. B. PAID mit fremder Referenz)
+const protokoll = [];
+console.error = (...a) => { protokoll.push(a.map((x) => (x && x.message) || String(x)).join(' ')); };
+console.warn = () => {};
+const protokolliert = (...teile) => protokoll.some((z) => teile.every((t) => z.includes(t)));
 
 const kasse = require(F + '/sumup-checkout.js');
 const gutschein = require(F + '/giftcard-checkout.js');
@@ -366,20 +401,25 @@ const gutscheinKauf = (sup) => ({
     let { ref, ck } = alteKasse('PAID');
     SUMUP.get(ck).ref = 'GNC-1700000000000';
     aufrufe.length = 0;
+    protokoll.length = 0;
     let r = await neueKasse({ reference: ref, checkoutId: ck });
     ok('[10] PAID mit fremder Referenz: 503 vorheriger_unklar, kein POST', r.statusCode === 503 && body(r).error === 'vorheriger_unklar' && zaehle('POST') === 0 && rec(ref).status === 'pending', r.statusCode + ' ' + r.body);
+    ok('[10] PAID mit fremder Referenz: Fehlermeldung mit beiden Referenzen protokolliert (M6)',
+      protokolliert('fremder Referenz', ref, 'GNC-1700000000000'), JSON.stringify(protokoll));
 
-    // FAILED: storniert mit payStatus, kein DELETE nötig
+    // FAILED: storniert mit payStatus (seit F7 auch bei SumUp deaktiviert, siehe [15])
     ({ ref, ck } = alteKasse('FAILED'));
     aufrufe.length = 0;
     r = await kasse.handler(ev({ cancelOnly: true, supersedes: { reference: ref, checkoutId: ck } }));
-    ok('[10] FAILED: cancelled mit payStatus FAILED, kein DELETE', body(r).cancelled === true && rec(ref).status === 'cancelled' && rec(ref).payStatus === 'FAILED' && zaehle('DELETE') === 0, r.body + ' ' + JSON.stringify(rec(ref)));
+    ok('[10] FAILED: cancelled mit payStatus FAILED, DELETE versucht (F7)', body(r).cancelled === true && rec(ref).status === 'cancelled' && rec(ref).payStatus === 'FAILED' && zaehle('DELETE', ck) === 1, r.body + ' ' + JSON.stringify(rec(ref)));
 
-    // DELETE scheitert (Nicht-2xx): trotzdem storniert, sumupDeaktiviert false
+    // DELETE scheitert (Nicht-2xx), SumUp meldet danach weiter PENDING: die alte
+    // Kasse ist womöglich noch bezahlbar, also nicht stornieren (F6, mehr in [14])
     ({ ref, ck } = alteKasse('PENDING'));
     SUMUP.get(ck).deleteFehler = true;
+    const vorherD = rec(ref);
     r = await kasse.handler(ev({ cancelOnly: true, supersedes: { reference: ref, checkoutId: ck } }));
-    ok('[10] DELETE scheitert: cancelled, sumupDeaktiviert false, kein Fehler', r.statusCode === 200 && body(r).cancelled === true && rec(ref).status === 'cancelled' && rec(ref).sumupDeaktiviert === false, r.body + ' ' + JSON.stringify(rec(ref)));
+    ok('[10] DELETE scheitert, SumUp weiter PENDING: unklar, Datensatz bleibt pending (F6)', r.statusCode === 200 && body(r).unklar === true && body(r).cancelled === false && gleich(rec(ref), vorherD), r.body + ' ' + JSON.stringify(rec(ref)));
 
     // Während der SumUp-Abfrage schließt der Webhook den Vorgang ab: nicht überschreiben
     ({ ref, ck } = alteKasse('PENDING'));
@@ -416,7 +456,7 @@ const gutscheinKauf = (sup) => ({
       ({ ref, ck } = alteKasse('PENDING'));
       const vorher = rec(ref);
       t0 = Date.now();
-      const e = await lib.kasseAbloesen(ablage('orders'), { reference: ref, checkoutId: ck }, { apiKey: 'sup_sk_test_erfunden', muster: /^GNC-/, grund: 'superseded', fristMs: 60 });
+      const e = await lib.kasseAbloesen(ablage('orders'), { reference: ref, checkoutId: ck }, { apiKey: 'sup_sk_test_erfunden', muster: /^GNC-/, grund: 'superseded', budgetMs: 120, getMs: 60, deleteMs: 60, minNachMs: 20 });
       const dauer2 = Date.now() - t0;
       sumupHaengt = false;
       ok('[10] Frist: sumupCheckout liefert null nach der Frist', st === null && dauer1 < 1000, 'Ergebnis ' + JSON.stringify(st) + ', ' + dauer1 + ' ms');
@@ -426,6 +466,314 @@ const gutscheinKauf = (sup) => ({
       const e2 = await lib.kasseAbloesen(ablage('orders'), { reference: ref, checkoutId: ck }, { apiKey: 'sup_sk_test_erfunden', muster: /^GNC-GC-/, grund: 'superseded' });
       ok('[10] Referenz passt nicht zum Muster: nichts', e2 && e2.ergebnis === 'nichts' && rec(ref).status === 'pending', JSON.stringify(e2));
     }
+  }
+
+  const vor = (a, b) => aufrufe.findIndex((x) => x.art === a) >= 0 && aufrufe.findIndex((x) => x.art === a) < aufrufe.findIndex((x) => x.art === b);
+  const API = 'sup_sk_test_erfunden';
+
+  /* 12) F4: erledigter oder stornierter Vorversuch -------------------------- */
+  console.log('\n[12] Erledigter oder stornierter Vorversuch ist kein Freifahrtschein (F4)');
+  {
+    // Webhook war schneller: Datensatz completed, Referenz und geheime ID passen
+    let { ref, ck } = alteKasse('PAID', { rec: { status: 'completed', completedAt: iso(Date.now() - 30000) } });
+    let vorher = rec(ref);
+    aufrufe.length = 0;
+    let r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[12] completed mit passender ID: 409 vorheriger_bezahlt, ohne SumUp-Abfrage, kein POST',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && body(r).reference === ref
+        && zaehle('GET') === 0 && zaehle('POST') === 0 && gleich(rec(ref), vorher),
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+    r = await kasse.handler(ev({ cancelOnly: true, supersedes: { reference: ref, checkoutId: ck } }));
+    ok('[12] cancelOnly auf completed: bezahlt: true, Datensatz unverändert',
+      r.statusCode === 200 && body(r).bezahlt === true && body(r).cancelled === false && gleich(rec(ref), vorher), r.body);
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: 'ck-geraten' });
+    ok('[12] completed, aber falsche ID: neue Kasse wie bisher, kein GET',
+      r.statusCode === 200 && zaehle('POST') === 1 && zaehle('GET') === 0 && gleich(rec(ref), vorher), r.statusCode + ' ' + r.body);
+
+    // Storniert, aber bei SumUp nicht sicher deaktiviert: SumUp fragen
+    ({ ref, ck } = alteKasse('PAID', { rec: { status: 'cancelled', cancelledAt: iso(Date.now() - 60000), cancelReason: 'superseded', sumupDeaktiviert: false } }));
+    vorher = rec(ref);
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[12] cancelled ohne sumupDeaktiviert, SumUp PAID: 409 vorheriger_bezahlt, kein POST, Datensatz unverändert',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && body(r).reference === ref
+        && zaehle('GET', ck) === 1 && zaehle('POST') === 0 && gleich(rec(ref), vorher),
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('PAID', { praefix: 'GNC-GC-', rec: { kind: 'giftcard', gift: { amount: 30 }, order: undefined, status: 'abandoned', abandonedAt: iso(Date.now() - 60000) } }));
+    aufrufe.length = 0;
+    r = await gutschein.handler(ev(gutscheinKauf({ reference: ref, checkoutId: ck })));
+    ok('[12] Gutschein abandoned (Feld sumupDeaktiviert fehlt), SumUp PAID: 409, kein POST',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && zaehle('POST') === 0, r.statusCode + ' ' + r.body);
+
+    ({ ref, ck } = alteKasse('PAID', { praefix: 'GNC-BP-', rec: { kind: 'burgerpass', bp: { email: PASS_MAIL }, order: undefined, status: 'completed', completedAt: iso(Date.now()) } }));
+    aufrufe.length = 0;
+    r = await pass.handler(ev({ action: 'kaufen', email: PASS_MAIL, token: PASS_TOKEN, supersedes: { reference: ref, checkoutId: ck } }));
+    ok('[12] Pass completed mit passender ID: 409, kein GET, kein POST',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && zaehle('GET') === 0 && zaehle('POST') === 0, r.statusCode + ' ' + r.body);
+
+    // Bei SumUp sicher deaktiviert oder endgültig geklärt: ohne Abfrage weiter
+    ({ ref, ck } = alteKasse('PAID', { rec: { status: 'cancelled', cancelledAt: iso(Date.now() - 60000), cancelReason: 'user_back', sumupDeaktiviert: true } }));
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[12] cancelled mit sumupDeaktiviert: neue Kasse ohne GET',
+      r.statusCode === 200 && zaehle('GET', ck) === 0 && zaehle('POST') === 1, r.statusCode + ' ' + JSON.stringify(aufrufe));
+    ({ ref, ck } = alteKasse('PAID', { rec: { status: 'abandoned', abandonedAt: iso(Date.now() - 60000), payStatus: 'EXPIRED', endgueltig: true } }));
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[12] abandoned mit endgueltig: neue Kasse ohne GET',
+      r.statusCode === 200 && zaehle('GET', ck) === 0 && zaehle('POST') === 1, r.statusCode + ' ' + JSON.stringify(aufrufe));
+
+    // Storniert, SumUp meldet noch PENDING (DELETE ging früher schief): jetzt deaktivieren
+    ({ ref, ck } = alteKasse('PENDING', { rec: { status: 'cancelled', cancelledAt: iso(Date.now() - 60000), cancelReason: 'user_back', sumupDeaktiviert: false } }));
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[12] cancelled, SumUp PENDING: DELETE vor POST, sumupDeaktiviert vermerkt, bleibt cancelled (user_back)',
+      r.statusCode === 200 && zaehle('DELETE', ck) === 1 && vor('DELETE', 'POST') && rec(ref).status === 'cancelled'
+        && rec(ref).sumupDeaktiviert === true && rec(ref).cancelReason === 'user_back',
+      r.statusCode + ' ' + JSON.stringify(rec(ref)) + ' ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('EXPIRED', { rec: { status: 'abandoned', abandonedAt: iso(Date.now() - 60000), payStatus: 'PENDING' } }));
+    vorher = rec(ref);
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[12] abandoned, SumUp EXPIRED: neue Kasse, kein DELETE, Datensatz unverändert',
+      r.statusCode === 200 && zaehle('GET', ck) === 1 && zaehle('DELETE') === 0 && zaehle('POST') === 1 && gleich(rec(ref), vorher),
+      r.statusCode + ' ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('PENDING', { rec: { status: 'cancelled', cancelledAt: iso(Date.now() - 60000), cancelReason: 'superseded', sumupDeaktiviert: false } }));
+    aufrufe.length = 0;
+    sumupWeg = true;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    sumupWeg = false;
+    ok('[12] cancelled, SumUp nicht erreichbar: 503 vorheriger_unklar, kein POST',
+      r.statusCode === 503 && body(r).error === 'vorheriger_unklar' && zaehle('POST') === 0, r.statusCode + ' ' + r.body);
+
+    ({ ref, ck } = alteKasse('PAID', { rec: { status: 'refunded', refundedAt: iso(Date.now() - 60000) } }));
+    vorher = rec(ref);
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[12] refunded: neue Kasse wie bisher, kein GET',
+      r.statusCode === 200 && zaehle('GET', ck) === 0 && zaehle('POST') === 1 && gleich(rec(ref), vorher), r.statusCode + ' ' + r.body);
+  }
+
+  /* 13) F5: Speicherfehler nach geklärter Lage ------------------------------ */
+  console.log('\n[13] Speicherfehler nach von SumUp bestätigter Schließung blockiert nicht (F5)');
+  {
+    let { ref, ck } = alteKasse('PENDING');
+    vorSchreiben = async (name, k) => { if (name === 'orders' && k === 'o:' + ref) throw new Error('Speicher gestört'); };
+    aufrufe.length = 0; protokoll.length = 0;
+    let r = await neueKasse({ reference: ref, checkoutId: ck });
+    vorSchreiben = null;
+    ok('[13] DELETE ok, Schreiben wirft: neue Kasse wird angelegt (200)',
+      r.statusCode === 200 && zaehle('DELETE', ck) === 1 && zaehle('POST') === 1 && SUMUP.get(ck).status === 'EXPIRED',
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+    ok('[13] … alter Datensatz bleibt pending (räumt der Abgleich auf), Fehler mit Referenz protokolliert',
+      rec(ref).status === 'pending' && protokolliert(ref), JSON.stringify(rec(ref)) + ' ' + JSON.stringify(protokoll));
+
+    ({ ref, ck } = alteKasse('EXPIRED'));
+    vorSchreiben = async (name, k) => { if (name === 'orders' && k === 'o:' + ref) throw new Error('Speicher gestört'); };
+    r = await kasse.handler(ev({ cancelOnly: true, supersedes: { reference: ref, checkoutId: ck } }));
+    vorSchreiben = null;
+    ok('[13] EXPIRED, Schreiben wirft: storniert (cancelled: true), Datensatz unverändert',
+      r.statusCode === 200 && body(r).cancelled === true && body(r).unklar === false && rec(ref).status === 'pending', r.body);
+
+    // Schon das Lesen scheitert: unklar (keine neue Kasse)
+    ({ ref, ck } = alteKasse('PENDING'));
+    leseStoerung = (name, k) => name === 'orders' && k === 'o:' + ref;
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    leseStoerung = null;
+    ok('[13] Lesen scheitert: 503 vorheriger_unklar, kein GET, kein POST',
+      r.statusCode === 503 && zaehle('GET', ck) === 0 && zaehle('POST') === 0, r.statusCode + ' ' + r.body);
+  }
+
+  /* 14) F6: Fenster zwischen Statusabfrage und DELETE ----------------------- */
+  console.log('\n[14] DELETE scheitert: noch einmal bei SumUp fragen (F6)');
+  {
+    let { ref, ck } = alteKasse('PENDING');
+    Object.assign(SUMUP.get(ck), { deleteFehler: true, statusFolge: ['PENDING', 'PAID'] });
+    let vorher = rec(ref);
+    aufrufe.length = 0;
+    let r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[14] DELETE scheitert, zweites GET PAID: 409 vorheriger_bezahlt, kein POST, Datensatz pending',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && body(r).reference === ref
+        && zaehle('GET', ck) === 2 && zaehle('DELETE', ck) === 1 && zaehle('POST') === 0 && gleich(rec(ref), vorher),
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('PENDING'));
+    SUMUP.get(ck).deleteFehler = true;
+    vorher = rec(ref);
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[14] DELETE scheitert, zweites GET PENDING: 503 vorheriger_unklar, kein POST, Datensatz pending',
+      r.statusCode === 503 && body(r).error === 'vorheriger_unklar' && zaehle('GET', ck) === 2 && zaehle('POST') === 0 && gleich(rec(ref), vorher),
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('PENDING'));
+    Object.assign(SUMUP.get(ck), { deleteFehler: true, statusFolge: ['PENDING', 'NETZ'] });
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[14] DELETE scheitert, zweites GET nicht erreichbar: 503, kein POST',
+      r.statusCode === 503 && zaehle('POST') === 0 && rec(ref).status === 'pending', r.statusCode + ' ' + r.body);
+
+    ({ ref, ck } = alteKasse('PENDING'));
+    Object.assign(SUMUP.get(ck), { deleteFehler: true, statusFolge: ['PENDING', 'EXPIRED'] });
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[14] DELETE scheitert, zweites GET EXPIRED: neue Kasse, alter cancelled mit payStatus EXPIRED, sumupDeaktiviert false',
+      r.statusCode === 200 && zaehle('POST') === 1 && rec(ref).status === 'cancelled' && rec(ref).payStatus === 'EXPIRED' && rec(ref).sumupDeaktiviert === false,
+      r.statusCode + ' ' + JSON.stringify(rec(ref)));
+  }
+
+  /* 15) F7: FAILED ebenfalls deaktivieren ----------------------------------- */
+  console.log('\n[15] FAILED wird bei SumUp deaktiviert (F7)');
+  {
+    let { ref, ck } = alteKasse('FAILED');
+    aufrufe.length = 0;
+    let r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[15] FAILED: DELETE vor POST, alter cancelled mit payStatus FAILED und sumupDeaktiviert true',
+      r.statusCode === 200 && zaehle('DELETE', ck) === 1 && vor('DELETE', 'POST') && rec(ref).status === 'cancelled'
+        && rec(ref).payStatus === 'FAILED' && rec(ref).sumupDeaktiviert === true,
+      r.statusCode + ' ' + JSON.stringify(rec(ref)) + ' ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('FAILED'));
+    SUMUP.get(ck).deleteFehler = true;
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[15] FAILED, DELETE scheitert, erneut FAILED: storniert, neue Kasse, sumupDeaktiviert false',
+      r.statusCode === 200 && zaehle('GET', ck) === 2 && zaehle('POST') === 1 && rec(ref).status === 'cancelled'
+        && rec(ref).payStatus === 'FAILED' && rec(ref).sumupDeaktiviert === false,
+      r.statusCode + ' ' + JSON.stringify(rec(ref)) + ' ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('FAILED'));
+    Object.assign(SUMUP.get(ck), { deleteFehler: true, statusFolge: ['FAILED', 'PAID'] });
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[15] FAILED, DELETE scheitert, zweiter Versuch inzwischen PAID: 409, kein POST',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && zaehle('POST') === 0 && rec(ref).status === 'pending', r.statusCode + ' ' + r.body);
+  }
+
+  /* 16) F8: Zeitbudget ------------------------------------------------------ */
+  console.log('\n[16] Zeitbudget für Ablösung und Kassen-Anlage (F8)');
+  if (lib && lib.ZEIT && lib.anlegeFrist) {
+    const Z = lib.ZEIT;
+    ok('[16] Vorgaben: Ablösung 5 s, GET 2,5 s, DELETE 2 s, erneutes GET ab 0,8 s, Anlegen bis 9 s, mindestens 3 s',
+      Z.budgetMs === 5000 && Z.getMs === 2500 && Z.deleteMs === 2000 && Z.minNachMs === 800 && Z.anlegenBisMs === 9000 && Z.anlegenMinMs === 3000,
+      JSON.stringify(Z));
+    const t = 1765000000000;
+    ok('[16] anlegeFrist: Restzeit bis 9 s seit Handlerbeginn, mindestens 3 s',
+      lib.anlegeFrist(t, t) === 9000 && lib.anlegeFrist(t, t + 1500) === 7500 && lib.anlegeFrist(t, t + 7000) === 3000 && lib.anlegeFrist(t, t + 20000) === 3000,
+      [0, 1500, 7000, 20000].map((d) => lib.anlegeFrist(t, t + d)).join('/'));
+
+    // Maßstab 1:10, damit der Test keine echten Sekunden wartet
+    const klein = { apiKey: API, muster: /^GNC-/, grund: 'superseded', budgetMs: 500, getMs: 250, deleteMs: 200, minNachMs: 80 };
+    let { ref, ck } = alteKasse('PENDING');
+    verzoegerung = (art, id) => (id === ck && art === 'GET' ? 'haengt' : 0);
+    aufrufe.length = 0;
+    let t0 = Date.now();
+    let e = await lib.kasseAbloesen(ablage('orders'), { reference: ref, checkoutId: ck }, klein);
+    let dauer = Date.now() - t0;
+    verzoegerung = null;
+    ok('[16] GET hängt: unklar nach der GET-Frist (~250 ms), Datensatz pending',
+      e.ergebnis === 'unklar' && dauer >= 230 && dauer < 450 && rec(ref).status === 'pending', JSON.stringify(e) + ', ' + dauer + ' ms');
+
+    ({ ref, ck } = alteKasse('PENDING'));
+    SUMUP.get(ck).statusFolge = ['PENDING', 'EXPIRED'];
+    verzoegerung = (art, id) => (id === ck && art === 'DELETE' ? 'haengt' : 0);
+    aufrufe.length = 0;
+    t0 = Date.now();
+    e = await lib.kasseAbloesen(ablage('orders'), { reference: ref, checkoutId: ck }, klein);
+    dauer = Date.now() - t0;
+    verzoegerung = null;
+    ok('[16] DELETE hängt: nach der DELETE-Frist erneut GET mit der Restzeit, EXPIRED → storniert',
+      e.ergebnis === 'storniert' && zaehle('GET', ck) === 2 && zaehle('DELETE', ck) === 1 && dauer >= 180 && dauer < 550 && rec(ref).status === 'cancelled',
+      JSON.stringify(e) + ', ' + dauer + ' ms, ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('PENDING'));
+    verzoegerung = (art, id) => (id === ck && art === 'GET' ? 240 : (id === ck && art === 'DELETE' ? 'haengt' : 0));
+    aufrufe.length = 0;
+    t0 = Date.now();
+    e = await lib.kasseAbloesen(ablage('orders'), { reference: ref, checkoutId: ck }, klein);
+    dauer = Date.now() - t0;
+    verzoegerung = null;
+    ok('[16] GET langsam, DELETE hängt: Restzeit unter 0,8 s (Maßstab) → unklar ohne zweites GET, Gesamtdauer unter 5,5 s (Maßstab)',
+      e.ergebnis === 'unklar' && zaehle('GET', ck) === 1 && dauer < 550 && rec(ref).status === 'pending',
+      JSON.stringify(e) + ', ' + dauer + ' ms, ' + JSON.stringify(aufrufe));
+
+    ({ ref, ck } = alteKasse('PENDING'));
+    verzoegerung = () => 'haengt';
+    t0 = Date.now();
+    e = await lib.kasseAbloesen(ablage('orders'), { reference: ref, checkoutId: ck }, klein);
+    dauer = Date.now() - t0;
+    verzoegerung = null;
+    ok('[16] SumUp hängt ganz: unklar, Gesamtdauer unter dem Budget', e.ergebnis === 'unklar' && dauer < 550, JSON.stringify(e) + ', ' + dauer + ' ms');
+
+    // Anlegen der Kasse: POST hängt → 5xx nach der Frist (Maßstab: bis 400 ms, mindestens 150 ms)
+    const zeitVorher = { ...Z };
+    Object.assign(Z, { anlegenBisMs: 400, anlegenMinMs: 150 });
+    verzoegerung = (art) => (art === 'POST' ? 'haengt' : 0);
+    const KEY = 'kasse-16161616-aaaa-4bbb-8ccc-dddddddddddd';
+    const roh = kassenAnfrage(null);
+    aufrufe.length = 0;
+    t0 = Date.now();
+    let r = await kasse.handler(ev(roh, { 'Idempotency-Key': KEY }));
+    dauer = Date.now() - t0;
+    ok('[16] sumup-checkout: POST hängt → 5xx nach der Anlege-Frist, kein Datensatz',
+      r.statusCode >= 500 && zaehle('POST') === 1 && dauer >= 380 && dauer < 900 && !rec(roh.reference),
+      r.statusCode + ' ' + r.body + ', ' + dauer + ' ms');
+    verzoegerung = null;
+    r = await kasse.handler(ev(roh, { 'Idempotency-Key': KEY }));
+    ok('[16] … Idempotenz-Marke gelöscht: gleicher Schlüssel legt die Kasse jetzt an',
+      r.statusCode === 200 && !(r.headers || {})['Idempotent-Replayed'] && rec(roh.reference) && rec(roh.reference).status === 'pending',
+      r.statusCode + ' ' + r.body);
+    verzoegerung = (art) => (art === 'POST' ? 'haengt' : 0);
+    t0 = Date.now();
+    r = await gutschein.handler(ev(gutscheinKauf(null)));
+    dauer = Date.now() - t0;
+    ok('[16] giftcard-checkout: POST hängt → 5xx nach der Anlege-Frist', r.statusCode >= 500 && dauer < 900, r.statusCode + ' ' + r.body + ', ' + dauer + ' ms');
+    t0 = Date.now();
+    r = await pass.handler(ev({ action: 'kaufen', email: PASS_MAIL, token: PASS_TOKEN }));
+    dauer = Date.now() - t0;
+    ok('[16] burger-pass: POST hängt → 5xx nach der Anlege-Frist', r.statusCode >= 500 && dauer < 900, r.statusCode + ' ' + r.body + ', ' + dauer + ' ms');
+    verzoegerung = null;
+    Object.assign(Z, zeitVorher);
+  } else {
+    ok('[16] lib/kasse-abloesen.js exportiert ZEIT und anlegeFrist', false);
+  }
+
+  /* 17) F9: im Dashboard erstattete Zahlung --------------------------------- */
+  console.log('\n[17] Erstattung im SumUp-Dashboard (F9)');
+  {
+    const erst = async (tx) => {
+      SUMUP.set('ck-tx', { status: 'PAID', ref: 'GNC-1765999000000', transactions: tx });
+      return lib.sumupCheckout('ck-tx', { apiKey: API });
+    };
+    let s = await erst([{ id: 't1', status: 'SUCCESSFUL', simple_status: 'REFUNDED' }]);
+    ok('[17] sumupCheckout: simple_status REFUNDED → erstattet', s && s.status === 'PAID' && s.erstattet === true, JSON.stringify(s));
+    s = await erst([{ id: 't1', status: 'refunded' }]);
+    ok('[17] sumupCheckout: status refunded (klein) → erstattet', s && s.erstattet === true, JSON.stringify(s));
+    s = await erst([{ id: 't1', status: 'CANCELLED' }]);
+    ok('[17] sumupCheckout: Transaktionen, aber keine erfolgreiche → erstattet', s && s.erstattet === true, JSON.stringify(s));
+    s = await erst([{ id: 't0', status: 'FAILED' }, { id: 't1', status: 'SUCCESSFUL' }]);
+    ok('[17] sumupCheckout: erfolgreiche Transaktion ohne Erstattung → nicht erstattet', s && s.erstattet === false, JSON.stringify(s));
+    s = await erst([{ id: 't1', simple_status: 'PAID_OUT' }]);
+    ok('[17] sumupCheckout: nur simple_status PAID_OUT (ausgezahlt) → nicht erstattet', s && s.erstattet === false, JSON.stringify(s));
+    s = await erst([]);
+    ok('[17] sumupCheckout: keine Transaktionen → nicht erstattet', s && s.erstattet === false, JSON.stringify(s));
+    s = await erst(undefined);
+    ok('[17] sumupCheckout: Feld transactions fehlt → nicht erstattet', s && s.erstattet === false, JSON.stringify(s));
+
+    const { ref, ck } = alteKasse('PAID');
+    SUMUP.get(ck).transactions = [{ id: 't9', status: 'SUCCESSFUL', simple_status: 'REFUNDED' }];
+    aufrufe.length = 0; protokoll.length = 0;
+    const r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[17] Ablösung: PAID, aber erstattet → storniert, neue Kasse, kein DELETE',
+      r.statusCode === 200 && zaehle('POST') === 1 && zaehle('DELETE') === 0, r.statusCode + ' ' + r.body);
+    ok('[17] … alter Datensatz cancelled, payStatus REFUNDED, endgueltig, Fehler mit Referenz protokolliert',
+      rec(ref).status === 'cancelled' && rec(ref).payStatus === 'REFUNDED' && rec(ref).endgueltig === true && protokolliert(ref),
+      JSON.stringify(rec(ref)) + ' ' + JSON.stringify(protokoll));
   }
 
   /* 9) orders-reconcile: Nachprüfung ---------------------------------------- */
@@ -480,6 +828,83 @@ const gutscheinKauf = (sup) => ({
   lauf = body(await abgleich.handler({}));
   ok('[11] ohne offene Vorgänge: Nachprüfung läuft, Webhook angestoßen', zaehle('GET', 'ck-v-nach') >= 1 && zaehle('WEBHOOK') === 1 && lauf.nachgeprueft === 1, JSON.stringify(lauf));
   ok('[11] … und der Vorgang ist wiederbelebt', rec(refNach).status === 'pending' && !!rec(refNach).revivedAt);
+
+  /* 18) Abgleich: FAILED deaktivieren (F7), Erstattung (F9) ----------------- */
+  console.log('\n[18] Abgleich: FAILED bei SumUp deaktivieren (F7), Erstattung nicht wiederbeleben (F9)');
+  for (const k of [...daten.keys()]) if (k.startsWith('orders|')) daten.delete(k);
+  {
+    const refErstattet = vorgang('cancelled', 'ck-n-erstattet', 'PAID', { cancelledAt: iso(jetzt - STUNDE), cancelReason: 'user_back' });
+    SUMUP.get('ck-n-erstattet').transactions = [{ id: 't5', status: 'SUCCESSFUL', simple_status: 'REFUNDED' }];
+    const refFailedOk = vorgang('abandoned', 'ck-n-failed-ok', 'FAILED', { abandonedAt: iso(jetzt - STUNDE), payStatus: 'FAILED' });
+    const refFailedNein = vorgang('cancelled', 'ck-n-failed-nein', 'FAILED', { cancelledAt: iso(jetzt - STUNDE), cancelReason: 'superseded' });
+    SUMUP.get('ck-n-failed-nein').deleteFehler = true;
+    aufrufe.length = 0; protokoll.length = 0;
+    lauf = body(await abgleich.handler({}));
+    ok('[18] PAID mit REFUNDED-Transaktion: kein Webhook, endgueltig, payStatus REFUNDED, Status bleibt',
+      zaehle('WEBHOOK') === 0 && rec(refErstattet).endgueltig === true && rec(refErstattet).payStatus === 'REFUNDED' && rec(refErstattet).status === 'cancelled',
+      JSON.stringify(rec(refErstattet)) + ' ' + JSON.stringify(aufrufe.filter((a) => a.art === 'WEBHOOK')));
+    ok('[18] … Fehlermeldung mit Referenz protokolliert', protokolliert(refErstattet), JSON.stringify(protokoll));
+    ok('[18] FAILED: DELETE versucht; gelungen → endgueltig, sumupDeaktiviert true',
+      zaehle('DELETE', 'ck-n-failed-ok') === 1 && rec(refFailedOk).endgueltig === true && rec(refFailedOk).sumupDeaktiviert === true && rec(refFailedOk).payStatus === 'FAILED',
+      JSON.stringify(rec(refFailedOk)));
+    ok('[18] FAILED, DELETE scheitert: nicht endgueltig, payStatus FAILED, nachgeprueftAt gesetzt',
+      zaehle('DELETE', 'ck-n-failed-nein') === 1 && !rec(refFailedNein).endgueltig && rec(refFailedNein).payStatus === 'FAILED' && !!rec(refFailedNein).nachgeprueftAt,
+      JSON.stringify(rec(refFailedNein)));
+    const x = rec(refFailedNein); x.nachgeprueftAt = iso(jetzt - 20 * 60000); lege('orders', 'o:' + refFailedNein, x);
+    aufrufe.length = 0;
+    lauf = body(await abgleich.handler({}));
+    ok('[18] nächster Fälligkeitstermin: FAILED ohne Deaktivierung wieder geprüft, geklärte nicht',
+      zaehle('GET', 'ck-n-failed-nein') === 1 && zaehle('DELETE', 'ck-n-failed-nein') === 1 && zaehle('GET', 'ck-n-failed-ok') === 0 && zaehle('GET', 'ck-n-erstattet') === 0,
+      JSON.stringify(aufrufe));
+  }
+
+  /* 19) F1: Sperren ol:<ref> aufräumen -------------------------------------- */
+  console.log('\n[19] Abgleich räumt die Bestätigungssperren ol:<ref> mit auf (F1)');
+  for (const k of [...daten.keys()]) if (k.startsWith('orders|')) daten.delete(k);
+  {
+    const TAG = 24 * STUNDE;
+    const mitSperre = (status, felder, sperreAlter) => {
+      const ref = neueRef();
+      lege('orders', 'o:' + ref, { status, createdAt: iso(jetzt - 200 * TAG), checkoutId: null, order: bestellung(ref), ...felder });
+      lege('orders', 'ol:' + ref, { at: jetzt - (sperreAlter || 100 * TAG) });
+      return ref;
+    };
+    const refC = mitSperre('completed', { completedAt: iso(jetzt - 100 * TAG) });
+    const refX = mitSperre('cancelled', { cancelledAt: iso(jetzt - 20 * TAG) });
+    const refA = mitSperre('abandoned', { abandonedAt: iso(jetzt - 20 * TAG) });
+    const refR = mitSperre('refunded', { refundedAt: iso(jetzt - 100 * TAG) });
+    const refJung = mitSperre('completed', { completedAt: iso(jetzt - TAG) });
+    const waiseAlt = neueRef(); lege('orders', 'ol:' + waiseAlt, { at: jetzt - 15 * TAG });
+    const waiseJung = neueRef(); lege('orders', 'ol:' + waiseJung, { at: jetzt - 13 * TAG });
+    const waiseOhneZeit = neueRef(); lege('orders', 'ol:' + waiseOhneZeit, {});
+    lege('orders', 'rev:2026-01-01', { oCount: 1, oTotal: 16 });
+    ok('[19] Präfix o: passt nicht auf ol: (list({ prefix: "o:" }) sieht keine Sperren)',
+      !('ol:' + refC).startsWith('o:') && (await ablage('orders').list({ prefix: 'o:' })).blobs.every((b) => !b.key.startsWith('ol:')));
+    aufrufe.length = 0;
+    lauf = body(await abgleich.handler({}));
+    const da = (k) => daten.has('orders|' + k);
+    ok('[19] completed > 90 Tage: o: und ol: gelöscht', !da('o:' + refC) && !da('ol:' + refC));
+    ok('[19] cancelled > 14 Tage: o: und ol: gelöscht', !da('o:' + refX) && !da('ol:' + refX));
+    ok('[19] abandoned > 14 Tage: o: und ol: gelöscht', !da('o:' + refA) && !da('ol:' + refA));
+    ok('[19] refunded > 90 Tage: o: und ol: gelöscht', !da('o:' + refR) && !da('ol:' + refR));
+    ok('[19] junge Bestellung: o: und ol: bleiben', da('o:' + refJung) && da('ol:' + refJung));
+    ok('[19] verwaiste Sperre älter als 14 Tage: gelöscht', !da('ol:' + waiseAlt));
+    ok('[19] verwaiste Sperre jünger als 14 Tage: bleibt', da('ol:' + waiseJung));
+    ok('[19] verwaiste Sperre ohne Zeitstempel: gelöscht', !da('ol:' + waiseOhneZeit));
+    ok('[19] andere Einträge (rev:) unberührt, keine SumUp-Abfrage, keine Fehler',
+      da('rev:2026-01-01') && zaehle('GET') === 0 && lauf.errors === 0 && lauf.cleaned === 4, JSON.stringify(lauf));
+    ok('[19] Ergebnis nennt die gelöschten Sperren', lauf.sperren === 6, JSON.stringify(lauf));
+
+    // Löschen der Sperre scheitert: still schlucken, die Bestellung ist trotzdem weg
+    const refS = mitSperre('cancelled', { cancelledAt: iso(jetzt - 20 * TAG) });
+    loeschStoerung = (name, k) => name === 'orders' && k === 'ol:' + refS;
+    lauf = body(await abgleich.handler({}));
+    loeschStoerung = null;
+    ok('[19] Löschen der Sperre scheitert: o: trotzdem gelöscht, kein Abbruch, kein Fehlerzähler',
+      !da('o:' + refS) && da('ol:' + refS) && lauf.ok === true && lauf.errors === 0, JSON.stringify(lauf));
+    lauf = body(await abgleich.handler({}));
+    ok('[19] … nächster Lauf räumt die nun verwaiste Sperre ab', !da('ol:' + refS), JSON.stringify(lauf));
+  }
 
   console.log(`\n${n - fehler} von ${n} grün`);
   process.exit(fehler ? 1 : 0);
