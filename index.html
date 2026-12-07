@@ -2465,6 +2465,10 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .cart-warn-banner.zahl-pruef { display: block; }
 .zahl-pruef p { margin: 0 0 0.7rem; }
 .zahl-pruef .btn { min-height: 44px; }
+/* Ausweg im Prüfzustand und beim alten ungeklärten Vorgang: Telefon und E-Mail als Mini-Knöpfe */
+.zahl-pruef .zahl-kontakt { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.7rem 0 0; }
+.zahl-kontakt span { flex-basis: 100%; font-weight: 500; color: var(--color-cream-dim); }
+.zahl-pruef .zahl-kontakt .mini-btn { min-height: 44px; }
 /* Bestellknöpfe im Prüfzustand: sehen gesperrt aus, ein Tipp zeigt den Hinweis */
 .btn.zahl-gesperrt, .ap-knopf.zahl-gesperrt, .co-ap.zahl-gesperrt { opacity: 0.5; cursor: not-allowed; }
 .btn.zahl-gesperrt { transform: none !important; box-shadow: none !important; }
@@ -12083,7 +12087,10 @@ function unlockBodyScroll() {
   if (sticky) { void sticky.offsetHeight; }
 }
 
-function openCart() {
+/* o.fokus: id eines Elements, das nach dem Öffnen den Fokus bekommt, statt
+   des Schließen-Knopfs (z. B. der Hinweis im Prüfzustand, zahlPruef). */
+function openCart(o) {
+  const fokusId = o && typeof o.fokus === 'string' ? o.fokus : '';
   if (checkoutStep === 'success' && cartItemCount() === 0 && !lastCompletedOrder) {
     checkoutStep = 'cart';
   }
@@ -12094,7 +12101,7 @@ function openCart() {
   lockBodyScroll();
   setViewportZoomLock(true);
   setTimeout(() => {
-    const c = document.querySelector('.cart-drawer .cart-close');
+    const c = (fokusId && document.getElementById(fokusId)) || document.querySelector('.cart-drawer .cart-close');
     if (c) { try { c.focus({ preventScroll: true }); } catch (e) { c.focus(); } }
   }, 320);
 }
@@ -13694,7 +13701,7 @@ async function submitOrder(e) {
         try {
           localStorage.setItem(PENDING_STORE_KEY, JSON.stringify({
             reference: data.reference, checkoutId: data.id, order: dataWithRef,
-            cartSnapshot: { ...cart }, zahlweg: 'applepay',
+            cartSnapshot: { ...cart }, zahlweg: 'applepay', seit: Date.now(),
           }));
         } catch (e) {}
         clearTimeout(checkoutHintT);
@@ -13707,7 +13714,7 @@ async function submitOrder(e) {
         try {
           localStorage.setItem(PENDING_STORE_KEY, JSON.stringify({
             reference: data.reference, checkoutId: data.id, order: dataWithRef,
-            cartSnapshot: { ...cart }, zahlweg: 'googlepay',
+            cartSnapshot: { ...cart }, zahlweg: 'googlepay', seit: Date.now(),
           }));
         } catch (e) {}
         clearTimeout(checkoutHintT);
@@ -13720,7 +13727,7 @@ async function submitOrder(e) {
         try {
           localStorage.setItem(PENDING_STORE_KEY, JSON.stringify({
             reference: data.reference, checkoutId: data.id, order: dataWithRef,
-            cartSnapshot: { ...cart }, zahlweg: 'widget',
+            cartSnapshot: { ...cart }, zahlweg: 'widget', seit: Date.now(),
           }));
         } catch (e) {}
         clearTimeout(checkoutHintT);
@@ -13743,6 +13750,7 @@ async function submitOrder(e) {
           checkoutId: data.id || null,
           order: dataWithRef,
           cartSnapshot: { ...cart },
+          seit: Date.now(),   // ab wann der Vorgang offen ist (24-Stunden-Grenze der Sperre)
         }));
       } catch(e) {}
 
@@ -18527,7 +18535,7 @@ async function kasseWidgetRueckfall() {
     try {
       localStorage.setItem(PENDING_STORE_KEY, JSON.stringify({
         reference: d.reference, checkoutId: d.id || null,
-        order: Object.assign({}, w.auftrag, { reference: d.reference }), cartSnapshot: w.korb,
+        order: Object.assign({}, w.auftrag, { reference: d.reference }), cartSnapshot: w.korb, seit: Date.now(),
       }));
     } catch (e) {}
     try { if (w.karte && typeof w.karte.unmount === 'function') w.karte.unmount(); } catch (e) {}
@@ -18853,11 +18861,17 @@ function stelleKasseWieder(order) {
    bezahlt hat und dann noch einmal bestellt, zahlt doppelt.
    - Erste Prüfung: Sperre sofort, Warte-Ebene „Zahlung wird geprüft“.
    - Kein Urteil nach 12 s (Netz, Zeitlimit, unerwartete Antwort): Prüfzustand.
-     Der Warenkorb öffnet sich mit Hinweis (co.pay_checking) und dem Knopf
-     „Status prüfen“; im Hintergrund alle 15 s eine neue Prüfung, bis zu
-     3 Minuten, außerdem bei „online“ und wenn die Seite wieder sichtbar wird.
-   - Urteil PAID: Erfolgsweg, FAILED/EXPIRED: „nicht bezahlt“, PENDING:
-     Rückzieher (Kasse wieder offen, Vorgang im Hintergrund stornieren).
+     Der Warenkorb öffnet sich mit Hinweis (co.pay_checking_live), dem Knopf
+     „Status prüfen“ sowie Telefon und E-Mail; im Hintergrund alle 15 s eine
+     neue Prüfung, bis zu 3 Minuten, außerdem bei „online“ und wenn die Seite
+     wieder sichtbar wird.
+   - Urteil PAID: Erfolgsweg, FAILED/EXPIRED oder 404 (SumUp kennt die Kasse
+     nicht): „nicht bezahlt“, PENDING: Rückzieher (Kasse wieder offen, Vorgang
+     im Hintergrund stornieren).
+   - Die Sperre endet spätestens 24 Stunden nach dem Vorgang (seit): Ist er
+     dann noch ungeklärt, steht über dem Bestellknopf ein Hinweis mit Telefon
+     und E-Mail (co.pay_old_unclear), Bestellen ist frei. Sonst sperrte eine
+     dauerhaft kaputte Statusantwort das Gerät für immer.
    Nie zwei Prüfungen gleichzeitig (zahlungPruefLauf), also nie zwei Abschlüsse.
    Für Aufgabe 4: zahlungGesperrt(), zahlungPruefungZeigen(), zahlungUnklarZeigen(),
    handlePaymentReturn({ leise | knopf | nachBezahlt }). */
@@ -18865,6 +18879,8 @@ var ZAHLUNG_PRUEFUNG = null;      // { ref, ungeklaert, takt, bis } solange gesp
 var zahlungPruefLauf = null;      // laufende Prüfung (Promise)
 var zahlungPrueftSichtbar = 0;    // sichtbare Prüfungen (Warte-Ebene), für die Zurück-Geste
 var ZAHLUNG_TAKT_MS = 15000, ZAHLUNG_TAKT_DAUER_MS = 180000, ZAHLUNG_URTEIL_MS = 12000;
+var ZAHLUNG_ALT = null;           // { ref, seit }: über 24 h alt und ungeklärt, Hinweis statt Sperre
+var ZAHLUNG_SPERRE_MAX_MS = 24 * 60 * 60 * 1000;   // so lange sperrt ein ungeklärter Vorgang höchstens
 
 function zahlungGesperrt() { return !!ZAHLUNG_PRUEFUNG; }
 
@@ -18934,16 +18950,63 @@ function zahlungPruefBoxSync() {
     box.className = 'cart-warn-banner zahl-pruef';
     box.setAttribute('role', 'status');
     box.setAttribute('tabindex', '-1');
-    box.innerHTML = '<p>' + escG(t('co.pay_checking')) + '</p>'
-      + '<button type="button" class="btn btn-secondary btn-sm" data-on-click="zahlungJetztPruefen(this)">' + escG(t('co.pay_check_now')) + '</button>';
+    box.innerHTML = '<p>' + escG(t('co.pay_checking_live')) + '</p>'
+      + '<button type="button" class="btn btn-secondary btn-sm" data-on-click="zahlungJetztPruefen(this)">' + escG(t('co.pay_check_now')) + '</button>'
+      + zahlungKontaktHtml(t('co.pay_contact'));
     body.insertBefore(box, body.firstChild);
   }
+  zahlungAltSync();
   try { updateCheckoutSummary(); } catch (e) {}
+}
+/* Ausweg aus dem Prüfzustand: anrufen oder schreiben. Beide als Mini-Knopf
+   (Pille mit Rand, mindestens 44 px). text: Satz davor, leer = keiner. */
+function zahlungKontaktHtml(text) {
+  return '<p class="zahl-kontakt">' + (text ? '<span>' + escG(text) + '</span>' : '')
+    + '<a class="mini-btn" href="tel:+4915118540604">+49&nbsp;151&nbsp;18&nbsp;54&nbsp;06&nbsp;04</a>'
+    + '<a class="mini-btn" href="mailto:info@grillnchill-foodtruck.de">info@grillnchill-foodtruck.de</a></p>';
+}
+// Datum des Vorgangs in der Sprache des Kunden, z. B. 06.12.2026 oder 06/12/2026
+function zahlungDatum(ms) {
+  try {
+    return new Date(ms).toLocaleDateString((typeof LANG_LOCALES !== 'undefined' && LANG_LOCALES[currentLang]) || 'de-DE',
+      { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Europe/Berlin' });
+  } catch (e) { return ''; }
+}
+/* Hinweis über dem Bestellknopf: Ein Vorgang ist seit über 24 Stunden
+   ungeklärt. Bestellen ist frei, der Kunde soll aber vorher kurz anrufen.
+   Erledigt sich der Vorgang (gelöscht oder abgelöst), verschwindet er. */
+function zahlungAltSync() {
+  var alt = ZAHLUNG_ALT;
+  if (alt) {
+    var p = null;
+    try { p = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); } catch (e) {}
+    if (!p || p.reference !== alt.ref) alt = ZAHLUNG_ALT = null;
+  }
+  var box = document.getElementById('zahlAlt');
+  var knopf = document.getElementById('coSubmit');
+  if (!alt || ZAHLUNG_PRUEFUNG || !knopf || !knopf.parentNode) {
+    if (box) box.remove();
+    return;
+  }
+  if (box && box.parentNode === knopf.parentNode) return;
+  if (box) box.remove();
+  box = document.createElement('div');
+  box.id = 'zahlAlt';
+  box.className = 'cart-warn-banner zahl-pruef';
+  box.setAttribute('role', 'status');
+  box.setAttribute('tabindex', '-1');
+  box.innerHTML = '<p>' + escG(t('co.pay_old_unclear').replace('{datum}', zahlungDatum(alt.seit))) + '</p>'
+    + zahlungKontaktHtml('');
+  // Unter die Warnungen, über Summe, Wallet-Knöpfe und Bestellknopf
+  var warn = document.getElementById('coMinWarn');
+  var vor = (warn && warn.parentNode === knopf.parentNode && warn.nextSibling) || knopf;
+  knopf.parentNode.insertBefore(box, vor);
 }
 // Tipp auf „Bestellen“, Apple Pay oder Google Pay im Prüfzustand: Hinweis zeigen
 function zahlungPruefungZeigen() {
   var drawer = document.getElementById('cartDrawer');
-  if (!drawer || !drawer.classList.contains('open')) openCart();
+  // openCart setzt den Fokus erst 320 ms später, dann auf den Hinweis
+  if (!drawer || !drawer.classList.contains('open')) openCart({ fokus: 'zahlPruef' });
   else zahlungPruefBoxSync();
   var box = document.getElementById('zahlPruef');
   var body = document.getElementById('cartBody');
@@ -18956,11 +19019,46 @@ function zahlungPruefungZeigen() {
 function zahlungUnklarZeigen() {
   var p = null;
   try { p = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); } catch (e) {}
+  pendingZeitstempel(p);
+  if (pendingZuAlt(p)) {
+    // Seit über 24 Stunden ungeklärt: nicht sperren, Hinweis mit Telefon
+    zahlungPruefungBeenden();
+    zahlungAltSetzen(p);
+    try { resetCheckoutSubmitLabel(); } catch (e) {}
+    gncWaitHide();
+    zahlungAltZeigen();
+    return;
+  }
   zahlungPruefungSperren(p);
   zahlungPruefungUngeklaert();
   try { resetCheckoutSubmitLabel(); } catch (e) {}
   gncWaitHide();
   zahlungPruefungZeigen();
+}
+/* Ältere Einträge haben keinen Zeitstempel: beim ersten Lesen den jetzigen
+   Zeitpunkt setzen. Ab dann zählen die 24 Stunden. */
+function pendingZeitstempel(p) {
+  if (p && p.reference && !p.isTest && !p.seit) {
+    p.seit = Date.now();
+    pendingAendern(p.reference, { seit: p.seit });
+  }
+  return p;
+}
+// Vorgang seit über 24 Stunden offen: sperrt nicht mehr
+function pendingZuAlt(p) {
+  return !!(p && p.seit && Date.now() - p.seit > ZAHLUNG_SPERRE_MAX_MS);
+}
+function zahlungAltSetzen(p) {
+  ZAHLUNG_ALT = (p && p.reference) ? { ref: p.reference, seit: p.seit } : null;
+  zahlungPruefBoxSync();
+}
+// Hinweis „alter Vorgang“ zeigen (Warenkorb öffnen, Fokus auf den Hinweis)
+function zahlungAltZeigen() {
+  var drawer = document.getElementById('cartDrawer');
+  if (!drawer || !drawer.classList.contains('open')) openCart({ fokus: 'zahlAlt' });
+  else zahlungPruefBoxSync();
+  var box = document.getElementById('zahlAlt');
+  if (box) { try { box.focus({ preventScroll: true }); } catch (e) {} }
 }
 
 /* Vorgang in gnc_pending_v1 ändern, aber nur, wenn dort noch derselbe steht.
@@ -18991,7 +19089,7 @@ async function vorgangStornieren(p) {
   } catch (e) { return 'fehler'; }
 }
 
-/* Zahlungsstatus bei SumUp: 'paid' | 'notpaid' (FAILED/EXPIRED) | 'backedout'
+/* Zahlungsstatus bei SumUp: 'paid' | 'notpaid' (FAILED/EXPIRED/404) | 'backedout'
    (PENDING: ohne Zahlung zurück) | 'unknown'. Spätestens nach 12 s 'unknown'. */
 async function zahlungsUrteil(pending) {
   if (pending && pending.isTest) return 'paid';   // simulierter Test-Erfolg
@@ -19000,6 +19098,11 @@ async function zahlungsUrteil(pending) {
     try {
       var r = await fetchMitFrist('/.netlify/functions/sumup-status?id=' + encodeURIComponent(pending.checkoutId), {}, FRISTEN.status);
       var d = await r.json().catch(function () { return null; });
+      /* SumUp kennt die Kasse nicht (z. B. anderes Konto oder Test-ID):
+         sumup-status reicht 404 mit eigener JSON-Antwort durch. Das ist
+         endgültig, also nicht bezahlt. Ein 404 ohne diese Antwort (Route
+         fehlt) bleibt unklar. */
+      if (r.status === 404 && d && Number(d.status) === 404) return 'notpaid';
       if (r.ok && d && d.status) {
         var st = String(d.status).toUpperCase();
         if (st === 'PAID') return 'paid';
@@ -19068,6 +19171,10 @@ async function zahlungRueckkehrPruefen(o) {
   /* Sperre ZUERST, vor jedem await: Solange geprüft wird, bestellt niemand
      (auch nicht bar). Auch bei der Selbstheilung ohne ?payment=. */
   if (offen) zahlungPruefungSperren(pending);
+  // Ältere Einträge ohne Zeitstempel: ab jetzt zählen die 24 Stunden
+  if (offen) pendingZeitstempel(pending);
+  // Seit über 24 Stunden offen: still prüfen, bleibt er ungeklärt, nicht mehr sperren
+  const alt = offen && pendingZuAlt(pending);
 
   /* Dann den Bestellknopf zurücksetzen. Vor dem Sprung zu SumUp wird er
      gesperrt; kommt der Kunde mit der Zurück-Taste wieder, liefert der Browser
@@ -19096,7 +19203,8 @@ async function zahlungRueckkehrPruefen(o) {
   /* Schon einmal ohne Zahlung zurückgekommen (Merker zurueck) und jetzt nur
      neu geladen: still prüfen, den Warenkorb nicht jedes Mal aufreißen. */
   const stillZurueck = !vonUrl && !o.nachBezahlt && !o.knopf && !!(pending && pending.zurueck);
-  const zeigen = !o.leise && !stillZurueck;
+  const stillAlt = alt && !vonUrl && !o.nachBezahlt && !o.knopf;
+  const zeigen = !o.leise && !stillZurueck && !stillAlt;
   if (zeigen) {
     o.sichtbar = true; zahlungPrueftSichtbar++;
     if (o.nachBezahlt) gncWaitOverlay(t('co.pay_paid_before'), '');
@@ -19109,6 +19217,23 @@ async function zahlungRueckkehrPruefen(o) {
   if (o.nachBezahlt && verdict === 'backedout') verdict = 'unknown';
 
   cleanUrl();
+  // Ein Urteil liegt vor: Der Hinweis „alter Vorgang“ gilt nur, solange er unklar bleibt
+  ZAHLUNG_ALT = null;
+
+  if (verdict === 'unknown' && alt) {
+    /* Seit über 24 Stunden ungeklärt (Statusabfrage dauerhaft kaputt): nicht
+       mehr sperren, sonst kann dieses Gerät nie wieder bestellen. Über dem
+       Bestellknopf steht ein Hinweis mit Datum, Telefon und E-Mail. Der
+       Vorgang bleibt gespeichert und wird beim nächsten Laden wieder geprüft. */
+    zahlungPruefungBeenden();
+    zahlungAltSetzen(pending);
+    if (zeigen) {
+      gncWaitHide();
+      if (!o.knopf && checkoutStep !== 'details') stelleKasseWieder(pending.order);
+      zahlungAltZeigen();
+    }
+    return;
+  }
 
   if (verdict === 'unknown') {
     // Kein Urteil (Netz, Zeitlimit, unerwartete Antwort): nicht stumm enden.
@@ -19118,7 +19243,7 @@ async function zahlungRueckkehrPruefen(o) {
     if (zeigen) {
       if (checkoutStep !== 'details') stelleKasseWieder(pending && pending.order);
       gncWaitHide();
-      if (o.knopf) renderCart(); else openCart();
+      if (o.knopf) renderCart(); else openCart({ fokus: 'zahlPruef' });
     }
     return;
   }
@@ -19177,7 +19302,7 @@ async function zahlungRueckkehrPruefen(o) {
      Gutschein), hier mit Hinweis, weil die Zahlung wirklich fehlschlug. */
   raeumeAuf();
   zahlungPruefungBeenden();
-  if (stillZurueck) return;   // längst zurückgezogener Versuch ist nur abgelaufen
+  if (stillZurueck || stillAlt) return;   // längst zurückgezogener oder alter Versuch ist nur abgelaufen
   if (o.leise || o.knopf) {
     // Aus dem Prüfzustand: Kasse steht schon, nur der Hinweis
     if (zeigen) gncWaitHide();

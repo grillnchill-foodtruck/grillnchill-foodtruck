@@ -168,6 +168,46 @@ function antwort(status, daten, kopf) {
   return new Response(daten === undefined ? null : JSON.stringify(daten), { status, headers: Object.assign({ 'Content-Type': 'application/json' }, kopf || {}) });
 }
 function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlimit'; return e; }
+// Kleines DOM: Knoten mit id, Kindern, insertBefore, remove, focus
+function miniDom() {
+  const dom = { fokus: null, schliessen: null };
+  function knoten(tag) {
+    const e = {
+      tagName: tag, id: '', className: '', innerHTML: '', kinder: [], parentNode: null, attr: {}, scrollTop: 0,
+      classList: {
+        _s: new Set(),
+        add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, contains(c) { return this._s.has(c); },
+        toggle(c, an) { if (an === undefined) an = !this._s.has(c); if (an) this._s.add(c); else this._s.delete(c); return an; },
+      },
+      setAttribute(k, v) { this.attr[k] = String(v); },
+      getAttribute(k) { return k in this.attr ? this.attr[k] : null; },
+      removeAttribute(k) { delete this.attr[k]; },
+      insertBefore(c, ref) {
+        if (c.parentNode) c.remove();
+        const i = ref ? this.kinder.indexOf(ref) : -1;
+        if (i < 0) this.kinder.push(c); else this.kinder.splice(i, 0, c);
+        c.parentNode = this;
+        return c;
+      },
+      appendChild(c) { return this.insertBefore(c, null); },
+      remove() { const p = this.parentNode; if (p) { p.kinder.splice(p.kinder.indexOf(this), 1); this.parentNode = null; } },
+      get firstChild() { return this.kinder[0] || null; },
+      get nextSibling() { const p = this.parentNode; return p ? (p.kinder[p.kinder.indexOf(this) + 1] || null) : null; },
+      focus() { dom.fokus = this; },
+    };
+    return e;
+  }
+  const wurzel = knoten('body');
+  const suche = (e, id) => { if (id && e.id === id) return e; for (const k of e.kinder) { const f = suche(k, id); if (f) return f; } return null; };
+  dom.document = {
+    createElement: (t) => knoten(t),
+    getElementById: (id) => suche(wurzel, id),
+    querySelector: (s) => (s === '.cart-drawer .cart-close' ? dom.schliessen : null),
+    querySelectorAll: () => [],
+  };
+  dom.mit = (id, eltern) => { const e = knoten('div'); e.id = id; (eltern || wurzel).appendChild(e); return e; };
+  return dom;
+}
 
 (async function main() {
   /* ======================================================================
@@ -346,7 +386,9 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
   const D_TEILE = ['var FRISTEN', 'var ZAHLUNG_PRUEFUNG', 'var zahlungPruefLauf', 'var zahlungPrueftSichtbar', 'var ZAHLUNG_TAKT_MS',
     'handlePaymentReturn', 'zahlungRueckkehrPruefen', 'zahlungsUrteil', 'zahlungGesperrt', 'zahlungPruefungSperren',
     'zahlungPruefungUngeklaert', 'zahlungTaktStarten', 'zahlungPruefungTakt', 'zahlungPruefungBeenden', 'zahlungJetztPruefen',
-    'vorgangStornieren', 'pendingAendern', 'istZeitlimit'];
+    'vorgangStornieren', 'pendingAendern', 'istZeitlimit',
+    // Nachbesserung: Zeitstempel, 24-Stunden-Grenze, Hinweis statt Sperre
+    'var ZAHLUNG_ALT', 'var ZAHLUNG_SPERRE_MAX_MS', 'pendingZeitstempel', 'pendingZuAlt', 'zahlungAltSetzen', 'zahlungUnklarZeigen'];
   function rueckkehrWelt(o) {
     const { code, fehlt } = teile(HTML, D_TEILE);
     if (fehlt.length) return { fehlt };
@@ -371,7 +413,9 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
       gncWaitHide: () => log.push(['ebeneWeg']),
       gncBusy: () => {}, gncIsBusy: () => false,
       stelleKasseWieder: () => { log.push(['wieder']); ctx.checkoutStep = 'details'; },
-      openCart: () => log.push(['korbAuf']),
+      openCart: (x) => log.push(['korbAuf', x]),
+      zahlungPruefungZeigen: () => log.push(['pruefZeigen']),
+      zahlungAltZeigen: () => log.push(['altZeigen']),
       renderCart: () => log.push(['render']),
       flashCartNotice: (x) => log.push(['notice', x]),
       sendOrderConfirmationEmails: () => { log.push(['mail']); return Promise.resolve(true); },
@@ -386,7 +430,7 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
     };
     ctx.window.document = ctx.document;
     vm.createContext(ctx);
-    vm.runInContext(code + '\n;this.__sperre = () => zahlungGesperrt(); this.__zustand = () => ZAHLUNG_PRUEFUNG;', ctx);
+    vm.runInContext(code + '\n;this.__sperre = () => zahlungGesperrt(); this.__zustand = () => ZAHLUNG_PRUEFUNG; this.__alt = () => ZAHLUNG_ALT;', ctx);
     return { ctx, uhr, log, anfragen, ls, hat: (n) => log.some((l) => l[0] === n), zahl: (n) => log.filter((l) => l[0] === n).length };
   }
   const P = (ref, extra) => JSON.stringify(Object.assign({ reference: ref, checkoutId: 'ck-' + ref, order: { reference: ref, total: 21.5, email: 'erika@example.test' }, cartSnapshot: { a: { qty: 1 } } }, extra || {}));
@@ -627,7 +671,7 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
     const ape = funktion(HTML, 'applePayEnde') || '', gpz = funktion(HTML, 'googlePayZahlen') || '';
     ok('F10 Apple Pay und Google Pay: ZEITLIMIT führt in den Prüfzustand', /ZEITLIMIT[\s\S]{0,200}zahlungUnklarZeigen\(\)/.test(ape) && /ZEITLIMIT[\s\S]{0,200}zahlungUnklarZeigen\(\)/.test(gpz));
     ok('F11 Wallet-Weg legt den Vorgang vor dem Aufruf in gnc_pending_v1 ab',
-      /zahlweg: 'applepay',\s*\}\)\);[\s\S]{0,120}applePayZahlen\(/.test(so) && /zahlweg: 'googlepay',\s*\}\)\);[\s\S]{0,120}googlePayZahlen\(/.test(so));
+      /zahlweg: 'applepay',[^}]*\}\)\);[\s\S]{0,120}applePayZahlen\(/.test(so) && /zahlweg: 'googlepay',[^}]*\}\)\);[\s\S]{0,120}googlePayZahlen\(/.test(so));
     ok('F12 gutschein-shop.js: giftcard-checkout mit Frist 20 s', /holeMitFrist\(API \+ 'giftcard-checkout'[\s\S]{0,300}?20000\)/.test(GS));
   }
 
@@ -687,8 +731,8 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
     ok('H4 Apple Pay und Google Pay im Prüfzustand gesperrt',
       /zahlungGesperrt\(\)/.test(funktion(HTML, 'applePayKaufen') || '') && /zahlungGesperrt\(\)/.test(funktion(HTML, 'googlePayKaufen') || ''));
     const box = funktion(HTML, 'zahlungPruefBoxSync') || '';
-    ok('H5 Prüfzustand: Text co.pay_checking und Knopf co.pay_check_now (zahlungJetztPruefen)',
-      /t\('co\.pay_checking'\)/.test(box) && /t\('co\.pay_check_now'\)/.test(box) && /zahlungJetztPruefen\(this\)/.test(box));
+    ok('H5 Prüfzustand: Text co.pay_checking_live und Knopf co.pay_check_now (zahlungJetztPruefen)',
+      /t\('co\.pay_checking_live'\)/.test(box) && /t\('co\.pay_check_now'\)/.test(box) && /zahlungJetztPruefen\(this\)/.test(box));
     ok('H6 Prüfzustand-Knopf mindestens 44 px hoch', /\.zahl-pruef \.btn\s*\{[^}]*min-height:\s*44px/.test(HTML));
     ok('H7 Hintergrund-Prüfung bei online und wenn die Seite wieder sichtbar wird',
       /addEventListener\('online',[^\n]*zahlungPruefungAnstossen|addEventListener\('online', zahlungPruefungAnstossen\)/.test(HTML)
@@ -735,7 +779,8 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
     vm.createContext(ctx);
     for (const f of Object.keys(SPRACHEN)) vm.runInContext(lies(f), ctx, { filename: f });
     const I = vm.runInContext('I18N', ctx);
-    const NEU = ['co.pay_check_now', 'co.pay_paid_before', 'co.pay_unavailable', 'co.net_timeout', 'pay.prev_paid', 'co.pay_switch_cash', 'co.pay_or_call'];
+    const NEU = ['co.pay_check_now', 'co.pay_paid_before', 'co.pay_unavailable', 'co.net_timeout', 'pay.prev_paid', 'co.pay_switch_cash', 'co.pay_or_call',
+      'co.pay_checking_live', 'co.pay_old_unclear', 'co.pay_contact'];
     const fehlt = [], strich = [];
     for (const l of Object.values(SPRACHEN)) {
       for (const k of NEU) {
@@ -752,13 +797,197 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
       && de['co.pay_paid_before'] === 'Deine vorherige Zahlung ist angekommen. Wir schließen diese Bestellung ab.'
       && de['co.pay_unavailable'] === 'Online-Zahlung gerade nicht möglich'
       && de['co.net_timeout'] === 'Die Verbindung ist gerade zu langsam. Versuch es gleich noch einmal.'
-      && de['pay.prev_paid'] === 'Dein vorheriger Kauf ist bezahlt. Du bekommst ihn gleich per E-Mail.');
+      && de['pay.prev_paid'] === 'Dein vorheriger Kauf ist bezahlt. Du bekommst ihn gleich per E-Mail.'
+      && de['co.pay_checking_live'] === 'Wir prüfen gerade, ob deine Zahlung angekommen ist. Das dauert meist nur Sekunden.'
+      && de['co.pay_old_unclear'] === 'Deine Zahlung vom {datum} ist noch ungeklärt. Ruf uns kurz an, bevor du neu bestellst.');
+    const ohneDatum = Object.values(SPRACHEN).filter((l) => !/\{datum\}/.test((I[l] || {})['co.pay_old_unclear'] || ''));
+    ok('J5 co.pay_old_unclear enthält in allen acht Sprachen den Platzhalter {datum}', ohneDatum.length === 0, ohneDatum);
     // Jeder in den neuen Funktionen benutzte Schlüssel existiert auf Deutsch
-    const quellen = ['zahlungFehlerBox', 'zahlungPruefBoxSync', 'zahlungRueckkehrPruefen', 'zahlungLaeuftHinweis', 'kasseWidgetRueckfall', 'passKaufen', 'passPruefHinweis', 'submitOrder']
+    const quellen = ['zahlungFehlerBox', 'zahlungPruefBoxSync', 'zahlungAltSync', 'zahlungKontaktHtml', 'zahlungRueckkehrPruefen', 'zahlungLaeuftHinweis', 'kasseWidgetRueckfall', 'passKaufen', 'passPruefHinweis', 'submitOrder']
       .map((n) => funktion(HTML, n) || '').join('\n');
     const benutzt = [...new Set([...quellen.matchAll(/\bt\('([a-z0-9_.]+)'\)/g)].map((m) => m[1]))];
     const unbekannt = benutzt.filter((k) => !de[k]);
     ok('J4 alle benutzten Schlüssel existieren (' + benutzt.length + ')', unbekannt.length === 0, unbekannt);
+  }
+
+  /* ======================================================================
+     K  Nachbesserung: Sperre mit Ausweg (Prüfbericht Important 1, Minor 3 und 4)
+     ====================================================================== */
+  abschnitt('K  Sperre mit Ausweg: 404, 24-Stunden-Grenze, Kontakt, Fokus');
+  const STD = 3600000;
+  const JETZT0 = 1765000000000;   // Startzeit der falschen Uhr
+  const ohneStatus = (url) => (/sumup-status/.test(url)
+    ? Promise.resolve(antwort(502, { error: 'SumUp request failed' }))
+    : Promise.resolve(antwort(200, { ok: true, cancelled: false, bezahlt: false, unklar: true })));
+  if (!teile(HTML, D_TEILE).fehlt.length) {
+    // SumUp kennt die Kasse nicht: sumup-status reicht 404 durch (sumup-status.js:66-68)
+    const w = rueckkehrWelt({ suche: '?payment=return', speicher: { gnc_pending_v1: P('GNC-K1') },
+      netz: (url) => (/sumup-status/.test(url)
+        ? Promise.resolve(antwort(404, { error: 'SumUp returned error', status: 404, body: null }))
+        : Promise.resolve(antwort(200, {}))) });
+    await w.ctx.handlePaymentReturn();
+    await ruhe(); await w.uhr.vor(300);
+    ok('K1 sumup-status 404 (Kasse unbekannt): nicht bezahlt, Sperre weg, Vorgang gelöscht, Hinweis „nicht abgeschlossen“',
+      !w.ctx.__sperre() && !w.ls.getItem('gnc_pending_v1') && w.log.some((l) => l[0] === 'notice' && l[1] === 'co.pay_not_completed')
+      && w.uhr.intervalle().length === 0, { sperre: w.ctx.__sperre(), pending: w.ls.getItem('gnc_pending_v1') });
+
+    // 404 ohne Antwort der Function (Route fehlt, Text statt JSON): weiter ungeklärt
+    const w2 = rueckkehrWelt({ suche: '?payment=return', speicher: { gnc_pending_v1: P('GNC-K2') },
+      netz: (url) => (/sumup-status/.test(url) ? Promise.resolve(new Response('Not Found', { status: 404 })) : Promise.resolve(antwort(200, {}))) });
+    await w2.ctx.handlePaymentReturn();
+    await ruhe();
+    ok('K2 404 ohne JSON der Function: weiter ungeklärt (Sperre bleibt, Vorgang bleibt)',
+      w2.ctx.__sperre() && !!w2.ctx.__zustand() && w2.ctx.__zustand().ungeklaert && !!w2.ls.getItem('gnc_pending_v1'));
+    const p3 = JSON.parse(w2.ls.getItem('gnc_pending_v1') || '{}');
+    ok('K3 alter Eintrag ohne Zeitstempel: beim ersten Laden seit = jetzt', p3.seit === JETZT0, p3.seit);
+
+    // Vorgang 25 h alt, Stand weiter unklar: Bestellen frei, Hinweis, Vorgang bleibt
+    const w4 = rueckkehrWelt({ suche: '', speicher: { gnc_pending_v1: P('GNC-K4', { seit: JETZT0 - 25 * STD }) }, netz: ohneStatus });
+    const l4 = w4.ctx.handlePaymentReturn();
+    const waehrend = w4.ctx.__sperre();   // Sperre gilt vor dem ersten await
+    await l4; await ruhe(); await w4.uhr.vor(500);
+    const a4 = w4.ctx.__alt();
+    ok('K4 Vorgang 25 h alt und weiter unklar: Bestellen frei, Hinweis gesetzt, Vorgang bleibt, kein Takt',
+      !w4.ctx.__sperre() && !!a4 && a4.ref === 'GNC-K4' && a4.seit === JETZT0 - 25 * STD && !!w4.ls.getItem('gnc_pending_v1')
+      && w4.uhr.intervalle().length === 0, { sperre: w4.ctx.__sperre(), alt: a4, takt: w4.uhr.intervalle() });
+    ok('K5 alter Vorgang: gesperrt nur, solange die Prüfung läuft; keine Warte-Ebene, Warenkorb bleibt zu',
+      waehrend === true && !w4.hat('ebene') && !w4.hat('korbAuf') && !w4.hat('wieder') && !w4.hat('altZeigen'), { waehrend, log: w4.log });
+
+    // 23 h alt: Prüfzustand wie bisher
+    const w6 = rueckkehrWelt({ suche: '', speicher: { gnc_pending_v1: P('GNC-K6', { seit: JETZT0 - 23 * STD }) }, netz: ohneStatus });
+    await w6.ctx.handlePaymentReturn();
+    await ruhe();
+    ok('K6 Vorgang 23 h alt und unklar: Prüfzustand wie bisher (gesperrt, kein Hinweis)',
+      w6.ctx.__sperre() && !!w6.ctx.__zustand() && w6.ctx.__zustand().ungeklaert && !w6.ctx.__alt());
+
+    // 25 h alt, jetzt doch PAID: abschließen, Hinweis weg
+    const w7 = rueckkehrWelt({ suche: '', speicher: { gnc_pending_v1: P('GNC-K7', { seit: JETZT0 - 25 * STD }) },
+      netz: (url) => Promise.resolve(antwort(200, /sumup-status/.test(url) ? { status: 'PAID' } : {})) });
+    w7.ctx.ZAHLUNG_ALT = { ref: 'GNC-K7', seit: JETZT0 - 25 * STD };
+    await w7.ctx.handlePaymentReturn();
+    await ruhe(); await w7.uhr.vor(500);
+    ok('K7 alter Vorgang doch bezahlt: Bestellung abgeschlossen, Hinweis weg', w7.zahl('erfolg') === 1 && !w7.ctx.__alt() && !w7.ls.getItem('gnc_pending_v1'));
+
+    // 25 h alt, EXPIRED: still löschen, kein Umbau
+    const w8 = rueckkehrWelt({ suche: '', speicher: { gnc_pending_v1: P('GNC-K8', { seit: JETZT0 - 25 * STD }) },
+      netz: (url) => Promise.resolve(antwort(200, /sumup-status/.test(url) ? { status: 'EXPIRED' } : {})) });
+    await w8.ctx.handlePaymentReturn();
+    await ruhe(); await w8.uhr.vor(500);
+    ok('K8 alter Vorgang abgelaufen: still gelöscht, kein Hinweis, Warenkorb bleibt zu',
+      !w8.ls.getItem('gnc_pending_v1') && !w8.hat('notice') && !w8.hat('korbAuf') && !w8.ctx.__alt() && !w8.ctx.__sperre());
+
+    // Server meldet vorheriger_unklar (zahlungUnklarZeigen): alt → Hinweis statt Sperre, frisch → Prüfzustand
+    const w9 = rueckkehrWelt({ suche: '', speicher: { gnc_pending_v1: P('GNC-K9', { seit: JETZT0 - 30 * STD }) }, netz: ohneStatus });
+    w9.ctx.zahlungUnklarZeigen();
+    await ruhe();
+    ok('K9 vorheriger_unklar bei altem Vorgang: Hinweis statt Sperre', !w9.ctx.__sperre() && w9.hat('altZeigen') && !w9.hat('pruefZeigen')
+      && !!w9.ctx.__alt() && w9.ctx.__alt().ref === 'GNC-K9');
+    const w10 = rueckkehrWelt({ suche: '', speicher: { gnc_pending_v1: P('GNC-K10', { seit: JETZT0 - STD }) }, netz: ohneStatus });
+    w10.ctx.zahlungUnklarZeigen();
+    await ruhe();
+    ok('K10 vorheriger_unklar bei frischem Vorgang: Prüfzustand wie bisher', w10.ctx.__sperre() && w10.hat('pruefZeigen') && !w10.hat('altZeigen'));
+    const w11 = rueckkehrWelt({ suche: '', speicher: { gnc_pending_v1: P('GNC-K11') }, netz: ohneStatus });
+    w11.ctx.zahlungUnklarZeigen();
+    ok('K11 zahlungUnklarZeigen setzt fehlenden Zeitstempel', JSON.parse(w11.ls.getItem('gnc_pending_v1')).seit === JETZT0);
+  } else ok('K1 Bausteine für Zeitstempel und 24-Stunden-Grenze gefunden', false, teile(HTML, D_TEILE).fehlt);
+  {
+    // Jeder neue Vorgang trägt einen Zeitstempel
+    const quelle = (funktion(HTML, 'submitOrder') || '') + '\n' + (funktion(HTML, 'kasseWidgetRueckfall') || '');
+    const schreib = [...quelle.matchAll(/localStorage\.setItem\(PENDING_STORE_KEY, JSON\.stringify\(\{([\s\S]*?)\}\)\)/g)]
+      .map((m) => m[1]).filter((b) => !/isTest: true/.test(b));
+    ok('K12 jeder neue Vorgang in gnc_pending_v1 trägt einen Zeitstempel (seit: Date.now())',
+      schreib.length === 5 && schreib.every((b) => /\bseit: Date\.now\(\)/.test(b)), schreib.length);
+    const hpr = funktion(HTML, 'zahlungRueckkehrPruefen') || '';
+    const unk = /if \(verdict === 'unknown'\) \{([\s\S]*?)\n  \}/.exec(hpr);
+    ok('K13 Prüfzustand nach der Rückkehr: Fokus auf den Hinweis (openCart mit fokus)', !!unk && /openCart\(\{ fokus: 'zahlPruef' \}\)/.test(unk[1]));
+  }
+  {
+    // Prüfbox und Hinweis „alter Vorgang“ wirklich bauen
+    const namen = ['var ZAHLUNG_PRUEFUNG', 'var ZAHLUNG_ALT', 'zahlungPruefBoxSync', 'zahlungAltSync', 'zahlungKontaktHtml', 'zahlungDatum'];
+    const { code, fehlt } = teile(HTML, namen);
+    ok('K14 Bausteine für Prüfbox und Hinweis gefunden', !fehlt.length, fehlt);
+    if (!fehlt.length) {
+      const dom = miniDom();
+      const body = dom.mit('cartBody');
+      const footer = dom.mit('cartFooter');
+      dom.mit('coFormWarn', footer);
+      const minWarn = dom.mit('coMinWarn', footer);
+      dom.mit('summe', footer);
+      const knopf = dom.mit('coSubmit', footer);
+      const ls = speicher({});
+      const ctx = {
+        document: dom.document, localStorage: ls, PENDING_STORE_KEY: 'gnc_pending_v1', JSON, Date, String,
+        t: (k) => (k === 'co.pay_old_unclear' ? 'Zahlung vom {datum} offen' : '[' + k + ']'),
+        escG: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
+        updateCheckoutSummary: () => {}, LANG_LOCALES: { de: 'de-DE', en: 'en-GB' }, currentLang: 'de',
+      };
+      vm.createContext(ctx);
+      vm.runInContext(code, ctx);
+      ctx.ZAHLUNG_PRUEFUNG = { ref: 'GNC-K14', ungeklaert: true, takt: 0, bis: 0 };
+      vm.runInContext('zahlungPruefBoxSync()', ctx);
+      const box = dom.document.getElementById('zahlPruef');
+      const h = box ? box.innerHTML : '';
+      ok('K15 Prüfbox: eigener Text co.pay_checking_live, Knopf „Status prüfen“, Telefon und E-Mail',
+        /\[co\.pay_checking_live\]/.test(h) && !/\[co\.pay_checking\]/.test(h) && /zahlungJetztPruefen\(this\)/.test(h)
+        && /href="tel:\+4915118540604"/.test(h) && /href="mailto:info@grillnchill-foodtruck\.de"/.test(h), h);
+      ok('K16 Telefon und E-Mail als Mini-Knöpfe (Pille mit Rand, mini-btn)', (h.match(/<a class="mini-btn"/g) || []).length === 2, h);
+      ok('K17 Prüfbox ganz oben im Warenkorb, kein Hinweis „alter Vorgang“ im Prüfzustand',
+        body.firstChild === box && !dom.document.getElementById('zahlAlt'));
+
+      const seit = Date.UTC(2026, 11, 6, 12);
+      ls.setItem('gnc_pending_v1', JSON.stringify({ reference: 'GNC-K14', checkoutId: 'ck-K14', seit }));
+      ctx.ZAHLUNG_PRUEFUNG = null;
+      ctx.ZAHLUNG_ALT = { ref: 'GNC-K14', seit };
+      vm.runInContext('zahlungPruefBoxSync()', ctx);
+      let alt = dom.document.getElementById('zahlAlt');
+      const ah = alt ? alt.innerHTML : '';
+      ok('K18 alter Vorgang: Prüfbox weg, Hinweis mit Datum 06.12.2026, Telefon und E-Mail',
+        !dom.document.getElementById('zahlPruef') && /Zahlung vom 06\.12\.2026 offen/.test(ah)
+        && /href="tel:\+4915118540604"/.test(ah) && /href="mailto:info@grillnchill-foodtruck\.de"/.test(ah), ah);
+      const pos = (e) => footer.kinder.indexOf(e);
+      ok('K19 Hinweis über dem Bestellknopf (nach coMinWarn, vor Summe und Knopf)',
+        !!alt && alt.parentNode === footer && pos(alt) === pos(minWarn) + 1 && pos(alt) < pos(knopf), footer.kinder.map((k) => k.id));
+      vm.runInContext('zahlungPruefBoxSync()', ctx);
+      ok('K20 erneuter Abgleich: Hinweis steht nur einmal da', footer.kinder.filter((k) => k.id === 'zahlAlt').length === 1);
+      alt.remove();
+      ctx.currentLang = 'en';
+      vm.runInContext('zahlungPruefBoxSync()', ctx);
+      alt = dom.document.getElementById('zahlAlt');
+      ok('K21 Datum in der Sprache des Kunden (en: 06/12/2026)', !!alt && /Zahlung vom 06\/12\/2026 offen/.test(alt.innerHTML), alt && alt.innerHTML);
+      ls.removeItem('gnc_pending_v1');
+      vm.runInContext('zahlungPruefBoxSync()', ctx);
+      ok('K22 Vorgang erledigt: Hinweis verschwindet', !dom.document.getElementById('zahlAlt') && ctx.ZAHLUNG_ALT === null);
+    }
+  }
+  {
+    // Fokus: openCart setzt den Fokus 320 ms später; im Prüfzustand auf den Hinweis
+    const { code, fehlt } = teile(HTML, ['openCart', 'zahlungPruefungZeigen']);
+    ok('K23 openCart und zahlungPruefungZeigen gefunden', !fehlt.length, fehlt);
+    if (!fehlt.length) {
+      const uhr = falscheUhr();
+      const dom = miniDom();
+      const drawer = dom.mit('cartDrawer');
+      dom.mit('cartOverlay');
+      const body = dom.mit('cartBody', drawer);
+      dom.schliessen = { focus() { dom.fokus = 'schliessen'; } };
+      const ctx = {
+        document: dom.document, setTimeout: uhr.setTimeout, clearTimeout: uhr.clearTimeout,
+        checkoutStep: 'details', cartItemCount: () => 1, lastCompletedOrder: null,
+        renderCart: () => { if (!dom.document.getElementById('zahlPruef')) dom.mit('zahlPruef', body); },
+        kontoAuffrischen() {}, lockBodyScroll() {}, setViewportZoomLock() {}, zahlungPruefBoxSync() {},
+      };
+      vm.createContext(ctx);
+      vm.runInContext(code, ctx);
+      ctx.zahlungPruefungZeigen();
+      await uhr.vor(400);
+      ok('K24 Prüfzustand bei geschlossenem Warenkorb: Fokus bleibt nach dem Öffnen auf dem Hinweis, nicht auf „Schließen“',
+        !!dom.fokus && dom.fokus.id === 'zahlPruef', dom.fokus && (dom.fokus.id || dom.fokus));
+      dom.fokus = null;
+      drawer.classList.remove('open');
+      ctx.openCart();
+      await uhr.vor(400);
+      ok('K25 openCart() ohne Ziel: Fokus wie bisher auf „Schließen“', dom.fokus === 'schliessen', dom.fokus);
+    }
   }
 
   console.log('\n' + gruen + ' von ' + gesamt + ' grün');
