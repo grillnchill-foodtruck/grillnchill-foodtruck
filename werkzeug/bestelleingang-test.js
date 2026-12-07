@@ -18,8 +18,15 @@
  *       nicht die aus dem Browser. Interne Aufrufe (Webhook, Abgleich) und
  *       Testbestellungen mit gültigem Code fragen SumUp nicht. Speicher-
  *       fehler, fehlender Schlüssel, Netzfehler und Zeitüberschreitung: 503.
- *       Felder, die nur der Server setzt (paidWith, paymentPending, card),
- *       werden von außen verworfen.
+ *       Felder, die nur der Server setzt (paidWith, paymentPending, card,
+ *       zahlart, bezahlt, preisUngeprueft), werden von außen verworfen.
+ *       Die SumUp-Abfrage bricht nach 4 s ab.
+ *   I1  Preis nicht nachrechenbar (z. B. ohne cartSnapshot): gelber Hinweis
+ *       in der Inhabermail, Zeile im Telegram. Testbestellung im Telegram
+ *       markiert.
+ *   I2  sumup-checkout: fehlt der Kassen-Datensatz (Speicherfehler, zu groß,
+ *       ohne Bestellung), geht ein Telegram-Alarm raus; die Kasse antwortet
+ *       wie sonst.
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -351,6 +358,9 @@ const kasse = (ref, order, extra) => lege('orders', 'o:' + ref, Object.assign({
   const a10 = lies('orders', 'o:' + ref10);
   ok('10. … als Test markiert, Testbetrag, Code nicht im Archiv',
     a10 && a10.order.isTest === true && a10.order.total === SK.TEST_TOTAL && !('testCode' in a10.order) && inhaberMail().subject.includes('[TEST]'));
+  const tg10 = telegramme().find((t) => t.includes('NEUE BESTELLUNG')) || '';
+  ok('10. Telegram: erste Zeile „🔧 TEST, kein echter Auftrag“', tg10.split('\n')[0] === '🔧 TEST, kein echter Auftrag', tg10.split('\n').slice(0, 2).join(' | '));
+  ok('10. Gültige Testbestellung: kein Hinweis „Preis nicht geprüft“', !alles().includes('Preis nicht geprüft'));
   const ref10b = neueRef();
   netz.length = 0; sumupAufrufe.length = 0;
   r = await post({ type: 'order_confirmation', order: bestellung(ref10b, 21, { payment: 'sumup', isTest: true, testCode: 'FALSCHERCODE' }) });
@@ -381,18 +391,19 @@ const kasse = (ref, order, extra) => lege('orders', 'o:' + ref, Object.assign({
   ok('7d. Ohne SUMUP_API_KEY: 503 pruefung, keine Mail, Datensatz bleibt pending',
     r.s === 503 && r.d.error === 'pruefung' && brevo().length === 0 && telegramme().length === 0 && lies('orders', 'o:' + ref7d).status === 'pending', r.raw);
 
-  // 7e. Zeitüberschreitung: der 8-s-Zeitgeber der Funktion läuft im Test nach 5 ms ab
+  // 7e. Zeitüberschreitung: der 4-s-Zeitgeber der Funktion läuft im Test nach 5 ms ab
+  // (die Function hat 10 s; 4 s lassen Zeit für Mails und Telegram)
   const ref7e = neueRef();
   kasse(ref7e, bestellung(ref7e, 27, { payment: 'sumup' }));
   SUMUP.set('ck-' + ref7e, 'haengt');
   const echterTimer = global.setTimeout;
-  global.setTimeout = (fn, ms, ...rest) => echterTimer(fn, ms === 8000 ? 5 : ms, ...rest);
+  global.setTimeout = (fn, ms, ...rest) => echterTimer(fn, ms === 4000 ? 5 : ms, ...rest);
   netz.length = 0; sumupAufrufe.length = 0;
   const start7e = Date.now();
   r = await post({ type: 'order_confirmation', order: bestellung(ref7e, 27, { payment: 'sumup' }) });
   const dauer7e = Date.now() - start7e;
   global.setTimeout = echterTimer;
-  ok('7e. SumUp hängt, Abbruch über das Signal nach 8 s: 503 pruefung, keine Mail',
+  ok('7e. SumUp hängt, Abbruch über das Signal nach 4 s: 503 pruefung, keine Mail',
     r.s === 503 && r.d.error === 'pruefung' && brevo().length === 0 && telegramme().length === 0 && sumupAufrufe.length === 1 && dauer7e < 2000,
     r.raw + ' (' + dauer7e + ' ms)');
   ok('7e. … Datensatz bleibt pending, keine Abholnummer', lies('orders', 'o:' + ref7e).status === 'pending' && !abholnrVergeben(ref7e));
@@ -410,6 +421,70 @@ const kasse = (ref, order, extra) => lege('orders', 'o:' + ref, Object.assign({
   const refBar = neueRef();
   r = await post({ type: 'order_confirmation', order: bestellung(refBar, 23) });
   ok('Barzahlung von außen: 200, zwei Mails, keine SumUp-Abfrage', r.s === 200 && brevo().length === 2 && sumupAufrufe.length === 0, r.raw);
+
+  /* ============ I1: ungeprüfter Preis, Minor 2 und 3 =================== */
+  console.log('\n[I1 Preis nicht geprüft, zahlart/bezahlt, Testbestellung]');
+  const HINWEIS = 'Preis nicht geprüft: Positionen mit dem bezahlten Betrag vergleichen.';
+
+  // 14a. Bestellung ohne cartSnapshot: Hinweis in Inhabermail und Telegram
+  netz.length = 0;
+  const ref14 = neueRef();
+  const ohneKorb = bestellung(ref14, 50, { items: [{ name: 'Classic Burger', qty: 9, price: 1, total: 9 }], subtotal: 9, total: 9 });
+  delete ohneKorb.cartSnapshot;
+  r = await post({ type: 'order_confirmation', order: ohneKorb });
+  const im14 = inhaberMail(), tg14 = telegramme().find((t) => t.includes('NEUE BESTELLUNG')) || '';
+  ok('14a. Ohne cartSnapshot: 200, Inhabermail mit gelbem Hinweis oben',
+    r.s === 200 && !!im14 && im14.htmlContent.includes(HINWEIS) && im14.htmlContent.indexOf(HINWEIS) < im14.htmlContent.indexOf('#' + ref14)
+    && /background:#FFC93C[^>]*>[^<]*<strong[^>]*>⚠️ Preis nicht geprüft/.test(im14.htmlContent), r.raw);
+  ok('14a. … Telegram mit Zeile „⚠️ Preis nicht geprüft“', tg14.split('\n').includes('⚠️ Preis nicht geprüft'), tg14);
+  ok('14a. … Kundenmail ohne Hinweis', !kundenMail('kunde50@example.org').htmlContent.includes('Preis nicht geprüft'));
+  ok('14a. … Hinweise ohne Gedankenstrich', !/[–—]/.test(HINWEIS) && !/[–—]/.test('⚠️ Preis nicht geprüft'));
+  ok('14a. … Archiv merkt preisUngeprueft', lies('orders', 'o:' + ref14).order.preisUngeprueft === true);
+
+  // 14b. Normale Bestellung: kein Hinweis, auch wenn der Browser ihn mitschickt
+  netz.length = 0;
+  const ref14b = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref14b, 51) });
+  ok('14b. Normale Bestellung: kein Hinweis in Inhabermail und Telegram',
+    r.s === 200 && brevo().length === 2 && !alles().includes('Preis nicht geprüft'), r.raw);
+  netz.length = 0;
+  const ref14c = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref14c, 52, { preisUngeprueft: true }) });
+  ok('14c. preisUngeprueft vom Browser bei geprüftem Preis: verworfen, kein Hinweis',
+    r.s === 200 && !alles().includes('Preis nicht geprüft') && !('preisUngeprueft' in lies('orders', 'o:' + ref14c).order), r.raw);
+  netz.length = 0;
+  const ref14d = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref14d, 53, { preisUngeprueft: false, cartSnapshot: undefined }) });
+  ok('14d. preisUngeprueft: false vom Browser ohne cartSnapshot: Server setzt den Hinweis trotzdem',
+    r.s === 200 && inhaberMail().htmlContent.includes(HINWEIS) && lies('orders', 'o:' + ref14d).order.preisUngeprueft === true, r.raw);
+
+  // 14e. Online bezahlt (intern, Webhook-Weg) ohne cartSnapshot: Hinweis neben „Online bezahlt“
+  const ref14e = neueRef();
+  const online14e = bestellung(ref14e, 54, { payment: 'sumup' });
+  delete online14e.cartSnapshot;
+  kasse(ref14e, online14e);
+  netz.length = 0;
+  r = await post({ type: 'order_confirmation', order: online14e, internalSecret: process.env.INTERNAL_HOOK_SECRET }, internHeader());
+  ok('14e. Intern, online bezahlt, ohne cartSnapshot: Hinweis in Inhabermail und Telegram',
+    r.s === 200 && inhaberMail().htmlContent.includes('Online bezahlt (SumUp)') && inhaberMail().htmlContent.includes(HINWEIS)
+    && telegramme().some((t) => t.includes('Online bezahlt') && t.includes('⚠️ Preis nicht geprüft')), r.raw);
+
+  // 15. zahlart und bezahlt setzt nur der Server
+  netz.length = 0;
+  const ref15 = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref15, 55, { zahlart: 'karte', bezahlt: true }) });
+  const a15 = lies('orders', 'o:' + ref15);
+  ok('15a. zahlart und bezahlt von außen: 200, im Archiv verworfen',
+    r.s === 200 && a15 && !('zahlart' in a15.order) && !('bezahlt' in a15.order), a15 && JSON.stringify({ z: a15.order.zahlart, b: a15.order.bezahlt }));
+  netz.length = 0;
+  const ref15b = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref15b, 56, { zahlart: 'offen', bezahlt: false }), internalSecret: process.env.INTERNAL_HOOK_SECRET }, internHeader());
+  const a15b = lies('orders', 'o:' + ref15b);
+  ok('15b. Intern bleiben zahlart und bezahlt erhalten', r.s === 200 && a15b && a15b.order.zahlart === 'offen' && a15b.order.bezahlt === false, r.raw);
+
+  // 16. Normale Bestellung: Telegram beginnt mit NEUE BESTELLUNG, ohne Test-Zeile
+  ok('16. Echte Bestellung: Telegram ohne Test-Zeile, erste Zeile NEUE BESTELLUNG',
+    (() => { const t = telegramme().find((x) => x.includes('NEUE BESTELLUNG')) || ''; return t.startsWith('<b>NEUE BESTELLUNG</b>') && !t.includes('TEST, kein echter Auftrag'); })());
 
   /* =============== I2: Kasse ohne Bestelldatensatz ===================== */
   console.log('\n[I2 Kasse ohne Bestelldatensatz]');

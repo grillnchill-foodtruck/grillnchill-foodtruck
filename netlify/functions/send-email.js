@@ -981,6 +981,7 @@ function buildOwnerNotificationEmail(order, statusUpdateBaseUrl) {
     html: `<!DOCTYPE html><html lang="de"><body style="margin:0;padding:20px;background:#0A0A0A;font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif;color:#F5E9D0;">
 <table width="100%" cellpadding="0" cellspacing="0" style="max-width:700px;margin:0 auto;background:#141414;border-radius:12px;overflow:hidden;">
   ${order.isTest ? `<tr><td style="background:#FFC93C;padding:12px 24px;text-align:center;"><strong style="color:#0A0A0A;font-size:15px;">🔧 TESTBESTELLUNG – kein echter Auftrag (Gesamtbetrag auf Test-Wert reduziert)</strong></td></tr>` : ''}
+  ${order.preisUngeprueft ? `<tr><td style="background:#FFC93C;padding:12px 24px;text-align:center;"><strong style="color:#0A0A0A;font-size:14px;line-height:1.5;display:block;">⚠️ Preis nicht geprüft: Positionen mit dem bezahlten Betrag vergleichen.</strong></td></tr>` : ''}
   ${order.paymentPending ? `<tr><td style="background:#FFC93C;padding:12px 24px;text-align:center;"><strong style="color:#0A0A0A;font-size:14px;line-height:1.5;display:block;">🟠 Online-Zahlung wird gerade abgeschlossen.<br>Warte auf die ✅-Bestätigungsmail (oder schau in deine SumUp-App), bevor du zubereitest.</strong></td></tr>` : ''}
   <tr><td style="background:linear-gradient(135deg,#E85A24,#FF7A3D);padding:20px 24px;">
     <h1 style="margin:0;font-size:22px;color:#fff;">${order.isTest ? '🔧 Test-Bestellung' : '🔔 Neue Bestellung'}</h1>
@@ -1181,9 +1182,11 @@ async function sendTelegram(order) {
   if (!token || !chatId) return; // nicht konfiguriert → still überspringen
   const e = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const L = [];
+  if (order.isTest) L.push('🔧 TEST, kein echter Auftrag');
   L.push(`<b>NEUE BESTELLUNG</b>  #${e(order.reference)}`);
   if (Number.isInteger(order.abholnr)) L.push(`<b>${e(nrText(order.abholnr))}</b>`);
   if (order.paymentPending) L.push('[Online-Zahlung wird noch abgeschlossen]');
+  if (order.preisUngeprueft) L.push('⚠️ Preis nicht geprüft');
   L.push('');
   L.push(`<b>${e(order.name)}</b>`);
   if (order.phone) L.push(`Tel: ${e(order.phone)}`);
@@ -1275,13 +1278,14 @@ function bestellungNormalisieren(order) {
 }
 
 /* Zahlung direkt bei SumUp nachsehen, wie sumup-webhook.js. Liefert Status und
-   bereinigte Referenz, oder null bei Netzfehler, Zeitüberschreitung (8 s) oder
-   einer Antwort, die nicht ok ist. */
+   bereinigte Referenz, oder null bei Netzfehler, Zeitüberschreitung (4 s, die
+   Function hat 10 s; der Rest bleibt für Mails und Telegram) oder einer
+   Antwort, die nicht ok ist. */
 async function sumupZahlung(checkoutId) {
   const apiKey = process.env.SUMUP_API_KEY || '';
   if (!apiKey) return null;
   const abbruch = new AbortController();
-  const uhr = setTimeout(() => abbruch.abort(), 8000);
+  const uhr = setTimeout(() => abbruch.abort(), 4000);
   try {
     const res = await fetch('https://api.sumup.com/v0.1/checkouts/' + encodeURIComponent(checkoutId), {
       headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
@@ -1501,10 +1505,12 @@ const mailHandler = async (event) => {
   if (!order || !order.email || !order.reference) {
     return json(400, { error: 'Missing required fields', hint: 'order.email und order.reference sind Pflicht' });
   }
-  // Diese Felder setzt nur der Server (Truck-Kasse, Zahlungsstand, Karte).
-  // Von außen verworfen, bevor irgendetwas sie liest.
+  // Diese Felder setzt nur der Server (Truck-Kasse, Zahlungsstand, Karte,
+  // Kassieren im Admin, Preisprüfung). Von außen verworfen, bevor irgendetwas
+  // sie liest. zahlart/bezahlt kommen nur aus bestellung-intern.js (intern).
   if (!istIntern(event)) {
     delete order.paidWith; delete order.paymentPending; delete order.card;
+    delete order.zahlart; delete order.bezahlt; delete order.preisUngeprueft;
   }
   // Je E-Mail, je Telefon und Notbremse über alle Absender (lib/bremse.js,
   // GRENZEN.bestellung). Interne Aufrufe (SumUp-Webhook, Abgleich) zählen nicht.
@@ -1563,8 +1569,15 @@ const mailHandler = async (event) => {
   firmen.fuerBestellungVorbereiten(order);
   let treueFreigabe = null;
   if (type === 'order_confirmation' || type === 'owner_notification') {
+    // Kennzeichen setzt nur dieser Lauf (auch eine gespeicherte Bestellung
+    // aus dem Kassen-Datensatz bringt keins mit)
+    delete order.preisUngeprueft;
     const preis = await pruefeUndKorrigiere(order);
     treueFreigabe = (preis && preis.treueFreigabe) || null;
+    // Preis nicht nachrechenbar (z. B. ohne cartSnapshot): sumup-checkout hat
+    // dann den Betrag aus dem Browser belastet. Inhabermail und Telegram
+    // zeigen einen Hinweis. Eine gültige Testbestellung gilt als geprüft.
+    if (preis && preis.sicher === false && !preis.test) order.preisUngeprueft = true;
   }
   // Auf Firmenrechnung nur mit gültigem Code, aktiver Firma, passender
   // E-Mail-Domain und genug Monatslimit. Im Zweifel ablehnen: Der Gast kann
