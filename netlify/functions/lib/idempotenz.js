@@ -12,7 +12,9 @@
  *      (Kopfzeile Idempotent-Replayed: true), der Handler läuft nicht.
  *   2. Schlüssel läuft gerade (unter 60 s) → 409 mit Retry-After: 1.
  *   3. Gleicher Schlüssel, anderer Inhalt → 422 (Fehler im Aufrufer).
- *   4. Sonst: Marke „läuft“ setzen, Handler ausführen, Antwort 24 h merken.
+ *   4. Sonst: Marke „läuft“ bedingt setzen (onlyIfNew bzw. onlyIfMatch), Handler
+ *      ausführen, Antwort 24 h merken. War eine gleichzeitige Anfrage mit der
+ *      Marke schneller: deren fertige Antwort oder 409 wie in 2.
  * Gespeichert werden 2xx und fachliche 4xx. 5xx, 408, 409, 425 und 429 nicht,
  * damit ein späterer Versuch wieder echt laufen kann.
  * Ohne Kopfzeile (oder bei GET/OPTIONS) läuft alles wie bisher.
@@ -52,6 +54,24 @@ function antwort(statusCode, body, extra) {
   };
 }
 
+const BESCHAEFTIGT = () => antwort(409, { error: 'Anfrage wird schon bearbeitet', retryAfter: 1 }, { 'Retry-After': '1' });
+
+// Was ein vorhandener Eintrag für diese Anfrage bedeutet: 422 (anderer
+// Inhalt), gespeicherte Antwort, 409 (läuft gerade) oder null (Eintrag fehlt
+// oder ist veraltet, die Anfrage darf laufen).
+function ausEintrag(eintrag, inhalt, jetzt) {
+  if (!eintrag || jetzt - (eintrag.t || 0) >= GUELTIG_MS) return null;
+  if (eintrag.inhalt && eintrag.inhalt !== inhalt) {
+    return antwort(422, { error: 'Idempotency-Key wurde schon für eine andere Anfrage benutzt' });
+  }
+  if (eintrag.status === 'fertig' && eintrag.antwort) {
+    const a = eintrag.antwort;
+    return { statusCode: a.statusCode, headers: Object.assign({}, a.headers || {}, { 'Idempotent-Replayed': 'true' }), body: a.body };
+  }
+  if (eintrag.status === 'laeuft' && jetzt - eintrag.t < LAEUFT_MS) return BESCHAEFTIGT();
+  return null;
+}
+
 function mitIdempotenz(handler, optionen) {
   const bereich = (optionen && optionen.bereich) || 'allgemein';
   return async function (event, context) {
@@ -70,22 +90,34 @@ function mitIdempotenz(handler, optionen) {
     const inhalt = hash(roh);
     const jetzt = Date.now();
 
-    let eintrag = null;
-    try { eintrag = await s.get(id, { type: 'json' }); } catch (e) { eintrag = null; }
-    if (eintrag && jetzt - (eintrag.t || 0) < GUELTIG_MS) {
-      if (eintrag.inhalt && eintrag.inhalt !== inhalt) {
-        return antwort(422, { error: 'Idempotency-Key wurde schon für eine andere Anfrage benutzt' });
+    let eintrag = null, etag = null;
+    try {
+      if (typeof s.getWithMetadata === 'function') {
+        const g = await s.getWithMetadata(id, { type: 'json' });
+        if (g) { eintrag = g.data; etag = g.etag || null; }
+      } else {
+        eintrag = await s.get(id, { type: 'json' });
       }
-      if (eintrag.status === 'fertig' && eintrag.antwort) {
-        const a = eintrag.antwort;
-        return { statusCode: a.statusCode, headers: Object.assign({}, a.headers || {}, { 'Idempotent-Replayed': 'true' }), body: a.body };
-      }
-      if (eintrag.status === 'laeuft' && jetzt - eintrag.t < LAEUFT_MS) {
-        return antwort(409, { error: 'Anfrage wird schon bearbeitet', retryAfter: 1 }, { 'Retry-After': '1' });
-      }
-    }
+    } catch (e) { eintrag = null; }
+    const frueher = ausEintrag(eintrag, inhalt, jetzt);
+    if (frueher) return frueher;
 
-    try { await s.setJSON(id, { status: 'laeuft', t: jetzt, inhalt }); } catch (e) {}
+    /* Marke „läuft“ bedingt setzen: Zwei gleichzeitige Anfragen lesen beide
+       „nichts“, schreiben darf aber nur eine. Neuer Eintrag mit onlyIfNew,
+       veralteter Eintrag mit dem gelesenen ETag (onlyIfMatch). Ohne
+       getWithMetadata bzw. ETag unbedingt wie früher. */
+    const bedingung = !eintrag ? { onlyIfNew: true } : (etag ? { onlyIfMatch: etag } : null);
+    const marke = { status: 'laeuft', t: jetzt, inhalt };
+    let gesetzt = null;
+    try {
+      gesetzt = bedingung ? await s.setJSON(id, marke, bedingung) : await s.setJSON(id, marke);
+    } catch (e) { gesetzt = null; }   // Speicher gestört: lieber ausführen als blockieren
+    if (gesetzt && gesetzt.modified === false) {
+      // Jemand anderes war schneller: fertig → seine Antwort, sonst 409
+      let anderer = null;
+      try { anderer = await s.get(id, { type: 'json' }); } catch (e) { anderer = null; }
+      return ausEintrag(anderer, inhalt, Date.now()) || BESCHAEFTIGT();
+    }
     let ergebnis;
     try {
       ergebnis = await handler(event, context);
