@@ -2468,6 +2468,17 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 /* Bestellknöpfe im Prüfzustand: sehen gesperrt aus, ein Tipp zeigt den Hinweis */
 .btn.zahl-gesperrt, .ap-knopf.zahl-gesperrt, .co-ap.zahl-gesperrt { opacity: 0.5; cursor: not-allowed; }
 .btn.zahl-gesperrt { transform: none !important; box-shadow: none !important; }
+/* Fehlerbox der Online-Zahlung (zahlungFehlerBox) */
+.sumup-error-box {
+  background: rgba(224, 72, 72, 0.12); border: 1px solid rgba(224, 72, 72, 0.4); color: #ffb0b0;
+  padding: 1rem; border-radius: var(--radius-sm); font-size: 0.88rem; margin: 1rem 0; line-height: 1.5;
+}
+.sumup-error-box .seb-titel { color: var(--color-error); display: block; margin-bottom: 0.4rem; }
+.sumup-error-box .seb-text { color: var(--color-cream-dim); font-size: 0.85rem; }
+.sumup-error-box .seb-wege { margin-top: 0.8rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+.sumup-error-box .seb-wege .btn { min-height: 44px; }
+.sumup-error-box .seb-anruf { font-size: 0.82rem; color: var(--color-cream-dim); }
+.sumup-error-box .seb-anruf a { color: var(--color-orange-bright); font-weight: 600; }
 .cart-foot-sum {
   display: flex; align-items: baseline; justify-content: space-between;
   gap: 1rem;
@@ -13375,11 +13386,12 @@ async function submitOrder(e) {
   }
   if (voucherApplied) {
     try {
-      const vres = await fetch('/voucher-check', {
+      // Frist 10 s: Zeitablauf zählt wie ein Netzfehler (siehe catch)
+      const vres = await fetchMitFrist('/voucher-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: voucherApplied.code, email, phone, mode: checkoutMode, app: istInApp() }),
-      });
+      }, FRISTEN.gutschein);
       // 429 der Bremse sagt nichts über den Code: wie bei einer Netzstörung
       // weiter, die Preisberechnung auf dem Server entscheidet verbindlich.
       const vd = vres.status === 429 ? { valid: true } : await vres.json().catch(() => null);
@@ -13399,7 +13411,7 @@ async function submitOrder(e) {
           : t('promo.voucher_removed'));
         return; // Kunde sieht den neuen Gesamtpreis und bestätigt erneut
       }
-    } catch (e) { /* Bei Netzstörung: Gutschein gilt wie geprüft – Fail-open zugunsten des Kunden */ }
+    } catch (e) { /* Bei Netzstörung oder Zeitablauf: Gutschein gilt wie geprüft – Fail-open zugunsten des Kunden */ }
   }
 
   // Check promo usage – if exceeded, silently disable promo for this order
@@ -13690,35 +13702,11 @@ async function submitOrder(e) {
     } catch (err) {
       // Klare Fehleranzeige, statt still auf WhatsApp zu wechseln
       resetCheckoutSubmitLabel();
-
-      const errorBox = document.createElement('div');
-      errorBox.setAttribute('role', 'alert');   // Screenreader lesen den Fehler sofort vor
-      errorBox.style.cssText = `
-        background: rgba(224, 72, 72, 0.12);
-        border: 1px solid rgba(224, 72, 72, 0.4);
-        color: #ffb0b0;
-        padding: 1rem;
-        border-radius: var(--radius-sm);
-        font-size: 0.88rem;
-        margin: 1rem 0;
-        line-height: 1.5;
-      `;
-      errorBox.innerHTML = `
-        <strong style="color: var(--color-error); display: block; margin-bottom: 0.4rem;">Online-Zahlung aktuell nicht verfügbar</strong>
-        <div style="color: var(--color-cream-dim); font-size: 0.85rem;">${err.message}</div>
-        <div style="margin-top: 0.8rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
-          <button type="button" class="btn btn-secondary btn-sm" data-on-click="switchToCashPayment()">Stattdessen vor Ort bezahlen</button>
-          <span style="font-size: 0.82rem; color: var(--color-cream-dim);">oder ruf uns an: <a href="tel:+4915118540604" style="color: var(--color-orange-bright); font-weight: 600;">+49&nbsp;151&nbsp;18&nbsp;54&nbsp;06&nbsp;04</a></span>
-        </div>
-      `;
-      // Existierende Fehlerbox entfernen, neue einfügen. Der Knopf sitzt seit
-      // dem Umbau in der Fussleiste – dort landet auch die Box, also muss dort
-      // aufgeraeumt werden. Sonst stapeln sich die Boxen bei jedem Fehlversuch.
-      document.querySelectorAll('.sumup-error-box').forEach(e => e.remove());
-      errorBox.classList.add('sumup-error-box');
-      const anker = submitBtn || document.getElementById('cartFooter');
-      if (anker && anker.parentNode && submitBtn) anker.parentNode.insertBefore(errorBox, anker);
-      else if (anker) anker.insertBefore(errorBox, anker.firstChild);
+      // Der Rohfehler (Server-Hinweis, Netzfehler) gehört in die Konsole, nie ins HTML
+      console.error('Online-Zahlung nicht gestartet:', (err && err.roh) || err);
+      // Zeitablauf oder keine Verbindung: „zu langsam, gleich noch einmal“; sonst allgemein
+      const langsam = !!(err && (err.zeit || err.netz)) || istZeitlimit(err) || navigator.onLine === false;
+      zahlungFehlerBox(submitBtn, t(langsam ? 'co.net_timeout' : 'co.submit_error'));
 
       // Bestelldaten für Fallback-Buttons zwischenspeichern
       window.__lastOrderData = orderData;
@@ -13787,6 +13775,30 @@ function showOrderError(form, orderData) {
   `;
   if (submitBtn) submitBtn.parentNode.insertBefore(box, submitBtn);
   window.__lastOrderData = orderData;
+}
+
+/* Fehlerbox der Online-Zahlung (Befund N4). Überschrift, Text und Knöpfe
+   kommen übersetzt aus t(); text ist ein fertiger Satz (co.net_timeout oder
+   co.submit_error). Der Rohfehler steht nur in der Konsole, nie im HTML. */
+function zahlungFehlerBox(submitBtn, text) {
+  const errorBox = document.createElement('div');
+  errorBox.setAttribute('role', 'alert');   // Screenreader lesen den Fehler sofort vor
+  errorBox.innerHTML = `
+    <strong class="seb-titel">${escG(t('co.pay_unavailable'))}</strong>
+    <div class="seb-text">${escG(text)}</div>
+    <div class="seb-wege">
+      <button type="button" class="btn btn-secondary btn-sm" data-on-click="switchToCashPayment()">${escG(t('co.pay_switch_cash'))}</button>
+      <span class="seb-anruf">${escG(t('co.pay_or_call'))} <a href="tel:+4915118540604">+49&nbsp;151&nbsp;18&nbsp;54&nbsp;06&nbsp;04</a></span>
+    </div>
+  `;
+  // Existierende Fehlerbox entfernen, neue einfügen. Der Knopf sitzt seit
+  // dem Umbau in der Fussleiste – dort landet auch die Box, also muss dort
+  // aufgeraeumt werden. Sonst stapeln sich die Boxen bei jedem Fehlversuch.
+  document.querySelectorAll('.sumup-error-box').forEach(e => e.remove());
+  errorBox.classList.add('sumup-error-box');
+  const anker = submitBtn || document.getElementById('cartFooter');
+  if (anker && anker.parentNode && submitBtn) anker.parentNode.insertBefore(errorBox, anker);
+  else if (anker) anker.insertBefore(errorBox, anker.firstChild);
 }
 
 // Fallback-Helfer wenn SumUp fehlschlägt: zurück auf Barzahlung
@@ -17938,24 +17950,30 @@ function applePayZahlen(data, betrag) {
 }
 /* Apple Pay und Google Pay: Token zum Server (sumup-checkout, aktion 'applepay' oder
    'googlepay'), danach den Status klären. Unklar (Netz, SumUp noch PENDING): kurz bei
-   SumUp nachfragen, wie beim Widget. Liefert PAID, FAILED, EXPIRED, PENDING oder UNKNOWN. */
+   SumUp nachfragen, wie beim Widget. Liefert PAID, FAILED, EXPIRED, PENDING, UNKNOWN
+   oder ZEITLIMIT (Token-Aufruf ohne Antwort nach 25 s: das Geld kann schon belastet
+   sein, also Prüfzustand statt „nochmal zahlen“). */
 async function walletVerarbeiten(aktion, w, token) {
   var st = 'UNKNOWN';
   try {
-    var r = await fetch(SUMUP_ENDPOINT, {
+    var r = await fetchMitFrist(SUMUP_ENDPOINT, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ aktion: aktion, reference: w.ref, checkoutId: w.checkoutId, token: token }),
-    });
+    }, FRISTEN.wallet);
     var d = await r.json().catch(function () { return null; });
     if (d && d.status) st = String(d.status).toUpperCase();
-  } catch (e) {}
+  } catch (e) {
+    if (istZeitlimit(e)) return 'ZEITLIMIT';
+  }
   for (var i = 0; i < 3 && st !== 'PAID' && st !== 'FAILED' && st !== 'EXPIRED'; i++) {
     await new Promise(function (res) { setTimeout(res, 800); });
     try {
-      var r2 = await fetch('/.netlify/functions/sumup-status?id=' + encodeURIComponent(w.checkoutId));
+      var r2 = await fetchMitFrist('/.netlify/functions/sumup-status?id=' + encodeURIComponent(w.checkoutId), {}, FRISTEN.status);
       var d2 = await r2.json().catch(function () { return null; });
       if (r2.ok && d2 && d2.status) st = String(d2.status).toUpperCase();
-    } catch (e) {}
+    } catch (e) {
+      if (istZeitlimit(e)) break;   // keine Antwort: handlePaymentReturn prüft danach selbst
+    }
   }
   return st;
 }
@@ -17980,6 +17998,12 @@ function applePayEnde(d) {
   var w = AP_LAUF;
   AP_LAUF = null;
   if (!w) return;
+  if (w.status === 'ZEITLIMIT') {
+    // Token ohne Antwort: Das Geld kann schon belastet sein. Prüfzustand, nicht „nochmal zahlen“
+    setCheckoutHint('');
+    zahlungUnklarZeigen();
+    return;
+  }
   var offen = !!(d && d.freigegeben) && w.status !== 'FAILED' && w.status !== 'EXPIRED';
   if (w.bezahlt || (d && d.bezahlt) || offen) {
     // Bezahlt oder noch unklar: Abschluss wie nach der Rückkehr von SumUp (prüft selbst bei SumUp)
@@ -18137,6 +18161,11 @@ async function googlePayZahlen(data, betrag) {
   gncWaitOverlay(t('wait.paying'), t('wait.paying_sub'));
   var st = await walletVerarbeiten('googlepay', w, token);
   gncWaitHide();
+  if (st === 'ZEITLIMIT') {
+    // Keine Antwort: Das Geld kann schon belastet sein. Prüfzustand, nicht „nochmal zahlen“
+    zahlungUnklarZeigen();
+    return;
+  }
   if (st === 'FAILED' || st === 'EXPIRED') {
     walletVorgangVerwerfen(w);
     flashCartNotice(t('gp.failed'));
@@ -18313,10 +18342,12 @@ async function kasseWidgetPruefen(anlass) {
   for (var i = 0; i < versuche; i++) {
     if (i) await new Promise(function (r) { setTimeout(r, 700 * i); });
     try {
-      var r = await fetch('/.netlify/functions/sumup-status?id=' + encodeURIComponent(w.checkoutId));
+      var r = await fetchMitFrist('/.netlify/functions/sumup-status?id=' + encodeURIComponent(w.checkoutId), {}, FRISTEN.status);
       var d = await r.json().catch(function () { return null; });
       if (r.ok && d && d.status) st = String(d.status).toUpperCase();
-    } catch (e) {}
+    } catch (e) {
+      if (istZeitlimit(e)) break;   // keine Antwort nach 15 s: Stand bleibt UNKNOWN
+    }
     if (st === 'PAID' || st === 'FAILED' || st === 'EXPIRED') break;
   }
   w.prueft = false;
@@ -18656,11 +18687,11 @@ function stelleKasseWieder(order) {
         voucherChecking = false;
         document.querySelectorAll('.voucher-checking').forEach(el => el.remove());
       };
-      fetch('/voucher-check', {
+      fetchMitFrist('/voucher-check', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ code: order.voucherCode, email: order.email || '', phone: order.phone || '', mode: checkoutMode, app: istInApp() }),
-      })
+      }, FRISTEN.gutschein)
         .then(r => r.json())
         .then(d => {
           pruefungFertig();
