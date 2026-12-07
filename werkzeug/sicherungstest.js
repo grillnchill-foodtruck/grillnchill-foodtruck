@@ -10,6 +10,13 @@
  *   - Bleiben aktive Anmeldungen draußen?
  *   - Übersteht die Sicherung einen Speicher, der gerade nicht lesbar ist?
  *   - Werden alte Stände aufgeräumt, aber die jüngsten behalten?
+ *   - Werden die Einträge in sanften Wellen gelesen, ohne die Reihenfolge
+ *     im Archiv zu ändern?
+ *   - Sichert ein zweiter Lauf am selben Tag (Netlifys Wiederholung) nichts
+ *     doppelt und meldet nichts?
+ *   - Darf nach einem gescheiterten Lauf ein weiterer Lauf noch sichern?
+ *   - Zählt die Aufbewahrung nach Tagen (8 Tage, je Tag der neueste Stand)
+ *     und räumt doppelte Stände desselben Tages weg?
  *
  *   node werkzeug/sicherungstest.js
  * ----------------------------------------------------------------------------
@@ -22,17 +29,49 @@ const originalLoad = Module._load;
 
 const SPEICHER = {};
 const kaputt = new Set();
+const schreibfehler = new Set();      // set() wirft für diese Speicher
+const versionen = {};                 // ETag je Speicher und Schlüssel
+let laufend = 0;
+let spitze = 0;                       // höchste Zahl gleichzeitiger Lesezugriffe
+const etagVon = (name, k) => '"' + ((versionen[name] || {})[k] || 0) + '"';
+const schreibe = (name, k, v) => {
+  (SPEICHER[name] ||= {})[k] = v;
+  const ver = (versionen[name] ||= {});
+  ver[k] = (ver[k] || 0) + 1;
+  return { modified: true, etag: etagVon(name, k) };
+};
+const bedingt = (name, k, o) => {
+  const da = (SPEICHER[name] || {})[k] !== undefined;
+  if (o && o.onlyIfNew && da) return false;
+  if (o && o.onlyIfMatch && (!da || etagVon(name, k) !== o.onlyIfMatch)) return false;
+  return true;
+};
 const ablage = (name) => ({
   get: async (k, o) => {
     if (kaputt.has(name)) throw new Error('Speicher "' + name + '" nicht erreichbar');
+    laufend++; spitze = Math.max(spitze, laufend);
+    await new Promise((r) => setImmediate(r));
+    laufend--;
     const v = (SPEICHER[name] || {})[k];
     if (v === undefined) return null;
     if (o && o.type === 'arrayBuffer') return Buffer.isBuffer(v) ? v : Buffer.from(String(v));
     if (o && o.type === 'text') return typeof v === 'string' ? v : JSON.stringify(v);
     return Buffer.isBuffer(v) ? null : JSON.parse(JSON.stringify(v));
   },
-  set: async (k, v) => { (SPEICHER[name] ||= {})[k] = v; },
-  setJSON: async (k, v) => { (SPEICHER[name] ||= {})[k] = JSON.parse(JSON.stringify(v)); },
+  getWithMetadata: async (k) => {
+    const v = (SPEICHER[name] || {})[k];
+    if (v === undefined) return null;
+    return { data: JSON.parse(JSON.stringify(v)), etag: etagVon(name, k), metadata: {} };
+  },
+  set: async (k, v, o) => {
+    if (schreibfehler.has(name)) throw new Error('Speicher "' + name + '" nimmt nichts an');
+    if (!bedingt(name, k, o)) return { modified: false };
+    return schreibe(name, k, v);
+  },
+  setJSON: async (k, v, o) => {
+    if (!bedingt(name, k, o)) return { modified: false };
+    return schreibe(name, k, JSON.parse(JSON.stringify(v)));
+  },
   delete: async (k) => { delete (SPEICHER[name] || {})[k]; },
   list: async ({ prefix } = {}) => {
     if (kaputt.has(name)) throw new Error('Speicher "' + name + '" nicht erreichbar');
@@ -46,16 +85,26 @@ Module._load = function (anfrage, ...rest) {
   }
   return originalLoad.call(this, anfrage, ...rest);
 };
-global.fetch = async () => ({ ok: true, json: async () => ({}) });
+// Telegram nur mitschreiben, nie wirklich senden
+process.env.TELEGRAM_BOT_TOKEN = 'test-token';
+process.env.TELEGRAM_CHAT_ID = '1';
+const meldungen = [];
+global.fetch = async (url, o) => {
+  if (String(url).includes('api.telegram.org')) meldungen.push(JSON.parse((o && o.body) || '{}').text || '');
+  return { ok: true, json: async () => ({}) };
+};
 
 const basis = path.join(__dirname, '..', 'netlify', 'functions');
 const { sammle, baueArchiv } = require(path.join(basis, 'lib', 'sicherung.js'));
 const wochenlauf = require(path.join(basis, 'backup-weekly.js')).handler;
+const { AUFBEWAHREN, UEBERNAHME_MS } = require(path.join(basis, 'backup-weekly.js'))._intern;
 
 const gruen = (t) => '\x1b[32m' + t + '\x1b[0m';
 const rot = (t) => '\x1b[31m' + t + '\x1b[0m';
 let fehler = 0;
+let anzahlPruefungen = 0;
 const pruefe = (name, ok, detail) => {
+  anzahlPruefungen++;
   if (!ok) fehler++;
   console.log('  ' + (ok ? gruen('✅') : rot('❌')) + ' ' + name.padEnd(50) + (detail || ''));
 };
@@ -82,6 +131,7 @@ function lies(zip) {
 
 function befuelle() {
   for (const k of Object.keys(SPEICHER)) delete SPEICHER[k];
+  for (const k of Object.keys(versionen)) delete versionen[k];
   SPEICHER['invoices'] = { 'inv:GNC-2026-0001': { invoiceNo: 'GNC-2026-0001', company: 'Müller & Söhne GmbH', total: 42.8 } };
   SPEICHER['customers'] = { 'c:abc': { email: 'jörg@example.org', name: 'Jörg Öztaş', spent: 120.5, addresses: [{ street: 'Detmolder Str. 1' }] } };
   SPEICHER['vouchers'] = { 'c:GRÜN10': { code: 'GRÜN10', value: 10, uses: 3 }, 'c:GNCK7M2PQR': { code: 'GNCK7M2PQR', value: 20, uses: 0 } };
@@ -98,6 +148,7 @@ function befuelle() {
 
   console.log('1) Sammeln und Packen');
   befuelle();
+  spitze = 0;
   const daten = await sammle();
   const zip = baueArchiv(daten);
   const dateien = lies(zip);
@@ -117,6 +168,10 @@ function befuelle() {
   const bestellungen = JSON.parse(dateien['daten/orders.json']);
   pruefe('alle 300 Bestellungen enthalten', Object.keys(bestellungen).length === 300,
     Object.keys(bestellungen).length + ' Stück');
+  pruefe('Schlüssel in derselben Reihenfolge wie im Speicher',
+    JSON.stringify(Object.keys(bestellungen)) === JSON.stringify(Object.keys(SPEICHER['orders'])));
+  pruefe('gelesen in sanften Wellen (2 bis 8 gleichzeitig)', spitze > 1 && spitze <= 8,
+    'höchstens ' + spitze + ' gleichzeitig');
 
   console.log('\n3) Was draußen bleiben muss');
   pruefe('aktive Anmeldungen NICHT im Archiv', !dateien['daten/sitzungen.json']);
@@ -161,7 +216,106 @@ function befuelle() {
     archive.length + ' Archive / ' + koepfe.length + ' Köpfe');
   pruefe('der neue Stand ist dabei', koepfe.some((k) => k.slice(5) === ergebnis.stand));
 
+  const backups = () => SPEICHER['backups'] || {};
+  const schluessel = (praefix) => Object.keys(backups()).filter((k) => k.startsWith(praefix)).sort();
+  const heute = new Date().toISOString().slice(0, 10);
+  const tagVor = (n) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
+
+  console.log('\n7) Zweiter Lauf am selben Tag (Netlifys Wiederholung)');
+  const vorher = schluessel('bak:').length;
+  meldungen.length = 0;
+  const zweiter = await wochenlauf();
+  const zweitesErgebnis = JSON.parse(zweiter.body);
+  pruefe('endet mit Erfolg', zweiter.statusCode === 200 && zweitesErgebnis.ok === true,
+    'Status ' + zweiter.statusCode + ', ' + (zweitesErgebnis.grund || '—'));
+  pruefe('meldet „übersprungen“', zweitesErgebnis.uebersprungen === true);
+  pruefe('legt kein weiteres Archiv an', schluessel('bak:').length === vorher,
+    schluessel('bak:').length + ' Archive (vorher ' + vorher + ')');
+  pruefe('schickt keine Telegram-Meldung', meldungen.length === 0, meldungen.length + ' Meldungen');
+  pruefe('Marke des Tages steht auf „fertig“', (backups()['lauf:' + heute] || {}).status === 'fertig');
+
+  console.log('\n8) Erster Lauf scheitert, ein weiterer darf sichern');
+  befuelle();
+  SPEICHER['backups'] = {};
+  meldungen.length = 0;
+  schreibfehler.add('backups');
+  const kaputterLauf = await wochenlauf();
+  schreibfehler.clear();
+  const kaputtErgebnis = JSON.parse(kaputterLauf.body);
+  pruefe('gescheiterter Lauf antwortet mit 500', kaputterLauf.statusCode === 500 && kaputtErgebnis.ok === false,
+    String(kaputtErgebnis.error).slice(0, 40));
+  pruefe('Fehler wird per Telegram gemeldet', meldungen.some((m) => m.includes('FEHLGESCHLAGEN')));
+  pruefe('Marke des Tages ist wieder frei', !backups()['lauf:' + heute]);
+  pruefe('kein halbes Archiv liegt herum', schluessel('bak:').length === 0 && schluessel('kopf:').length === 0);
+  meldungen.length = 0;
+  const neuerLauf = await wochenlauf();
+  const neuErgebnis = JSON.parse(neuerLauf.body);
+  pruefe('nächster Lauf am selben Tag sichert', neuerLauf.statusCode === 200 && neuErgebnis.ok === true
+    && !neuErgebnis.uebersprungen && !!backups()['bak:' + neuErgebnis.stand], String(neuErgebnis.stand));
+  pruefe('und meldet die Sicherung', meldungen.length === 1 && meldungen[0].includes('Datensicherung erstellt'));
+
+  console.log('\n9) Marke eines abgebrochenen Laufs');
+  SPEICHER['backups'] = { ['lauf:' + heute]: { status: 'laeuft', seit: new Date(Date.now() - 60000).toISOString() } };
+  const frisch = JSON.parse((await wochenlauf()).body);
+  pruefe('läuft ein anderer Lauf noch, wird gewartet', frisch.uebersprungen === true && frisch.grund === 'laeuft'
+    && schluessel('bak:').length === 0, frisch.grund);
+  SPEICHER['backups']['lauf:' + heute].seit = new Date(Date.now() - UEBERNAHME_MS - 60000).toISOString();
+  const uebernahme = JSON.parse((await wochenlauf()).body);
+  pruefe('nach ' + (UEBERNAHME_MS / 60000) + ' Minuten wird die Marke übernommen',
+    uebernahme.ok === true && !uebernahme.uebersprungen && schluessel('bak:').length === 1);
+  pruefe('danach steht sie auf „fertig“', (backups()['lauf:' + heute] || {}).status === 'fertig');
+
+  console.log('\n10) Aufräumen nach Tagen');
+  befuelle();
+  SPEICHER['backups'] = {};
+  meldungen.length = 0;
+  // Wie im Live-Speicher: an den letzten Montagen zwei bis drei Stände im
+  // Abstand von 15 Sekunden, davor je einer. Zehn Wochen, dazu kommt heute.
+  const zeiten = { 1: ['03:15:33.502', '03:15:49.192', '03:16:05.276'],
+    2: ['03:15:30.719', '03:15:46.062', '03:16:01.982'], 3: ['03:15:43.111', '03:15:58.796'] };
+  const vorgelegt = [];
+  for (let w = 1; w <= 10; w++) {
+    for (const z of zeiten[w] || ['03:15:40.000']) {
+      const st = tagVor(7 * w) + 'T' + z + 'Z';
+      vorgelegt.push(st);
+      SPEICHER['backups']['kopf:' + st] = { stand: st, bytes: 10 };
+      SPEICHER['backups']['bak:' + st] = Buffer.from('alt');
+    }
+  }
+  const waise = tagVor(100) + 'T03:15:00.000Z';
+  SPEICHER['backups']['bak:' + waise] = Buffer.from('ohne Kopf');
+  SPEICHER['backups']['lauf:' + tagVor(7)] = { status: 'fertig' };
+  SPEICHER['backups']['lauf:' + tagVor(14)] = { status: 'laeuft', seit: tagVor(14) + 'T03:15:30.719Z' };
+  SPEICHER['backups']['lauf:' + tagVor(3)] = { status: 'laeuft', seit: tagVor(3) + 'T03:15:00.000Z' };
+  const aufraeumLauf = JSON.parse((await wochenlauf()).body);
+  const staende = schluessel('kopf:').map((k) => k.slice(5));
+  const tage = new Set(staende.map((st) => st.slice(0, 10)));
+  pruefe('Lauf meldet Erfolg', aufraeumLauf.ok === true && !aufraeumLauf.uebersprungen,
+    aufraeumLauf.entfernt + ' entfernt');
+  pruefe(AUFBEWAHREN + ' verschiedene Tage bleiben, je einer', staende.length === AUFBEWAHREN && tage.size === AUFBEWAHREN,
+    staende.length + ' Stände an ' + tage.size + ' Tagen');
+  pruefe('heute und die 7 jüngsten Wochen sind dabei',
+    tage.has(heute) && [1, 2, 3, 4, 5, 6, 7].every((w) => tage.has(tagVor(7 * w))));
+  const neuesteJeTag = (tag) => vorgelegt.filter((st) => st.startsWith(tag)).sort().pop();
+  pruefe('je Tag bleibt der neueste Stand', [1, 2, 3].every((w) => staende.includes(neuesteJeTag(tagVor(7 * w)))),
+    neuesteJeTag(tagVor(7)).slice(11));
+  pruefe('doppelte Stände desselben Tages sind weg',
+    vorgelegt.filter((st) => !staende.includes(st) && st.slice(0, 10) >= tagVor(49)).length === 5);
+  pruefe('Wochen 8 bis 10 sind weg', ![8, 9, 10].some((w) => tage.has(tagVor(7 * w))));
+  pruefe('zu jedem Kopf ein Archiv, keine Waisen', JSON.stringify(schluessel('bak:').map((k) => k.slice(4)))
+    === JSON.stringify(staende), schluessel('bak:').length + ' Archive');
+  pruefe('Zählung stimmt (8 Stände + 1 Waise)', aufraeumLauf.entfernt === 9, String(aufraeumLauf.entfernt));
+  pruefe('alte Marken weg, nur die von heute bleibt',
+    JSON.stringify(schluessel('lauf:')) === JSON.stringify(['lauf:' + heute]));
+  pruefe('abgebrochener Lauf ohne Stand wird gemeldet', meldungen.length === 1
+    && meldungen[0].includes('nicht beendet') && meldungen[0].includes(tagVor(3))
+    && !meldungen[0].includes(tagVor(14)), (meldungen[0] || '').split('\n').pop());
+  const nochmal = JSON.parse((await wochenlauf()).body);
+  pruefe('ein weiterer Lauf ändert nichts mehr', nochmal.uebersprungen === true
+    && schluessel('kopf:').length === AUFBEWAHREN);
+
   console.log('\n' + '─'.repeat(74));
+  console.log((anzahlPruefungen - fehler) + ' von ' + anzahlPruefungen + ' grün');
   console.log(fehler === 0
     ? gruen('ERGEBNIS: ✅ Sicherung vollständig, wiederherstellbar, ohne Zugangsmittel.')
     : rot('ERGEBNIS: ❌ ' + fehler + ' Prüfung(en) fehlgeschlagen.'));

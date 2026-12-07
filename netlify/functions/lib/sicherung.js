@@ -64,25 +64,43 @@ function store(name) {
   return getStore(opts);
 }
 
+/* So viele Einträge eines Speichers werden gleichzeitig gelesen. Einzeln
+   nacheinander brauchten rund 840 Einträge vermutlich etwa 15 Sekunden (so
+   weit lagen die doppelten Läufe auseinander, siehe backup-weekly.js), und
+   eine geplante Function darf höchstens 30 Sekunden laufen. In Wellen zu 8
+   geht es um ein Vielfaches schneller, und die Last bleibt sanft. */
+const WELLE = 8;
+
+/** Einen Eintrag lesen; ok:false heißt, er steht als __fehler im Archiv. */
+async function liesEintrag(s, key) {
+  try {
+    const wert = await s.get(key, { type: 'json' });
+    // Nicht-JSON-Einträge als Text sichern statt sie zu verlieren
+    return { ok: true, wert: wert !== null ? wert : await s.get(key, { type: 'text' }) };
+  } catch (e) {
+    return { ok: false, wert: { __fehler: 'nicht lesbar: ' + (e && e.message) } };
+  }
+}
+
 /**
  * Einen Speicher vollständig auslesen.
- * Ein Fehler bei EINEM Speicher darf die ganze Sicherung nicht verhindern –
+ * Ein Fehler bei EINEM Speicher darf die ganze Sicherung nicht verhindern;
  * dann fehlt eben dieser Teil, und das steht so im Bericht.
+ * Die Schlüssel landen in derselben Reihenfolge im Archiv wie in der Liste,
+ * auch wenn eine Welle parallel gelesen wird.
  */
 async function liesSpeicher(name) {
   const inhalt = {};
   let anzahl = 0;
   const s = store(name);
   const { blobs } = await s.list();
-  for (const b of blobs) {
-    try {
-      const wert = await s.get(b.key, { type: 'json' });
-      // Nicht-JSON-Einträge als Text sichern statt sie zu verlieren
-      inhalt[b.key] = wert !== null ? wert : await s.get(b.key, { type: 'text' });
-      anzahl++;
-    } catch (e) {
-      inhalt[b.key] = { __fehler: 'nicht lesbar: ' + (e && e.message) };
-    }
+  for (let i = 0; i < blobs.length; i += WELLE) {
+    const welle = blobs.slice(i, i + WELLE);
+    const werte = await Promise.all(welle.map((b) => liesEintrag(s, b.key)));
+    welle.forEach((b, j) => {
+      inhalt[b.key] = werte[j].wert;
+      if (werte[j].ok) anzahl++;
+    });
   }
   return { inhalt, anzahl };
 }
