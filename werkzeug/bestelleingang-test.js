@@ -31,10 +31,11 @@ const F = path.join(__dirname, '..', 'netlify', 'functions');
 /* ---- Speicher ------------------------------------------------------------- */
 const daten = new Map();
 let lesefehler = null;   // 'store|key': genau dieser Lesezugriff scheitert
+let schreibfehler = null;   // 'store|key': genau dieser Schreibzugriff scheitert
 const ablage = (name) => ({
   async get(k, o) { if (lesefehler === name + '|' + k) throw new Error('Speicher gestört'); const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
   async getWithMetadata(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : { data: o && o.type === 'json' ? JSON.parse(v) : v, etag: '"e"', metadata: {} }; },
-  async setJSON(k, v, o) { const id = name + '|' + k; if (o && o.onlyIfNew && daten.has(id)) return { modified: false }; daten.set(id, JSON.stringify(v)); return { modified: true, etag: '"e"' }; },
+  async setJSON(k, v, o) { const id = name + '|' + k; if (schreibfehler === id) throw new Error('Speicher gestört'); if (o && o.onlyIfNew && daten.has(id)) return { modified: false }; daten.set(id, JSON.stringify(v)); return { modified: true, etag: '"e"' }; },
   async set(k, v, o) { const id = name + '|' + k; if (o && o.onlyIfNew && daten.has(id)) return { modified: false }; daten.set(id, String(v)); return { modified: true }; },
   async delete(k) { daten.delete(name + '|' + k); },
   async list({ prefix } = {}) { return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).map((k) => ({ key: k.slice(name.length + 1) })) }; },
@@ -55,7 +56,7 @@ Object.assign(process.env, {
   BREVO_API_KEY: 'test-nicht-echt', BREVO_SENDER_EMAIL: 'test@example.org',
   OWNER_EMAIL: 'inhaber@example.org', STATUS_UPDATE_SECRET: 'test-status-geheim',
   INTERNAL_HOOK_SECRET: 'test-intern-geheim',
-  SUMUP_API_KEY: 'sup_sk_test_erfunden',
+  SUMUP_API_KEY: 'sup_sk_test_erfunden', SUMUP_MERCHANT_CODE: 'MERFUNDEN1',
   TELEGRAM_BOT_TOKEN: 'test-bot', TELEGRAM_CHAT_ID: '42',
   TEST_ORDER_CODE: TESTCODE,
   SITE_URL: 'https://example.org', URL: 'https://example.org',
@@ -68,10 +69,18 @@ delete process.env.LOYALTY_TRUST_CASH;
 const netz = [];
 const SUMUP = new Map();   // checkoutId -> { status, ref } | 'netzfehler' | 'haengt' | { http }
 const sumupAufrufe = [];
+let telegramStoerung = null;   // null | 'wirft' | 'haengt'
 global.fetch = async (url, opts) => {
   const u = String(url);
   const body = (opts && opts.body) || '';
   netz.push({ url: u, body });
+  if (u.includes('api.telegram.org') && telegramStoerung === 'wirft') throw new TypeError('fetch failed');
+  if (u.includes('api.telegram.org') && telegramStoerung === 'haengt') return new Promise(() => {});
+  // Kasse anlegen (sumup-checkout.js)
+  if (u === 'https://api.sumup.com/v0.1/checkouts' && opts && opts.method === 'POST') {
+    const b = JSON.parse(body);
+    return { ok: true, status: 200, json: async () => ({ id: 'ck-' + b.checkout_reference, hosted_checkout_url: 'https://pay.example.org/' + b.checkout_reference }), text: async () => '' };
+  }
   if (u.startsWith('https://api.sumup.com/v0.1/checkouts/')) {
     sumupAufrufe.push({ url: u, opts: opts || {} });
     const id = decodeURIComponent(u.split('/checkouts/')[1] || '');
@@ -100,6 +109,7 @@ const alles = () => brevo().map((m) => m.subject + '\n' + m.htmlContent).join('\
 console.error = () => {}; console.warn = () => {};
 
 const mail = require(F + '/send-email.js');
+const kasseFn = require(F + '/sumup-checkout.js');
 const { internHeader } = require(F + '/lib/bremse.js');
 const SK = require(path.join(__dirname, '..', 'speisekarte.js'));
 
@@ -400,6 +410,67 @@ const kasse = (ref, order, extra) => lege('orders', 'o:' + ref, Object.assign({
   const refBar = neueRef();
   r = await post({ type: 'order_confirmation', order: bestellung(refBar, 23) });
   ok('Barzahlung von außen: 200, zwei Mails, keine SumUp-Abfrage', r.s === 200 && brevo().length === 2 && sumupAufrufe.length === 0, r.raw);
+
+  /* =============== I2: Kasse ohne Bestelldatensatz ===================== */
+  console.log('\n[I2 Kasse ohne Bestelldatensatz]');
+  const kasseAnlegen = async (anfrage) => {
+    const rr = await kasseFn.handler({ httpMethod: 'POST', headers: { 'x-nf-client-connection-ip': '10.11.' + Math.floor(ipZ / 250) + '.' + (ipZ++ % 250) }, body: JSON.stringify(anfrage) });
+    let d = {}; try { d = JSON.parse(rr.body); } catch (e) {}
+    return { s: rr.statusCode, d, raw: rr.body };
+  };
+  const alarme = () => telegramme().filter((t) => t.includes('ohne Bestelldatensatz'));
+  const kAnfrage = (ref, nr, extra) => Object.assign({
+    reference: ref, amount: W1, description: 'Test', order: bestellung(ref, nr, { payment: 'sumup' }),
+  }, extra || {});
+
+  // 13a. Normalfall: Datensatz geschrieben, kein Alarm
+  netz.length = 0;
+  const ref13 = neueRef();
+  let k = await kasseAnlegen(kAnfrage(ref13, 40));
+  ok('13a. Kasse mit Bestellung: 200, Datensatz pending, kein Alarm',
+    k.s === 200 && k.d.id === 'ck-' + ref13 && lies('orders', 'o:' + ref13) && lies('orders', 'o:' + ref13).status === 'pending' && alarme().length === 0, k.raw);
+
+  // 13b. Schreiben scheitert: Kasse antwortet wie sonst, Alarm im Telegram
+  netz.length = 0;
+  const ref13b = neueRef();
+  schreibfehler = 'orders|o:' + ref13b;
+  k = await kasseAnlegen(kAnfrage(ref13b, 41));
+  schreibfehler = null;
+  ok('13b. Speicher wirft beim Schreiben: 200 mit id und Zahlungs-URL wie sonst',
+    k.s === 200 && k.d.id === 'ck-' + ref13b && k.d.hosted_checkout_url === 'https://pay.example.org/' + ref13b && k.d.reference === ref13b && lies('orders', 'o:' + ref13b) === null, k.raw);
+  ok('13b. … genau ein Alarm mit Referenz, Hinweis aufs SumUp-Konto, ohne Gedankenstrich',
+    alarme().length === 1 && alarme()[0].includes(ref13b) && alarme()[0].includes('Wird sie bezahlt, kommt keine Bestellung an') && alarme()[0].includes('Im SumUp-Konto prüfen') && !/[–—]/.test(alarme()[0]),
+    JSON.stringify(alarme()));
+
+  // 13c. Bestellung zu groß: Datensatz übersprungen, Alarm
+  netz.length = 0;
+  const ref13c = neueRef();
+  const gross = bestellung(ref13c, 42, { payment: 'sumup', items: Array.from({ length: 25 }, (_, i) => ({ name: 'Langer Name ' + i + ' ' + 'x'.repeat(3000), qty: 1, total: 1 })) });
+  k = await kasseAnlegen(Object.assign(kAnfrage(ref13c, 42), { order: gross }));
+  ok('13c. Bestellung über 60.000 Zeichen: 200, kein Datensatz, ein Alarm',
+    k.s === 200 && k.d.id === 'ck-' + ref13c && lies('orders', 'o:' + ref13c) === null && alarme().length === 1 && alarme()[0].includes(ref13c), k.raw.slice(0, 200));
+
+  // 13d. Ohne Bestellung (nur Betrag): Alarm
+  netz.length = 0;
+  const ref13d = neueRef();
+  k = await kasseAnlegen({ reference: ref13d, amount: 12.5, description: 'Test' });
+  ok('13d. Kasse ohne order: 200, ein Alarm', k.s === 200 && k.d.id === 'ck-' + ref13d && alarme().length === 1 && alarme()[0].includes(ref13d), k.raw);
+
+  // 13e. Telegram wirft oder hängt: Kasse antwortet trotzdem, ohne lange zu warten
+  netz.length = 0;
+  const ref13e = neueRef();
+  schreibfehler = 'orders|o:' + ref13e; telegramStoerung = 'wirft';
+  k = await kasseAnlegen(kAnfrage(ref13e, 43));
+  schreibfehler = null; telegramStoerung = null;
+  ok('13e. Telegram wirft: Kasse 200 mit id', k.s === 200 && k.d.id === 'ck-' + ref13e, k.raw);
+  netz.length = 0;
+  const ref13f = neueRef();
+  schreibfehler = 'orders|o:' + ref13f; telegramStoerung = 'haengt';
+  const start13f = Date.now();
+  k = await kasseAnlegen(kAnfrage(ref13f, 44));
+  const dauer13f = Date.now() - start13f;
+  schreibfehler = null; telegramStoerung = null;
+  ok('13f. Telegram hängt: Kasse 200 mit id nach höchstens 2,5 s', k.s === 200 && k.d.id === 'ck-' + ref13f && dauer13f < 2500, k.raw + ' (' + dauer13f + ' ms)');
 
   console.log('\n' + (n - fehler) + ' von ' + n + ' grün');
   process.exit(fehler ? 1 : 0);

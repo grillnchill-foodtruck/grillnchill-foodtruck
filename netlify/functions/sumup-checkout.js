@@ -51,6 +51,7 @@ const SUMUP_API_BASE = 'https://api.sumup.com/v0.1';
 const { getStore } = require('@netlify/blobs');
 const { pruefeUndKorrigiere } = require('./lib/preisberechnung');
 const { schutz, saeubern, grenzen } = require('./lib/bremse');
+const { telegram } = require('./lib/telegram');
 function ordersStore() {
   const opts = { name: 'orders', consistency: 'strong' };
   if (process.env.NETLIFY_BLOBS_SITE_ID && process.env.NETLIFY_BLOBS_TOKEN) {
@@ -294,7 +295,11 @@ const kasseHandler = async (event) => {
       });
     }
 
-    // Bestellung als "pending" archivieren (best effort – Zahlung geht immer vor)
+    // Bestellung als "pending" archivieren (best effort – Zahlung geht immer vor).
+    // Ohne diesen Datensatz bekommt eine bezahlte Bestellung nie eine
+    // Bestätigung (send-email.js verlangt ihn). Fehlt er, geht ein Alarm an
+    // Kubi; die Kasse antwortet trotzdem wie sonst.
+    let ohneDatensatz = 'keine Bestelldaten';
     try {
       if (input.order && typeof input.order === 'object') {
         const raw = JSON.stringify(input.order);
@@ -310,9 +315,16 @@ const kasseHandler = async (event) => {
             quelle: 'online',   // Abholnummer vergibt erst send-email nach der Zahlung
             order,
           });
+          ohneDatensatz = null;
+        } else {
+          ohneDatensatz = 'Bestelldaten zu groß';
         }
       }
-    } catch (e) {}
+    } catch (e) {
+      ohneDatensatz = 'Speicherfehler';
+      console.error('Kassen-Datensatz:', e && e.message);
+    }
+    if (ohneDatensatz) await kassenAlarm(reference, ohneDatensatz);
 
     // Ersetzt dieser Checkout einen vorherigen, nicht bezahlten Versuch?
     // (Kunde ist aus dem SumUp-Fenster zurück und bestellt neu.)
@@ -427,6 +439,23 @@ async function walletVerarbeiten(event, input, apiKey, art) {
     console.error((apple ? 'Apple Pay' : 'Google Pay') + ' bei SumUp:', x.message);
     return json(502, { error: 'sumup_put', status: 'UNKNOWN' });
   }
+}
+
+/* Telegram-Alarm, wenn der Kassen-Datensatz fehlt. Wartet höchstens 1,5 s,
+   damit der Checkout nicht hängt (Netlify friert die Funktion nach der
+   Antwort ein, ganz ohne Warten käme die Nachricht oft nicht an).
+   lib/telegram.js wirft nie; zur Sicherheit trotzdem in try/catch. */
+async function kassenAlarm(reference, grund) {
+  let uhr = null;
+  try {
+    const text = '⚠️ Kasse ' + reference + ' ohne Bestelldatensatz angelegt (' + grund + '). '
+      + 'Wird sie bezahlt, kommt keine Bestellung an. Im SumUp-Konto prüfen.';
+    await Promise.race([
+      telegram(text),
+      new Promise((fertig) => { uhr = setTimeout(fertig, 1500); }),
+    ]);
+  } catch (e) { /* Alarm darf den Checkout nie blockieren */ }
+  clearTimeout(uhr);
 }
 
 // HTML-escape helper für die Status-Seite
