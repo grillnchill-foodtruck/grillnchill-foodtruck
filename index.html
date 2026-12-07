@@ -16748,6 +16748,21 @@ var ovHist = { gepusht: false, ignorieren: 0 };
 function escapeSenden() {
   try { (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); } catch (e) {}
 }
+/* Läuft gerade eine Zahlung? (Befund Z1) Widget läuft oder prüft, Bestellung
+   wird angelegt (checkoutBusy) oder die Statusprüfung zeigt ihre Warte-Ebene.
+   Ein offenes Widget, in dem nichts läuft, zählt nicht: Zurück wie bisher. */
+function zahlungLaeuftJetzt() {
+  if (zahlungPrueftSichtbar > 0) return true;
+  if (KASSE_W) return !!(KASSE_W.laeuft || KASSE_W.prueft);
+  return !!checkoutBusy;
+}
+// Hinweis „Die Zahlung läuft“: im Widget, sonst unter dem Bestellknopf, sonst als Toast
+function zahlungLaeuftHinweis() {
+  var text = t('pay.w_running');
+  if (KASSE_W && document.getElementById('kwHinweis')) { kasseWidgetHinweis(text); return; }
+  if (document.getElementById('coWaitHint')) { setCheckoutHint(text); return; }
+  if (typeof showToast === 'function') showToast(text);
+}
 function gncOverlayZurueck() {
   const sel = (s) => document.querySelector(s);
   const flex = (id) => { const el = document.getElementById(id); return !!(el && el.style.display === 'flex'); };
@@ -16759,6 +16774,9 @@ function gncOverlayZurueck() {
   if (flex('groupOverlay')) { closeGroupOverlay(); return; }
   if (flex('accountOverlay')) { closeAccountOverlay(); return; }
   if (sel('#cartOverlay.open')) {
+    /* Zahlung läuft (Befund Z1): Schritt nicht wechseln, Fenster bleibt offen.
+       Der popstate-Handler legt den Verlaufseintrag danach neu an (ovHistSync). */
+    if (zahlungLaeuftJetzt()) { zahlungLaeuftHinweis(); return; }
     if (CART_STEP_ORDER.indexOf(checkoutStep) > 0) cartGoBack(); else closeCart();
     return;
   }
