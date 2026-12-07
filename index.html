@@ -19042,6 +19042,10 @@ function handlePaymentReturn(o) {
 }
 
 async function zahlungRueckkehrPruefen(o) {
+  // Hintergrund-Prüfung nur im Prüfzustand. Sonst könnte ein leiser Aufruf
+  // (z. B. aus einem storage-Ereignis) den Vorgang eines anderen Tabs, der
+  // gerade bei SumUp bezahlt wird, als Rückzieher stornieren.
+  if (o.leise && !ZAHLUNG_PRUEFUNG) return;
   const params = new URLSearchParams(window.location.search);
   let status = params.get('payment');
   const vonUrl = !!status;

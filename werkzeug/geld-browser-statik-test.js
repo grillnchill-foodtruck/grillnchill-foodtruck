@@ -538,6 +538,11 @@ function zeitlimitFehler() { const e = new Error('Zeitlimit'); e.name = 'Zeitlim
     ok('D27 anderer Tab mit neuem Vorgang: Prüfzustand endet, keine Abfrage, kein Storno',
       !w7.ctx.__sperre() && w7.anfragen.length === vorTab && JSON.parse(w7.ls.getItem('gnc_pending_v1')).reference === 'GNC-NEU'
       && w7.uhr.intervalle().length === 0, { sperre: w7.ctx.__sperre(), n: w7.anfragen.length - vorTab });
+    // Leiser Aufruf ohne Prüfzustand (z. B. künftig aus einem storage-Ereignis): nichts tun
+    const w8 = rueckkehrWelt({ suche: '', speicher: { gnc_pending_v1: P('GNC-D28') }, netz: () => Promise.resolve(antwort(200, { status: 'PENDING' })) });
+    await w8.ctx.handlePaymentReturn({ leise: true });
+    await ruhe();
+    ok('D28 leise ohne Prüfzustand: keine Sperre, keine Abfrage, kein Storno', !w8.ctx.__sperre() && w8.anfragen.length === 0);
   }
   {
     const hpr = funktion(HTML, 'zahlungRueckkehrPruefen') || '';
