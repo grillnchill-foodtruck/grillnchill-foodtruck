@@ -12357,7 +12357,7 @@ function renderCart() {
       }
 
       itemsHtml += `
-        <div class="cart-swipe" data-swipekey="${key}">
+        <div class="cart-swipe" data-swipekey="${escG(key)}">
         <div class="cart-swipe-action" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16"/><path d="M9.5 7V5.2c0-.7.5-1.2 1.2-1.2h2.6c.7 0 1.2.5 1.2 1.2V7"/><path d="M6.5 7l.9 12.1c.05.7.6 1.2 1.3 1.2h6.6c.7 0 1.25-.5 1.3-1.2L17.5 7"/><path d="M10.5 11v5.5M13.5 11v5.5"/></svg>
         </div>
@@ -12366,11 +12366,11 @@ function renderCart() {
           <div class="cart-item-info">
             <div class="cart-item-name">${displayName}</div>
             ${variantDetail}
-            <div class="cart-item-price">${formatPrice(unitPrice * entry.qty)}${entry.qty > 1 ? `<span class="calc">${entry.qty} × ${formatPrice(unitPrice)}</span>` : ''}</div>
+            <div class="cart-item-price">${formatPrice(unitPrice * entry.qty)}${entry.qty > 1 ? `<span class="calc">${Number(entry.qty)} × ${formatPrice(unitPrice)}</span>` : ''}</div>
             <div class="cart-item-controls">
               <div class="cart-item-qty">
                 <button data-on-click="updateQty('${key}', -1)" aria-label="${t('a11y.less')}">−</button>
-                <span>${entry.qty}</span>
+                <span>${Number(entry.qty)}</span>
                 <button data-on-click="updateQty('${key}', 1)" aria-label="${t('a11y.more')}">+</button>
               </div>
               ${(entry.isMenu || entry.dip) ? `<button class="cart-item-edit" data-on-click="editCartItem('${key}')">${t('cart.edit')}</button>` : ''}
@@ -14978,6 +14978,12 @@ function grpFehler(text) {
   el.hidden = !text;
 }
 
+/* Gruppen-Beiträge kommen von Fremden (Gruppenlink). Schlüssel landen später in
+   Attributen und Aufrufen (data-swipekey, updateQty('…')), wo escG nicht
+   schützt, deshalb nur das Muster der echten Warenkorb-Schlüssel durchlassen.
+   Gleiches Muster wie netlify/functions/group-order.js. */
+function grpSchluesselOk(key) { return typeof key === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(key); }
+function grpMengeOk(q) { return typeof q === 'number' && Number.isInteger(q) && q >= 1 && q <= 20; }
 function groupLink(id) { return location.origin + '/?g=' + id; }
 /* Zeilen einer Gruppen-Auswahl. deutsch=true fuer den Server (Kubis Notiz beim
    Uebernehmen), sonst in der Sprache des Betrachters (Anzeige beim Gastgeber). */
@@ -14998,7 +15004,7 @@ function grpZeilen(entries, deutsch) {
       nm = nameVon(item) + (entry.double ? ' (Double Patty)' : '');
       if (entry.dip) nm += ' [' + dipN(entry.dip) + ']';
     }
-    return { name: nm, qty: entry.qty };
+    return { name: nm, qty: Math.max(1, Math.min(20, parseInt(entry.qty, 10) || 1)) };
   }).filter(Boolean);
 }
 /* Maskierung für eingesetzte Werte. Anführungszeichen MÜSSEN mit: escG steht
@@ -15124,7 +15130,7 @@ async function renderGroupHost(preloaded, refresh) {
   const rows = (g.contributions || []).map(c =>
     `<div style="padding:0.55rem 0;border-bottom:1px solid var(--color-border);">
        <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.9rem;"><span>${escG(c.person)}</span><span style="color:var(--color-orange-bright);">${formatPrice(c.total || 0)}</span></div>
-       <div style="color:var(--color-text-muted);font-size:0.78rem;">${((c.entries && grpZeilen(c.entries, false).length) ? grpZeilen(c.entries, false) : c.lines).map(l => l.qty + '× ' + escG(l.name)).join(' · ')}</div>
+       <div style="color:var(--color-text-muted);font-size:0.78rem;">${((c.entries && grpZeilen(c.entries, false).length) ? grpZeilen(c.entries, false) : c.lines).map(l => Number(l.qty) + '× ' + escG(l.name)).join(' · ')}</div>
      </div>`).join('');
   document.getElementById('groupBody').innerHTML = `
     ${grpFirmaBannerHtml(g.firmenMittag)}
@@ -15236,15 +15242,17 @@ async function importGroup(btn) {
       // Beiträge in den eigenen Warenkorb mergen – Preise rechnet der Warenkorb neu
       g.contributions.forEach(c => {
         Object.entries(c.entries || {}).forEach(([key, entry]) => {
-          if (!entry || !entry.menuId) return;
-          if (cart[key]) cart[key].qty += (entry.qty || 1);
+          // ältere, schon gespeicherte Beiträge können schmutzige Werte enthalten
+          if (!entry || !entry.menuId || !grpSchluesselOk(key) || !grpMengeOk(entry.qty)) return;
+          if (!MENU.find(m => m.id === entry.menuId)) return;
+          if (cart[key]) cart[key].qty += entry.qty;
           else cart[key] = { ...entry };
         });
       });
       saveCart();
       // Pro-Person-Aufschlüsselung für Küche & Mails
       groupOrderNote = '— ' + t('grp.note_head').replace('{host}', g.host) + ' —\n'
-        + g.contributions.map(c => c.person + ': ' + c.lines.map(l => l.qty + '× ' + l.name).join(', ')).join('\n');
+        + g.contributions.map(c => c.person + ': ' + c.lines.map(l => Number(l.qty) + '× ' + l.name).join(', ')).join('\n');
       if (groupOrderNote.length > 1200) groupOrderNote = groupOrderNote.slice(0, 1197) + '…';
       // Gruppe schließen (keine weiteren Beiträge)
       groupApi({ action: 'close', id: groupHost.id, hostKey: groupHost.hostKey }).catch(() => {});

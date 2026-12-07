@@ -20,7 +20,9 @@
  *   Mehrere Anweisungen mit ; trennen.
  *
  * Warum so eng: Wer HTML einschleust, kann damit höchstens eine vorhandene
- * Funktion der Seite per Klick auslösen. Eigener Code läuft nicht, eingebaute
+ * Funktion der Seite per Klick, Eingabe oder Tastendruck auslösen. Ein Ereignis
+ * ohne Zutun der Person (etwa 'error' bei einem Bild, das nicht lädt) ist
+ * bewusst nicht dabei. Eigener Code läuft nicht, eingebaute
  * Funktionen wie eval, open oder fetch sind gesperrt, und nichts lässt sich
  * auslesen.
  *
@@ -31,7 +33,7 @@
 (function () {
   'use strict';
 
-  var ARTEN = ['click', 'input', 'change', 'submit', 'keydown', 'error'];
+  var ARTEN = ['click', 'input', 'change', 'submit', 'keydown'];
   var AUSWAHL = ARTEN.map(function (a) { return '[data-on-' + a + ']'; }).join(',');
 
   /* ---- Zerlegen ------------------------------------------------------------ */

@@ -64,6 +64,41 @@ function randomId(n) {
 const cleanId = (x) => String(x || '').toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 8);
 const cleanText = (x, n) => String(x || '').replace(/[<>]/g, '').trim().slice(0, n);
 
+/* Warenkorb-Ausschnitt eines Beitrags prüfen. Echte Schlüssel der Seite sind
+   Artikel-IDs aus Kleinbuchstaben, Ziffern und Bindestrichen, verbunden mit
+   Unterstrichen: "classic", "classic__double", "classic__menu__pommes__fritz-kola__dip-mayo",
+   "pommes__dip-dip-mayo". Anführungszeichen, Klammern, Leerzeichen und spitze
+   Klammern kommen nie vor. Der Gastgeber setzt Schlüssel später in Attribute
+   und Aufrufe ein, deshalb kommt nur durch, was dem Muster entspricht. */
+const KEY_RE = /^[A-Za-z0-9_-]{1,120}$/;
+const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+const MAX_ENTRIES = 40;
+
+function cleanEntries(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const key of Object.keys(raw).slice(0, MAX_ENTRIES)) {
+    const e = raw[key];
+    if (!KEY_RE.test(key) || !e || typeof e !== 'object') continue;
+    if (typeof e.menuId !== 'string' || !ID_RE.test(e.menuId)) continue;
+    const c = {
+      menuId: e.menuId,
+      qty: Math.max(1, Math.min(20, parseInt(e.qty, 10) || 1)),
+      double: e.double === true,
+    };
+    let gut = true;
+    // optionale ID-Felder: fehlen ist in Ordnung, vorhanden muss dem Muster entsprechen
+    for (const f of ['side', 'drink', 'dip']) {
+      if (e[f] === undefined || e[f] === null || e[f] === '') continue;
+      if (typeof e[f] === 'string' && ID_RE.test(e[f])) c[f] = e[f]; else gut = false;
+    }
+    if (!gut) continue;
+    if (e.isMenu === true) c.isMenu = true;
+    out[key] = c;
+  }
+  return out;
+}
+
 function publicView(g) {
   const { hostKey, ...rest } = g;
   return rest;
@@ -137,12 +172,12 @@ exports.handler = async (event) => {
       if (g.contributions.length >= MAX_CONTRIBUTIONS) return json(409, { error: 'full' });
       const person = cleanText(input.person, 30);
       if (!person) return json(400, { error: 'missing_person' });
-      const entries = input.entries && typeof input.entries === 'object' ? input.entries : null;
+      const entries = cleanEntries(input.entries);
       const lines = Array.isArray(input.lines) ? input.lines.slice(0, 25).map(l => ({
         name: cleanText(l && l.name, 120),
         qty: Math.max(1, Math.min(20, parseInt(l && l.qty, 10) || 1)),
       })) : [];
-      if (!entries || !lines.length) return json(400, { error: 'missing_items' });
+      if (!Object.keys(entries).length || !lines.length) return json(400, { error: 'missing_items' });
       if (JSON.stringify(entries).length > MAX_ENTRY_BYTES) return json(413, { error: 'too_large' });
       g.contributions.push({
         person,

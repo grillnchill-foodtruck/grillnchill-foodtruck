@@ -131,7 +131,7 @@ async function auditLog(who, area, text) {
 function publicStatus(rec, ref) {
   const o = rec.order || {};
   const items = Array.isArray(o.items)
-    ? o.items.slice(0, 20).map(it => ({ name: String(it.name || '').slice(0, 60), qty: it.qty || 1, price: it.price }))
+    ? o.items.slice(0, 20).map(it => ({ name: String(it.name || '').slice(0, 60), qty: Math.min(99, Math.max(1, parseInt(it.qty, 10) || 1)), price: typeof it.price === 'number' && isFinite(it.price) ? it.price : 0 }))
     : [];
   return {
     reference: ref,

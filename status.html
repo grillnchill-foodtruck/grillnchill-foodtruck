@@ -553,7 +553,7 @@ function renderFull() {
     html += '<div class="card items">';
     for (var m = 0; m < DATA.items.length; m++) {
       var it = DATA.items[m];
-      html += '<div><span>' + (it.qty || 1) + '× ' + String(it.name).replace(/</g, '&lt;') + '</span><span>' + euro((it.price || 0) * (it.qty || 1)) + '</span></div>';
+      html += '<div><span>' + (Number(it.qty) || 1) + '× ' + String(it.name).replace(/</g, '&lt;') + '</span><span>' + euro((Number(it.price) || 0) * (Number(it.qty) || 1)) + '</span></div>';
     }
     if (typeof DATA.total === 'number') html += '<div class="sum"><span>' + T.total + '</span><span>' + euro(DATA.total) + '</span></div>';
     html += '</div>';
