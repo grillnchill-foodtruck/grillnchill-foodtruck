@@ -16,7 +16,10 @@
  *   action = "refund"   → Bestellung im Archiv als "rückerstattet" markieren
  *                         (die eigentliche Erstattung erfolgt in SumUp).
  *
- *   Antwort: { ok, status, payStatus? }
+ *   Antwort: { ok, status, payStatus?, laeuft? }
+ *   laeuft: true heißt, ein anderer Lauf (Webhook, Rückkehr, Abgleich)
+ *   bestätigt die Bestellung gerade; status ist dann der tatsächliche Stand
+ *   aus dem Archiv, nicht "completed".
  * ----------------------------------------------------------------------------
  */
 
@@ -56,6 +59,8 @@ async function fulfillGiftcard(rec, s, key) {
   return { mailOk: r.mailOk || !!r.doppelt, code: r.code };
 }
 
+/* Bestätigung auslösen. { ok, laeuft }: laeuft heißt, send-email hat nichts
+   verschickt, weil ein anderer Lauf die Bestellung gerade bestätigt (202). */
 async function notify(order) {
   const siteUrl = (process.env.SITE_URL || 'https://grillnchill-foodtruck.de').replace(/\/$/, '');
   const res = await fetch(siteUrl + '/.netlify/functions/send-email', {
@@ -63,7 +68,18 @@ async function notify(order) {
     headers: { 'Content-Type': 'application/json', ...internHeader() },
     body: JSON.stringify({ type: 'order_confirmation', order }),
   });
-  return res.ok;
+  if (!res.ok) return { ok: false, laeuft: false };
+  const d = await res.json().catch(() => null);
+  return { ok: true, laeuft: res.status === 202 || !!(d && d.laeuft === true) };
+}
+
+// Tatsächlicher Stand aus dem Archiv, während eine Bestätigung läuft
+async function standJetzt(s, key, rec) {
+  try {
+    const frisch = await s.get(key, { type: 'json' });
+    if (frisch && frisch.status) return frisch.status;
+  } catch (e) {}
+  return rec.status;
 }
 
 
@@ -202,8 +218,14 @@ exports.handler = async (event) => {
           : json(502, { error: 'mail_failed', code: r2.code, hint: 'Code wurde angelegt, aber die Mail schlug fehl – Code steht im Gutschein-Tab' });
       }
       if (!rec.order) return json(409, { error: 'no_order_data' });
-      const ok = await notify(rec.order); // send-email setzt den Eintrag auf "completed"
-      if (!ok) return json(502, { error: 'notify_failed', hint: 'send-email nicht erreichbar – bitte erneut versuchen' });
+      const n = await notify(rec.order); // send-email setzt den Eintrag auf "completed"
+      if (!n.ok) return json(502, { error: 'notify_failed', hint: 'send-email nicht erreichbar – bitte erneut versuchen' });
+      if (n.laeuft) {
+        // Ein anderer Lauf bestätigt gerade: nicht zu früh "completed" melden
+        const stand = await standJetzt(s, key, rec);
+        await auditLog(who, 'Bestellung', '#' + reference + ' Abschließen angefragt, Bestätigung lief bereits (Stand: ' + stand + ')');
+        return json(200, { ok: true, status: stand, laeuft: stand !== 'completed' });
+      }
       await auditLog(who, 'Bestellung', '#' + reference + ' manuell abgeschlossen – Mails/Telegram ausgelöst');
       return json(200, { ok: true, status: 'completed' });
     }
@@ -293,11 +315,14 @@ exports.handler = async (event) => {
             ? json(200, { ok: true, status: 'completed', payStatus })
             : json(502, { error: 'fulfill_failed', payStatus });
         }
-        const ok = await notify(rec.order);
-        if (ok) await auditLog(who, 'Bestellung', '#' + reference + ' Zahlung geprüft: bezahlt – Benachrichtigungen ausgelöst');
-        return ok
-          ? json(200, { ok: true, status: 'completed', payStatus })
-          : json(502, { error: 'notify_failed', payStatus });
+        const n = await notify(rec.order);
+        if (!n.ok) return json(502, { error: 'notify_failed', payStatus });
+        if (n.laeuft) {
+          const stand = await standJetzt(s, key, rec);
+          return json(200, { ok: true, status: stand, payStatus, laeuft: stand !== 'completed' });
+        }
+        await auditLog(who, 'Bestellung', '#' + reference + ' Zahlung geprüft: bezahlt – Benachrichtigungen ausgelöst');
+        return json(200, { ok: true, status: 'completed', payStatus });
       }
       if (payStatus === 'FAILED' || payStatus === 'EXPIRED') {
         rec.status = 'abandoned';

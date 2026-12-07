@@ -16,7 +16,9 @@
  *      ausführen, Antwort 24 h merken. War eine gleichzeitige Anfrage mit der
  *      Marke schneller: deren fertige Antwort oder 409 wie in 2.
  * Gespeichert werden 2xx und fachliche 4xx. 5xx, 408, 409, 425 und 429 nicht,
- * damit ein späterer Versuch wieder echt laufen kann.
+ * damit ein späterer Versuch wieder echt laufen kann. 202 auch nicht: das ist
+ * ein Zwischenstand (z. B. send-email „Bestätigung läuft gerade“), kein
+ * Ergebnis, das 24 h gelten darf.
  * Ohne Kopfzeile (oder bei GET/OPTIONS) läuft alles wie bisher.
  * optionen.fingerabdruck(body): Inhalt für den Vergleich, ohne Felder, die je
  * Versuch wechseln dürfen (z. B. das Turnstile-Token).
@@ -28,7 +30,7 @@ const { getStore } = require('@netlify/blobs');
 const GUELTIG_MS = 24 * 60 * 60 * 1000;
 const LAEUFT_MS = 60 * 1000;
 const SCHLUESSEL = /^[A-Za-z0-9._:-]{16,120}$/;
-const NICHT_MERKEN = new Set([408, 409, 425, 429]);
+const NICHT_MERKEN = new Set([202, 408, 409, 425, 429]);
 
 function store() {
   const opts = { name: 'idempotenz', consistency: 'strong' };

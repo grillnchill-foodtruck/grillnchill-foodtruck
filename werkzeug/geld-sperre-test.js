@@ -26,6 +26,11 @@
  *   6  Barbestellung zweimal gleichzeitig ohne Idempotency-Key: ein Mailsatz.
  *   7  mitIdempotenz: gleicher Schlüssel und Inhalt gleichzeitig, der Handler
  *      läuft genau einmal.
+ *   8  F2: Der Zwischenstand „läuft“ kommt als 202 und wird von der
+ *      Idempotenz-Hülle nicht gemerkt; nach dem Abschluss bekommt dieselbe
+ *      Anfrage die Doppelt-Antwort.
+ *   9  F3: Admin „Abschließen“ und „Zahlung prüfen“ melden bei laufender
+ *      Bestätigung nicht completed.
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -112,11 +117,13 @@ delete process.env.LOYALTY_TRUST_CASH;
 const netz = [];
 const SUMUP = new Map();      // checkoutId -> { status, ref }
 let brevoStoerung = false;    // true: Brevo antwortet 500
+let brevoLangsam = 0;         // ms zusätzlich je Brevo-Aufruf (Halter hält die Sperre länger)
 global.fetch = async (url, opts) => {
   const u = String(url);
   netz.push({ url: u, body: (opts && opts.body) || '' });
   await warte(40);            // Brevo, Telegram und SumUp brauchen in echt länger als der Speicher
   if (u.includes('api.brevo.com')) {
+    if (brevoLangsam) await warte(brevoLangsam);
     if (brevoStoerung) return { ok: false, status: 500, json: async () => ({ message: 'Attrappe gestört' }), text: async () => '' };
     return { ok: true, status: 201, json: async () => ({ messageId: 'm' }), text: async () => '' };
   }
@@ -125,6 +132,11 @@ global.fetch = async (url, opts) => {
     const c = SUMUP.get(id);
     if (!c) return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
     return { ok: true, status: 200, json: async () => ({ id, status: c.status, checkout_reference: c.ref, transactions: [] }), text: async () => '' };
+  }
+  // orders-action ruft send-email intern auf: hier den echten Handler fahren
+  if (u.endsWith('/.netlify/functions/send-email')) {
+    const r = await mail.handler({ httpMethod: 'POST', headers: (opts && opts.headers) || {}, body: (opts && opts.body) || '' });
+    return { ok: r.statusCode >= 200 && r.statusCode < 300, status: r.statusCode, json: async () => JSON.parse(r.body || '{}'), text: async () => r.body || '' };
   }
   return { ok: true, status: 200, json: async () => ({}), text: async () => '' };
 };
@@ -173,11 +185,14 @@ const firma = { company: 'Muster GmbH', invoiceAddress: { street: 'Weg 1', zip: 
 const invSchluessel = () => [...daten.keys()].filter((k) => k.startsWith('invoices|inv:'));
 const rechnungenFuer = (ref) => invSchluessel().map((k) => JSON.parse(daten.get(k).v)).filter((r) => !r.platzhalter && r.reference === ref);
 
+// 200 für fertige Antworten, 202 nur für den Zwischenstand „läuft“ (F2)
+const fertigOderLaeuft = (r) => (r.statusCode === 200 && body(r).laeuft !== true) || (r.statusCode === 202 && body(r).laeuft === true);
+
 // Zwei gleichzeitige Aufrufe: genau ein Mailsatz, genau ein Telegramm, eine
 // Antwort bestätigt, die andere ist duplicate, beide mit derselben Abholnummer
 function einmalBestaetigt(was, rs, ref) {
   const a = rs.map(body);
-  ok(was + ': beide Antworten 200', rs.every((r) => r.statusCode === 200), 'Status: ' + rs.map((r) => r.statusCode).join('/'));
+  ok(was + ': beide Antworten 2xx (200 fertig, 202 nur bei laeuft)', rs.every(fertigOderLaeuft), 'Status: ' + rs.map((r) => r.statusCode + ' ' + r.body).join(' | '));
   ok(was + ': genau ein Mailsatz (Kunde und Inhaber)', brevo().length === 2, 'Brevo-Aufrufe: ' + brevo().length);
   ok(was + ': genau ein Telegramm', telegramme().length === 1, 'Telegramme: ' + telegramme().length);
   ok(was + ': eine Antwort bestätigt, die andere ist duplicate',
@@ -249,13 +264,13 @@ function einmalBestaetigt(was, rs, ref) {
         warte(versatz).then(() => mail.handler(intern(o))),
       ]);
       const a = rs.map(body);
-      alle200 = alle200 && rs.every((r) => r.statusCode === 200);
+      alle200 = alle200 && rs.every(fertigOderLaeuft);
       gleicheNr = gleicheNr && Number.isInteger(a[0].abholnr) && a[0].abholnr === a[1].abholnr;
       erledigt = erledigt && status(ref) === 'completed';
       mailsOk = mailsOk && brevo().length === 2 && telegramme().length === 1;
       stand.push(versatz + ' ms: ' + brevo().length + ' Mails/' + telegramme().length + ' Tg');
     }
-    ok('[3] beide Antworten 200 bei jedem Versatz', alle200);
+    ok('[3] beide Antworten 2xx bei jedem Versatz (200 fertig, 202 nur bei laeuft)', alle200);
     ok('[3] bei jedem Versatz genau ein Mailsatz und ein Telegramm', mailsOk, stand.join(' | '));
     ok('[3] beide Antworten tragen dieselbe Abholnummer', gleicheNr);
     ok('[3] Bestellung steht jeweils auf completed', erledigt);
@@ -296,8 +311,8 @@ function einmalBestaetigt(was, rs, ref) {
     netz.length = 0;
     const r = await mail.handler(intern(o));
     const a = body(r);
-    ok('[4] frische Sperre: kein Versand, Antwort duplicate und laeuft mit Abholnummer',
-      r.statusCode === 200 && a.duplicate === true && a.laeuft === true && a.sent === 0 && Number.isInteger(a.abholnr)
+    ok('[4] frische Sperre: kein Versand, Antwort 202 duplicate und laeuft mit Abholnummer',
+      r.statusCode === 202 && a.duplicate === true && a.laeuft === true && a.sent === 0 && Number.isInteger(a.abholnr)
         && brevo().length === 0 && telegramme().length === 0 && status(ref) === 'pending',
       'Antwort: ' + r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length + ', o: ' + status(ref));
   }
@@ -353,6 +368,81 @@ function einmalBestaetigt(was, rs, ref) {
     const spaeter = await h(anfrage());
     ok('[7] späterer Versuch bekommt die gespeicherte Antwort', laeufe === 1 && spaeter.headers['Idempotent-Replayed'] === 'true',
       spaeter.statusCode + ' ' + spaeter.body);
+  }
+
+  /* 8) F2: Zwischenstand „läuft“ als 202, nicht 24 h gemerkt -------------- */
+  console.log('\n[8] Zwischenstand „läuft“ ist 202 und wird nicht gemerkt (F2)');
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    SUMUP.set('ck-' + ref, { status: 'PAID', ref });
+    const KEY = 'bestaetigung-' + ref;
+    netz.length = 0;
+    // Der Webhook hält die Sperre (Brevo langsam), die Rückkehr des Kunden mit
+    // Schlüssel kommt, während er noch Mails verschickt
+    brevoLangsam = 300;
+    const [w, k] = await Promise.all([mail.handler(intern(o)), warte(5).then(() => mail.handler(extern(o, KEY)))]);
+    brevoLangsam = 0;
+    ok('[8] Webhook bestätigt (200, sent 2)', w.statusCode === 200 && body(w).sent === 2, w.statusCode + ' ' + w.body);
+    ok('[8] gleichzeitige Rückkehr bekommt 202 mit duplicate und laeuft',
+      k.statusCode === 202 && body(k).laeuft === true && body(k).duplicate === true && body(k).sent === 0 && body(k).abholnr === body(w).abholnr,
+      k.statusCode + ' ' + k.body);
+    ok('[8] Bestellung completed, genau ein Mailsatz', status(ref) === 'completed' && brevo().length === 2, 'o: ' + status(ref) + ', Brevo: ' + brevo().length);
+    netz.length = 0;
+    const k2 = await mail.handler(extern(o, KEY));
+    const d2 = body(k2);
+    ok('[8] dieselbe Anfrage mit demselben Schlüssel danach: Doppelt-Antwort statt des alten Zwischenstands',
+      k2.statusCode === 200 && d2.duplicate === true && d2.laeuft !== true && !(k2.headers || {})['Idempotent-Replayed']
+        && d2.abholnr === body(w).abholnr && brevo().length === 0,
+      k2.statusCode + ' ' + k2.body + ' ' + JSON.stringify(k2.headers || {}));
+  }
+  {
+    let laeufe = 0;
+    const h = mitIdempotenz(async () => {
+      laeufe++;
+      return { statusCode: laeufe === 1 ? 202 : 200, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lauf: laeufe }) };
+    }, { bereich: 'geld-test-202' });
+    const KEY = 'geld-22222222-3333-4444-8555-666666666666';
+    const anfrage = () => ({ httpMethod: 'POST', headers: { 'idempotency-key': KEY }, body: '{"betrag":21}' });
+    const r1 = await h(anfrage());
+    const r2 = await h(anfrage());
+    ok('[8] mitIdempotenz merkt 202 nicht: der nächste Versuch läuft echt',
+      r1.statusCode === 202 && r2.statusCode === 200 && laeufe === 2 && !(r2.headers || {})['Idempotent-Replayed'],
+      r1.statusCode + '/' + r2.statusCode + ', Läufe: ' + laeufe);
+  }
+
+  /* 9) F3: Admin „Abschließen“ meldet nicht zu früh fertig ----------------- */
+  console.log('\n[9] Admin „Abschließen“ und „Zahlung prüfen“ bei laufender Bestätigung (F3)');
+  {
+    process.env.ZWEI_FAKTOR = 'aus';
+    process.env.ADMIN_PASSWORD = 'admin-test-erfunden';
+    const aktion = require(F + '/orders-action.js');
+    const admin = (reference, action) => aktion.handler({
+      httpMethod: 'POST', headers: { 'x-nf-client-connection-ip': '10.31.0.' + (ipZ++ % 250) },
+      body: JSON.stringify({ password: 'admin-test-erfunden', reference, action }),
+    });
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    lege('orders', 'ol:' + ref, { at: Date.now() - 5000 });   // ein anderer Lauf bestätigt gerade
+    netz.length = 0;
+    let r = await admin(ref, 'complete');
+    ok('[9] Abschließen, Bestätigung läuft: nicht completed, sondern tatsächlicher Stand (pending) mit laeuft',
+      r.statusCode === 200 && body(r).status === 'pending' && body(r).laeuft === true && brevo().length === 0,
+      r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length);
+    daten.delete('orders|ol:' + ref);
+    netz.length = 0;
+    r = await admin(ref, 'complete');
+    ok('[9] Abschließen ohne laufende Bestätigung: completed wie bisher, ein Mailsatz',
+      r.statusCode === 200 && body(r).status === 'completed' && !body(r).laeuft && status(ref) === 'completed' && brevo().length === 2,
+      r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length);
+
+    const ref2 = neueRef(); const o2 = bestellung(ref2); offen(ref2, o2);
+    SUMUP.set('ck-' + ref2, { status: 'PAID', ref: ref2 });
+    lege('orders', 'ol:' + ref2, { at: Date.now() - 5000 });
+    r = await admin(ref2, 'check');
+    ok('[9] Zahlung prüfen, SumUp PAID, Bestätigung läuft: nicht completed, payStatus PAID, laeuft',
+      r.statusCode === 200 && body(r).status === 'pending' && body(r).payStatus === 'PAID' && body(r).laeuft === true,
+      r.statusCode + ' ' + r.body);
+    delete process.env.ADMIN_PASSWORD;
+    delete process.env.ZWEI_FAKTOR;
   }
 
   console.log(`\n${n - fehler} von ${n} grün`);

@@ -3725,11 +3725,13 @@ async function orderAction(ref, action, btn, isGc){
     if(isGc && typeof loadVouchers==='function') loadVouchers();
     if(action==='cancel'){ toast('Storniert – kein Phantom mehr in der Liste','ok'); }
     if(action==='check'){
-      toast(d.status==='completed' ? 'Bezahlt – Benachrichtigungen gesendet'
+      // laeuft: ein anderer Lauf bestätigt gerade (orders-action.js), noch nicht fertig
+      toast(d.laeuft ? 'Bezahlt. Die Bestätigung läuft gerade, gleich neu laden.'
+        : d.status==='completed' ? 'Bezahlt – Benachrichtigungen gesendet'
         : d.status==='abandoned' ? 'Zahlung '+(d.payStatus==='EXPIRED'?'abgelaufen':'fehlgeschlagen')
         : 'Noch offen (SumUp: '+(d.payStatus||'unbekannt')+')', d.status==='completed'?'ok':'');
     } else if(action==='complete'){
-      toast('Abgeschlossen – Benachrichtigungen gesendet','ok');
+      toast(d.laeuft ? 'Die Bestätigung läuft gerade, gleich neu laden.' : 'Abgeschlossen – Benachrichtigungen gesendet', d.laeuft ? '' : 'ok');
     } else {
       toast('Als rückerstattet markiert','ok');
     }

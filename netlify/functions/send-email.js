@@ -16,7 +16,9 @@
  *
  *  Genau einmal: order_confirmation hält je Bestellung die Sperre
  *  ol:<referenz> im Store "orders" (bestaetigungSperren). Ein gleichzeitiger
- *  zweiter Aufruf verschickt nichts und antwortet mit duplicate und laeuft.
+ *  zweiter Aufruf verschickt nichts und antwortet mit 202, duplicate und
+ *  laeuft (ein Zwischenstand, den lib/idempotenz.js nicht merkt). Die Sperren
+ *  räumt orders-reconcile.js zusammen mit o:<referenz> auf.
  *
  *
  *  SETUP IN 5 SCHRITTEN
@@ -1355,7 +1357,9 @@ async function sperreLoesen(key) {
 
 // Ein anderer Lauf bestätigt diese Bestellung gerade. Die Abholnummer ist je
 // Referenz fest (lib/abholnummer.js), so zeigt auch dieser Aufrufer die
-// richtige Nummer auf der Erfolgsseite.
+// richtige Nummer auf der Erfolgsseite. Status 202: ein Zwischenstand, kein
+// Ergebnis. Die Idempotenz-Hülle merkt ihn nicht, ein späterer Versuch mit
+// demselben Schlüssel bekommt den echten Stand (meist die Doppelt-Antwort).
 async function laeuftSchonAntwort(order, type) {
   try {
     const k = 'o:' + String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
@@ -1367,7 +1371,7 @@ async function laeuftSchonAntwort(order, type) {
     const vergabe = await vergebeAbholnr(order.reference, abholTagFuer(order));
     if (Number.isInteger(vergabe.nr)) abholnr = vergabe.nr;
   } catch (e) { console.error('Abholnummer:', e && e.message); }
-  return json(200, { sent: 0, duplicate: true, laeuft: true, type, abholnr });
+  return json(202, { sent: 0, duplicate: true, laeuft: true, type, abholnr });
 }
 
 // Idempotenz-Hülle siehe Dateiende (lib/idempotenz.js)
