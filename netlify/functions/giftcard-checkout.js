@@ -22,6 +22,7 @@ const { getStore } = require('@netlify/blobs');
 const { schutz, saeubern } = require('./lib/bremse');
 
 const { eingabePruefen, MIN_BETRAG, MAX_BETRAG } = require('./lib/geschenk');
+const { kasseAbloesen } = require('./lib/kasse-abloesen');
 
 const SUMUP_API_BASE = 'https://api.sumup.com/v0.1';
 
@@ -61,26 +62,15 @@ exports.handler = async (event) => {
 
   // Stiller Rückzieher: Kunde ist aus dem SumUp-Fenster zurückgekehrt, ohne zu zahlen.
   // Der Vorgang wird storniert, als hätte es ihn nie gegeben (kein Phantom im Admin).
-  // Sicherheit: Referenz + geheime Checkout-ID müssen passen; nur Status 'pending';
-  // und sollte doch noch eine Zahlung eintreffen, belebt der Webhook den Vorgang wieder.
+  // Sicherheit: Referenz + geheime Checkout-ID müssen passen; nur Status 'pending'.
+  // Vorher fragt lib/kasse-abloesen.js SumUp (bezahlt bleibt bezahlt, offen wird
+  // bei SumUp deaktiviert); kommt doch noch eine Zahlung, belebt der Webhook den Vorgang.
   if (input.cancelOnly === true) {
+    let ergebnis = 'unklar';
     try {
-      const sup = input.supersedes || {};
-      if (typeof sup.reference === 'string' && /^GNC-GC-/.test(sup.reference) && sup.checkoutId) {
-        const okey = 'o:' + sup.reference.replace(/[^A-Za-z0-9-]/g, '').slice(0, 40);
-        const old = await ordersStore().get(okey, { type: 'json' });
-        if (old && old.status === 'pending' && old.checkoutId === sup.checkoutId) {
-          old.status = 'cancelled';
-          old.cancelledAt = new Date().toISOString();
-          old.cancelReason = 'user_back';
-          await ordersStore().setJSON(okey, old);
-          return json(200, { ok: true, cancelled: true });
-        }
-      }
-      return json(200, { ok: true, cancelled: false });
-    } catch (e) {
-      return json(200, { ok: true, cancelled: false });
-    }
+      ({ ergebnis } = await kasseAbloesen(ordersStore(), input.supersedes, { apiKey, muster: /^GNC-GC-/, grund: 'user_back' }));
+    } catch (e) { ergebnis = 'unklar'; }
+    return json(200, { ok: true, cancelled: ergebnis === 'storniert', bezahlt: ergebnis === 'bezahlt', unklar: ergebnis === 'unklar' });
   }
 
   const pruefung = eingabePruefen(input);
@@ -106,6 +96,15 @@ exports.handler = async (event) => {
     hosted_checkout: { enabled: true },
   };
 
+  // Vorherigen Gutschein-Versuch VOR dem Anlegen ablösen (Referenz + geheime ID
+  // müssen passen). Ist er schon bezahlt oder sein Stand unklar: keine zweite Kasse.
+  if (input.supersedes) {
+    let abl = { ergebnis: 'unklar' };
+    try { abl = await kasseAbloesen(ordersStore(), input.supersedes, { apiKey, muster: /^GNC-GC-/, grund: 'superseded' }); } catch (e) {}
+    if (abl.ergebnis === 'bezahlt') return json(409, { error: 'vorheriger_bezahlt', reference: abl.reference });
+    if (abl.ergebnis === 'unklar') return json(503, { error: 'vorheriger_unklar' });
+  }
+
   try {
     const response = await fetch(`${SUMUP_API_BASE}/checkouts`, {
       method: 'POST',
@@ -125,21 +124,6 @@ exports.handler = async (event) => {
       checkoutId: data.id,
       gift,
     });
-
-    // Vorherigen, nicht bezahlten Gutschein-Versuch stornieren (Referenz + geheime ID müssen passen)
-    try {
-      const sup = input.supersedes;
-      if (sup && typeof sup.reference === 'string' && /^GNC-GC-/.test(sup.reference) && sup.checkoutId) {
-        const okey = 'o:' + sup.reference.replace(/[^A-Za-z0-9-]/g, '').slice(0, 40);
-        const old = await ordersStore().get(okey, { type: 'json' });
-        if (old && old.status === 'pending' && old.checkoutId === sup.checkoutId) {
-          old.status = 'cancelled';
-          old.cancelledAt = new Date().toISOString();
-          old.cancelReason = 'superseded';
-          await ordersStore().setJSON(okey, old);
-        }
-      }
-    } catch (e) {}
 
     return json(200, { id: data.id, hosted_checkout_url: data.hosted_checkout_url || null, reference });
   } catch (e) {

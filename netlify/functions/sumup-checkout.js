@@ -52,6 +52,7 @@ const { getStore } = require('@netlify/blobs');
 const { pruefeUndKorrigiere } = require('./lib/preisberechnung');
 const { schutz, saeubern, grenzen } = require('./lib/bremse');
 const { telegram } = require('./lib/telegram');
+const { kasseAbloesen } = require('./lib/kasse-abloesen');
 function ordersStore() {
   const opts = { name: 'orders', consistency: 'strong' };
   if (process.env.NETLIFY_BLOBS_SITE_ID && process.env.NETLIFY_BLOBS_TOKEN) {
@@ -129,26 +130,16 @@ const kasseHandler = async (event) => {
 
   // Stiller Rückzieher: Kunde ist aus dem SumUp-Fenster zurückgekehrt, ohne zu zahlen.
   // Der Vorgang wird storniert, als hätte es ihn nie gegeben (kein Phantom im Admin).
-  // Sicherheit: Referenz + geheime Checkout-ID müssen passen; nur Status 'pending';
-  // und sollte doch noch eine Zahlung eintreffen, belebt der Webhook den Vorgang wieder.
+  // Sicherheit: Referenz + geheime Checkout-ID müssen passen; nur Status 'pending'.
+  // Vorher fragt lib/kasse-abloesen.js SumUp: bezahlt bleibt bezahlt, offen wird
+  // bei SumUp deaktiviert. Geht danach doch eine Zahlung ein, belebt der Webhook
+  // den Vorgang wieder (und orders-reconcile prüft 48 h nach).
   if (input.cancelOnly === true) {
+    let ergebnis = 'unklar';
     try {
-      const sup = input.supersedes || {};
-      if (typeof sup.reference === 'string' && /^GNC-/.test(sup.reference) && sup.checkoutId) {
-        const okey = 'o:' + sup.reference.replace(/[^A-Za-z0-9-]/g, '').slice(0, 40);
-        const old = await ordersStore().get(okey, { type: 'json' });
-        if (old && old.status === 'pending' && old.checkoutId === sup.checkoutId) {
-          old.status = 'cancelled';
-          old.cancelledAt = new Date().toISOString();
-          old.cancelReason = 'user_back';
-          await ordersStore().setJSON(okey, old);
-          return json(200, { ok: true, cancelled: true });
-        }
-      }
-      return json(200, { ok: true, cancelled: false });
-    } catch (e) {
-      return json(200, { ok: true, cancelled: false });
-    }
+      ({ ergebnis } = await kasseAbloesen(ordersStore(), input.supersedes, { apiKey, muster: /^GNC-/, grund: 'user_back' }));
+    } catch (e) { ergebnis = 'unklar'; }
+    return json(200, { ok: true, cancelled: ergebnis === 'storniert', bezahlt: ergebnis === 'bezahlt', unklar: ergebnis === 'unklar' });
   }
   } catch (e) {
     return json(400, { error: 'Invalid JSON body' });
@@ -254,6 +245,18 @@ const kasseHandler = async (event) => {
   // Die Liefer-/Abholdaten (Name, Adresse, Telefon, Artikel, Notiz) stehen
   // im `description`-Feld und erscheinen so in der SumUp-Transaktion/im Dashboard.
 
+  // Ersetzt dieser Checkout einen vorherigen Versuch? (Kunde ist aus dem SumUp-
+  // Fenster zurück, Widget-Rückfall, Apple/Google Pay.) Das klärt sich VOR dem
+  // Anlegen: Hat SumUp die alte Kasse schon bezahlt oder ist ihr Stand unklar,
+  // entsteht keine zweite Kasse, sonst würde der Kunde doppelt zahlen.
+  // Sicherheit: Referenz UND geheime Checkout-ID müssen übereinstimmen.
+  if (input.supersedes) {
+    let abl = { ergebnis: 'unklar' };
+    try { abl = await kasseAbloesen(ordersStore(), input.supersedes, { apiKey, muster: /^GNC-/, grund: 'superseded' }); } catch (e) {}
+    if (abl.ergebnis === 'bezahlt') return json(409, { error: 'vorheriger_bezahlt', reference: abl.reference });
+    if (abl.ergebnis === 'unklar') return json(503, { error: 'vorheriger_unklar' });
+  }
+
   // SumUp API aufrufen
   try {
     const response = await fetch(`${SUMUP_API_BASE}/checkouts`, {
@@ -325,23 +328,6 @@ const kasseHandler = async (event) => {
       console.error('Kassen-Datensatz:', e && e.message);
     }
     if (ohneDatensatz) await kassenAlarm(reference, ohneDatensatz);
-
-    // Ersetzt dieser Checkout einen vorherigen, nicht bezahlten Versuch?
-    // (Kunde ist aus dem SumUp-Fenster zurück und bestellt neu.)
-    // Sicherheit: Referenz UND geheime Checkout-ID müssen übereinstimmen.
-    try {
-      const sup = input.supersedes;
-      if (sup && typeof sup.reference === 'string' && /^GNC-/.test(sup.reference) && sup.checkoutId) {
-        const okey = 'o:' + sup.reference.replace(/[^A-Za-z0-9-]/g, '').slice(0, 40);
-        const old = await ordersStore().get(okey, { type: 'json' });
-        if (old && old.status === 'pending' && old.checkoutId === sup.checkoutId) {
-          old.status = 'cancelled';
-          old.cancelledAt = new Date().toISOString();
-          old.cancelReason = 'superseded';
-          await ordersStore().setJSON(okey, old);
-        }
-      }
-    } catch (e) { /* Aufräumen darf den Checkout nie blockieren */ }
 
     // Google Pay im Widget: Händler-ID von Google (öffentlich, kein Geheimnis).
     // Ohne sie nutzt das Widget die Voreinstellung von SumUp.

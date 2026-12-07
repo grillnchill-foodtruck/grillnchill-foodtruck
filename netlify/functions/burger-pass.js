@@ -7,9 +7,12 @@
  *        → { id, hosted_checkout_url, reference }
  *        Nur mit gültiger Konto-Anmeldung und nur, wenn der Admin-Schalter
  *        an ist (lib/zahl-einstellungen.js). Preis, Menüs und Laufzeit kommen
- *        aus den Einstellungen, nie aus der Anfrage.
+ *        aus den Einstellungen, nie aus der Anfrage. Mit supersedes: alter
+ *        Versuch schon bezahlt → 409 vorheriger_bezahlt, Stand unklar → 503
+ *        vorheriger_unklar, jeweils ohne neue Kasse (lib/kasse-abloesen.js).
  *   POST { action:'abbrechen', supersedes:{ reference, checkoutId } }
  *        Kunde kam ohne Zahlung von SumUp zurück: Vorgang stornieren.
+ *        → { ok, cancelled, bezahlt, unklar }
  *   POST { action:'pruefen', reference, checkoutId }
  *        → { status, pass? }  Fragt SumUp selbst; bei PAID wird der Pass
  *        ausgestellt (genau einmal, lib/burger-pass.js).
@@ -27,6 +30,7 @@ const { schutz, saeubern } = require('./lib/bremse');
 const { tokenGueltig } = require('./lib/kunden-token');
 const einstellungen = require('./lib/zahl-einstellungen');
 const bp = require('./lib/burger-pass');
+const { kasseAbloesen } = require('./lib/kasse-abloesen');
 
 const SUMUP_API_BASE = 'https://api.sumup.com/v0.1';
 const SPRACHEN = ['de', 'en', 'tr', 'it', 'es', 'pt', 'fr', 'nl'];
@@ -54,20 +58,17 @@ function store(name) {
 const refSauber = (r) => String(r || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 40);
 const normEmail = (e) => String(e || '').trim().toLowerCase().slice(0, 120);
 
-/* Vorherigen, nicht bezahlten Kaufversuch stornieren. Sicherheit wie bei
-   den Gutscheinen: Referenz UND geheime Checkout-ID müssen passen, nur
-   'pending'. Zahlt jemand doch noch, belebt der Webhook den Vorgang wieder. */
-async function stornieren(sup, grund) {
-  if (!sup || typeof sup.reference !== 'string' || !/^GNC-BP-/.test(sup.reference) || !sup.checkoutId) return false;
-  const os = store('orders');
-  const okey = 'o:' + refSauber(sup.reference);
-  const alt = await os.get(okey, { type: 'json' });
-  if (!alt || alt.status !== 'pending' || alt.checkoutId !== sup.checkoutId) return false;
-  alt.status = 'cancelled';
-  alt.cancelledAt = new Date().toISOString();
-  alt.cancelReason = grund;
-  await os.setJSON(okey, alt);
-  return true;
+/* Vorherigen Kaufversuch ablösen. Sicherheit wie bei den Gutscheinen:
+   Referenz UND geheime Checkout-ID müssen passen, nur 'pending'. Vorher fragt
+   lib/kasse-abloesen.js SumUp: bezahlt bleibt bezahlt, offen wird bei SumUp
+   deaktiviert. Zahlt jemand doch noch, belebt der Webhook den Vorgang wieder.
+   Liefert 'storniert', 'bezahlt' (mit reference), 'unklar' oder 'nichts'. */
+async function abloesen(sup, grund) {
+  try {
+    return await kasseAbloesen(store('orders'), sup, { apiKey: process.env.SUMUP_API_KEY, muster: /^GNC-BP-/, grund });
+  } catch (e) {
+    return { ergebnis: 'unklar' };
+  }
 }
 
 /* Admin-Anmeldung wie in loyalty-scan.js (Sitzung mit Zwei-Faktor) */
@@ -108,8 +109,8 @@ exports.handler = async (event) => {
   try {
     /* ---------------- Kaufversuch abbrechen ---------------- */
     if (action === 'abbrechen') {
-      const ok = await stornieren(input.supersedes, 'user_back').catch(() => false);
-      return json(200, { ok: true, cancelled: !!ok });
+      const { ergebnis } = await abloesen(input.supersedes, 'user_back');
+      return json(200, { ok: true, cancelled: ergebnis === 'storniert', bezahlt: ergebnis === 'bezahlt', unklar: ergebnis === 'unklar' });
     }
 
     /* ---------------- Zahlung prüfen (Rückkehr des Kunden) ---------------- */
@@ -199,6 +200,12 @@ exports.handler = async (event) => {
       redirect_url: `${siteUrl}/index.html?pass=return&ref=${encodeURIComponent(reference)}` + (input.appMode ? '&app=1' : ''),
       hosted_checkout: { enabled: true },
     };
+    // Vorherigen Kaufversuch VOR dem Anlegen ablösen: schon bezahlt oder Stand unklar → keine zweite Kasse
+    if (input.supersedes) {
+      const abl = await abloesen(input.supersedes, 'superseded');
+      if (abl.ergebnis === 'bezahlt') return json(409, { error: 'vorheriger_bezahlt', reference: abl.reference });
+      if (abl.ergebnis === 'unklar') return json(503, { error: 'vorheriger_unklar' });
+    }
     const res = await fetch(`${SUMUP_API_BASE}/checkouts`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -222,7 +229,6 @@ exports.handler = async (event) => {
       total: e.pass.preis,
       bp: { email, kundeName, name: e.pass.name, preis: e.pass.preis, menus: e.pass.menus, tage: e.pass.tage, lang },
     });
-    try { await stornieren(input.supersedes, 'superseded'); } catch (err) {}
 
     return json(200, { id: data.id, hosted_checkout_url: data.hosted_checkout_url || null, reference });
   } catch (err) {
