@@ -15,12 +15,22 @@
  *   FAILED/EXPIRED  → Eintrag als "abandoned" markieren (Zahlungsabbruch).
  *   noch PENDING    → beim nächsten Lauf erneut prüfen (bis 48 h).
  *
+ * Nachprüfung (nach allen "pending"): Stornierte und abgebrochene Vorgänge mit
+ * checkoutId, storniert bzw. abgebrochen vor weniger als 48 h, höchstens alle
+ * 15 Minuten je Vorgang (nachgeprueftAt). Geht die Zahlung doch noch durch und
+ * der Webhook kam nie an, wäre die Bestellung sonst verloren:
+ *   PAID            → sumup-webhook intern anstoßen; er belebt den Vorgang
+ *                     wieder und erfüllt ihn (Mails, Gutschein, Pass).
+ *   FAILED/EXPIRED  → payStatus setzen, endgueltig: true, nie wieder prüfen.
+ *   sonst           → nur nachgeprueftAt setzen.
+ *
  * Zusätzlich: Aufräumen des Archivs (completed > 90 Tage, abandoned > 14 Tage).
  * ----------------------------------------------------------------------------
  */
 
 const { getStore } = require('@netlify/blobs');
 const { internHeader } = require('./lib/bremse');
+const { sumupCheckout, datensatzAendern } = require('./lib/kasse-abloesen');
 
 const SUMUP_API_BASE = 'https://api.sumup.com/v0.1';
 const MIN_AGE_MIN = 3;          // Webhook/Kunden-Rückkehr haben Vorrang; Doppelversand verhindert der Idempotenz-Guard in send-email
@@ -28,6 +38,29 @@ const MAX_PENDING_HOURS = 48;   // danach gilt der Vorgang als abgebrochen
 const RETENTION_COMPLETED_DAYS = 90;
 const RETENTION_ABANDONED_DAYS = 14;
 const MAX_CHECKS_PER_RUN = 40;
+const NACHPRUEFEN_HOURS = 48;   // stornierte/abgebrochene Vorgänge so lange bei SumUp nachprüfen
+const NACHPRUEFEN_ABSTAND_MIN = 15;
+
+// Storniert oder abgebrochen, mit Checkout, jünger als 48 h, nicht endgültig
+// geklärt und seit 15 Minuten nicht mehr geprüft?
+function nachpruefbar(rec, now) {
+  if (rec.status !== 'cancelled' && rec.status !== 'abandoned') return false;
+  if (!rec.checkoutId || rec.endgueltig) return false;
+  const seit = new Date(rec.status === 'cancelled' ? rec.cancelledAt : rec.abandonedAt).getTime();
+  if (!(now - seit < NACHPRUEFEN_HOURS * 3600000)) return false;
+  const zuletzt = new Date(rec.nachgeprueftAt || 0).getTime();
+  return !(now - zuletzt < NACHPRUEFEN_ABSTAND_MIN * 60000);
+}
+
+// Webhook intern anstoßen: er prüft selbst bei SumUp und erfüllt den Vorgang
+async function webhookAnstossen(siteUrl, checkoutId) {
+  const res = await fetch(siteUrl + '/.netlify/functions/sumup-webhook', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...internHeader() },
+    body: JSON.stringify({ id: checkoutId }),
+  });
+  return res.ok;
+}
 
 function store() {
   const opts = { name: 'orders', consistency: 'strong' };
@@ -43,7 +76,8 @@ exports.handler = async () => {
   const siteUrl = (process.env.SITE_URL || 'https://grillnchill-foodtruck.de').replace(/\/$/, '');
   const s = store();
   const now = Date.now();
-  let reconciled = 0, abandoned = 0, stillPending = 0, cleaned = 0, errors = 0, checked = 0;
+  let reconciled = 0, abandoned = 0, stillPending = 0, cleaned = 0, errors = 0, checked = 0, nachgeprueft = 0;
+  const nachpruefen = [];   // erst nach allen "pending" (die haben Vorrang)
 
   try {
     const { blobs } = await s.list({ prefix: 'o:' });
@@ -72,6 +106,7 @@ exports.handler = async () => {
         }
       } catch (e) {}
 
+      if (apiKey && nachpruefbar(rec, now)) { nachpruefen.push({ key: b.key, rec }); continue; }
       if (rec.status !== 'pending') continue;
       const ageMs = now - new Date(rec.createdAt || 0).getTime();
       if (ageMs < MIN_AGE_MIN * 60000) { stillPending++; continue; }
@@ -94,12 +129,7 @@ exports.handler = async () => {
         // Geschenkgutscheine und Burger-Pässe: komplette Erfüllung liegt im Webhook, dort anstoßen
         if (rec.kind === 'giftcard' || rec.kind === 'burgerpass') {
           try {
-            const res = await fetch(siteUrl + '/.netlify/functions/sumup-webhook', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', ...internHeader() },
-              body: JSON.stringify({ id: rec.checkoutId }),
-            });
-            if (res.ok) reconciled++; else errors++;
+            if (await webhookAnstossen(siteUrl, rec.checkoutId)) reconciled++; else errors++;
           } catch (e) { errors++; }
           continue;
         }
@@ -124,6 +154,30 @@ exports.handler = async () => {
         stillPending++;
       }
     }
+
+    // ---------- Nachprüfung stornierter und abgebrochener Vorgänge ----------
+    for (const { key, rec } of nachpruefen) {
+      if (checked >= MAX_CHECKS_PER_RUN) break;
+      checked++; nachgeprueft++;
+      const co = await sumupCheckout(rec.checkoutId, { apiKey });
+      if (co && co.status === 'PAID') {
+        // Nichts selbst schreiben: der Webhook belebt den Vorgang wieder
+        try {
+          if (await webhookAnstossen(siteUrl, rec.checkoutId)) reconciled++; else errors++;
+        } catch (e) { errors++; }
+        continue;
+      }
+      const felder = { nachgeprueftAt: new Date().toISOString() };
+      if (co && (co.status === 'FAILED' || co.status === 'EXPIRED')) {
+        felder.payStatus = co.status;
+        felder.endgueltig = true;
+      }
+      // Nur schreiben, wenn sich der Vorgang seit dem Lesen nicht geändert hat (z. B. Webhook)
+      try {
+        await datensatzAendern(s, key, (r) => r.status === rec.status && !r.endgueltig, felder);
+      } catch (e) { errors++; }
+    }
+
     // Abgelaufene Gruppenbestellungen entsorgen (48h TTL)
     try {
       const gsOpts = { name: 'groups', consistency: 'strong' };
@@ -141,7 +195,7 @@ exports.handler = async () => {
       }
     } catch (e) {}
 
-    return { statusCode: 200, body: JSON.stringify({ ok: true, reconciled, abandoned, stillPending, cleaned, errors }) };
+    return { statusCode: 200, body: JSON.stringify({ ok: true, reconciled, abandoned, stillPending, cleaned, errors, nachgeprueft }) };
   } catch (e) {
     return { statusCode: 500, body: JSON.stringify({ ok: false, error: String((e && e.message) || e) }) };
   }

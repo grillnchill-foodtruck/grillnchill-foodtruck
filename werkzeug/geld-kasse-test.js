@@ -3,15 +3,16 @@
  * werkzeug/geld-kasse-test.js
  * ----------------------------------------------------------------------------
  * Eine ältere SumUp-Kasse wird nur abgelöst, wenn SumUp sie nicht bezahlt hat
- * (Befund D1).
+ * (Befund D1), und der Abgleich prüft stornierte und abgebrochene Vorgänge
+ * 48 Stunden lang bei SumUp nach (Befund D5).
  *
  *   node werkzeug/geld-kasse-test.js
  *
- * Fährt die echten Handler (sumup-checkout, giftcard-checkout, burger-pass)
- * gegen einen Speicher im Arbeitsspeicher mit ETag, onlyIfNew und
- * onlyIfMatch wie @netlify/blobs v10. SumUp ist nachgebaut: Status je
- * Checkout frei einstellbar, GET, DELETE und POST werden gezählt,
- * Netzfehler und hängende Antworten lassen sich auslösen.
+ * Fährt die echten Handler (sumup-checkout, giftcard-checkout, burger-pass,
+ * orders-reconcile, sumup-webhook) gegen einen Speicher im Arbeitsspeicher mit
+ * ETag, onlyIfNew und onlyIfMatch wie @netlify/blobs v10. SumUp ist
+ * nachgebaut: Status je Checkout frei einstellbar, GET, DELETE und POST
+ * werden gezählt, Netzfehler und hängende Antworten lassen sich auslösen.
  * send-email ist nur ein Zähler.
  *
  * Geprüft:
@@ -19,8 +20,10 @@
  *   4-7  neuer Checkout mit supersedes: PAID (409), SumUp weg (503),
  *        PENDING (ablösen), falsche Checkout-ID (kein GET)
  *   8    dasselbe für giftcard-checkout und burger-pass
+ *   9    orders-reconcile prüft stornierte und abgebrochene Vorgänge nach
  *   10   Randfälle: PAID mit fremder Referenz, FAILED, DELETE scheitert,
  *        Datensatz ändert sich während der Abfrage, Speicherfehler, Frist
+ *   11   Abgleich: offene Vorgänge haben Vorrang vor der Nachprüfung
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -153,6 +156,7 @@ console.error = () => {}; console.warn = () => {};
 const kasse = require(F + '/sumup-checkout.js');
 const gutschein = require(F + '/giftcard-checkout.js');
 const pass = require(F + '/burger-pass.js');
+const abgleich = require(F + '/orders-reconcile.js');
 hook = require(F + '/sumup-webhook.js');
 const bp = require(F + '/lib/burger-pass.js');
 let lib = null;
@@ -423,6 +427,59 @@ const gutscheinKauf = (sup) => ({
       ok('[10] Referenz passt nicht zum Muster: nichts', e2 && e2.ergebnis === 'nichts' && rec(ref).status === 'pending', JSON.stringify(e2));
     }
   }
+
+  /* 9) orders-reconcile: Nachprüfung ---------------------------------------- */
+  console.log('\n[9] orders-reconcile prüft stornierte und abgebrochene Vorgänge nach');
+  for (const k of [...daten.keys()]) if (k.startsWith('orders|')) daten.delete(k);
+  const jetzt = Date.now();
+  const vorgang = (status, ck, sumupStatus, felder) => {
+    const ref = neueRef();
+    if (ck) SUMUP.set(ck, { status: sumupStatus, ref });
+    lege('orders', 'o:' + ref, { status, createdAt: iso(jetzt - 4 * 24 * STUNDE), checkoutId: ck, zahlweg: 'weiterleitung', order: bestellung(ref), ...felder });
+    return ref;
+  };
+  const refBezahlt = vorgang('cancelled', 'ck-r-bezahlt', 'PAID', { cancelledAt: iso(jetzt - STUNDE), cancelReason: 'user_back' });
+  const refAlt = vorgang('cancelled', 'ck-r-alt', 'PAID', { cancelledAt: iso(jetzt - 3 * 24 * STUNDE), cancelReason: 'user_back' });
+  const refFrisch = vorgang('cancelled', 'ck-r-frisch', 'PAID', { cancelledAt: iso(jetzt - STUNDE), cancelReason: 'superseded', nachgeprueftAt: iso(jetzt - 5 * 60000) });
+  const refAbgelaufen = vorgang('abandoned', 'ck-r-expired', 'EXPIRED', { abandonedAt: iso(jetzt - 2 * STUNDE), payStatus: 'PENDING' });
+  const refOffen = vorgang('cancelled', 'ck-r-offen', 'PENDING', { cancelledAt: iso(jetzt - 2 * STUNDE), cancelReason: 'user_back' });
+  const refOhne = vorgang('cancelled', null, null, { cancelledAt: iso(jetzt - STUNDE), cancelReason: 'eingabe' });
+  const vorherAlt = rec(refAlt), vorherFrisch = rec(refFrisch), vorherOhne = rec(refOhne);
+  aufrufe.length = 0;
+  let lauf = body(await abgleich.handler({}));
+  const webhook = aufrufe.filter((a) => a.art === 'WEBHOOK');
+  ok('[9] cancelled vor 1 h, SumUp PAID: Webhook intern angestoßen mit { id }',
+    webhook.length === 1 && JSON.parse(webhook[0].body).id === 'ck-r-bezahlt' && !!(webhook[0].kopf || {})['x-gnc-intern'], JSON.stringify(webhook));
+  ok('[9] … Webhook belebt den Vorgang und löst die Bestätigung aus', rec(refBezahlt).status === 'pending' && !!rec(refBezahlt).revivedAt && zaehle('MAIL') === 1, JSON.stringify(rec(refBezahlt)));
+  ok('[9] cancelled vor 3 Tagen: nicht geprüft', zaehle('GET', 'ck-r-alt') === 0 && gleich(rec(refAlt), vorherAlt));
+  ok('[9] cancelled, vor 5 Minuten schon nachgeprüft: nicht erneut', zaehle('GET', 'ck-r-frisch') === 0 && gleich(rec(refFrisch), vorherFrisch));
+  ok('[9] abandoned mit EXPIRED: endgueltig true, payStatus EXPIRED', rec(refAbgelaufen).endgueltig === true && rec(refAbgelaufen).payStatus === 'EXPIRED' && rec(refAbgelaufen).status === 'abandoned', JSON.stringify(rec(refAbgelaufen)));
+  ok('[9] cancelled, SumUp PENDING: nur nachgeprueftAt gesetzt', rec(refOffen).status === 'cancelled' && !!rec(refOffen).nachgeprueftAt && !rec(refOffen).endgueltig, JSON.stringify(rec(refOffen)));
+  ok('[9] cancelled ohne checkoutId: nicht geprüft', gleich(rec(refOhne), vorherOhne));
+  ok('[9] Ergebnis nennt nachgeprueft und reconciled', lauf.nachgeprueft === 3 && lauf.reconciled === 1, JSON.stringify(lauf));
+  // Zweiter Lauf, 20 Minuten später: der endgültige Fall bleibt draußen
+  const spaeter = rec(refAbgelaufen); spaeter.nachgeprueftAt = iso(jetzt - 20 * 60000); lege('orders', 'o:' + refAbgelaufen, spaeter);
+  const offen2 = rec(refOffen); offen2.nachgeprueftAt = iso(jetzt - 20 * 60000); lege('orders', 'o:' + refOffen, offen2);
+  aufrufe.length = 0;
+  lauf = body(await abgleich.handler({}));
+  ok('[9] nächster Lauf: endgültig geklärter Vorgang nicht mehr geprüft', zaehle('GET', 'ck-r-expired') === 0, JSON.stringify(aufrufe));
+  ok('[9] nächster Lauf: offener stornierter Vorgang nach 15 Minuten wieder geprüft', zaehle('GET', 'ck-r-offen') === 1, JSON.stringify(aufrufe));
+
+  /* 11) Vorrang der offenen Vorgänge ---------------------------------------- */
+  console.log('\n[11] Abgleich: offene Vorgänge zuerst, Nachprüfung zählt gegen die Höchstzahl');
+  for (const k of [...daten.keys()]) if (k.startsWith('orders|')) daten.delete(k);
+  const MAX = 40;   // MAX_CHECKS_PER_RUN in orders-reconcile.js
+  const refNach = vorgang('cancelled', 'ck-v-nach', 'PAID', { cancelledAt: iso(jetzt - STUNDE), cancelReason: 'user_back' });
+  const offene = [];
+  for (let i = 0; i < MAX; i++) offene.push(vorgang('pending', 'ck-v-' + i, 'PENDING', { createdAt: iso(jetzt - 10 * 60000) }));
+  aufrufe.length = 0;
+  lauf = body(await abgleich.handler({}));
+  ok('[11] 40 offene Vorgänge verbrauchen alle Prüfungen: Nachprüfung wartet', zaehle('GET', 'ck-v-nach') === 0 && zaehle('GET') === MAX && lauf.nachgeprueft === 0, JSON.stringify(lauf) + ' GET: ' + zaehle('GET'));
+  for (const r of offene) { const x = rec(r); x.status = 'completed'; x.completedAt = iso(jetzt); lege('orders', 'o:' + r, x); }
+  aufrufe.length = 0;
+  lauf = body(await abgleich.handler({}));
+  ok('[11] ohne offene Vorgänge: Nachprüfung läuft, Webhook angestoßen', zaehle('GET', 'ck-v-nach') >= 1 && zaehle('WEBHOOK') === 1 && lauf.nachgeprueft === 1, JSON.stringify(lauf));
+  ok('[11] … und der Vorgang ist wiederbelebt', rec(refNach).status === 'pending' && !!rec(refNach).revivedAt);
 
   console.log(`\n${n - fehler} von ${n} grün`);
   process.exit(fehler ? 1 : 0);
