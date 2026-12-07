@@ -148,7 +148,7 @@ function buildInvoiceBlock(order) {
   const posZeilen = (order.items || []).map(i => `
     <tr>
       <td style="padding:7px 14px;border-bottom:1px solid #eee;color:#333;font-size:13px;">
-        ${esc(i.name)}<br><span style="color:#999;font-size:12px;">${i.qty} &times; ${formatPrice(z(i.price) || z(i.total) / Math.max(1, i.qty))}</span>
+        ${esc(i.name)}<br><span style="color:#999;font-size:12px;">${esc(i.qty)} &times; ${formatPrice(z(i.price) || z(i.total) / Math.max(1, i.qty))}</span>
       </td>
       <td style="padding:7px 14px;border-bottom:1px solid #eee;text-align:right;color:#333;font-size:13px;white-space:nowrap;">
         ${formatPrice(z(i.total))}
@@ -182,11 +182,11 @@ function buildInvoiceBlock(order) {
   const vat = Array.isArray(order.vat) ? order.vat : [];
   const steuerZeilen = vat.map(v => `
     <tr>
-      <td style="padding:5px 14px;color:#666;font-size:12px;">Netto ${String(v.satz).replace('.', ',')}&nbsp;%</td>
+      <td style="padding:5px 14px;color:#666;font-size:12px;">Netto ${esc(String(v.satz).replace('.', ','))}&nbsp;%</td>
       <td style="padding:5px 14px;text-align:right;color:#666;font-size:12px;white-space:nowrap;">${formatPrice(z(v.netto))}</td>
     </tr>
     <tr>
-      <td style="padding:5px 14px;color:#666;font-size:12px;">zzgl. ${String(v.satz).replace('.', ',')}&nbsp;% USt.</td>
+      <td style="padding:5px 14px;color:#666;font-size:12px;">zzgl. ${esc(String(v.satz).replace('.', ','))}&nbsp;% USt.</td>
       <td style="padding:5px 14px;text-align:right;color:#666;font-size:12px;white-space:nowrap;">${formatPrice(z(v.steuer))}</td>
     </tr>`).join('');
 
@@ -260,7 +260,8 @@ function statusPageUrl(ref) {
   const secret = process.env.STATUS_UPDATE_SECRET || '';
   const k = require('crypto').createHash('sha256').update(ref + '|' + secret).digest('hex').slice(0, 20);
   const siteUrl = (process.env.SITE_URL || 'https://grillnchill-foodtruck.de').replace(/\/$/, '');
-  return siteUrl + '/s/' + ref + '?k=' + k;
+  // Kodiert, damit eine Referenz nie aus dem Link (und dem href in der Mail) ausbricht
+  return siteUrl + '/s/' + encodeURIComponent(ref) + '?k=' + k;
 }
 function blobStore(name) {
   const opts = { name, consistency: 'strong' };
@@ -690,7 +691,7 @@ function buildOrderConfirmationEmail(order) {
   const itemsHtml = (order.items || []).map(item => `
     <tr>
       <td style="padding:10px 14px;border-bottom:1px solid #eee;color:#333;">
-        ${esc(item.name)} <span style="color:#888;font-size:13px;">×&nbsp;${item.qty}</span>
+        ${esc(item.name)} <span style="color:#888;font-size:13px;">×&nbsp;${esc(item.qty)}</span>
       </td>
       <td style="padding:10px 14px;border-bottom:1px solid #eee;text-align:right;color:#333;font-weight:600;">
         ${formatPrice(item.total)}
@@ -712,7 +713,7 @@ function buildOrderConfirmationEmail(order) {
     <tr><td style="padding:8px 14px;color:#666;">Zwischensumme</td>
         <td style="padding:8px 14px;text-align:right;color:#666;">${formatPrice(order.subtotal)}</td></tr>`;
   const promoLabel = order.promo && order.promo.code
-    ? `Rabatt (${order.promo.code}${order.promo.pct ? ' \u2212' + order.promo.pct + '%' : ''})`
+    ? `Rabatt (${esc(order.promo.code)}${order.promo.pct ? ' \u2212' + esc(order.promo.pct) + '%' : ''})`
     : 'Rabatt';
   const dealAnteil = Math.min(Number(order.dealDiscount) || 0, Number(order.discount) || 0);
   const codeAnteil = (Number(order.discount) || 0) - dealAnteil;
@@ -741,7 +742,7 @@ function buildOrderConfirmationEmail(order) {
 
   const statusBtn = order.reference ? `
     <tr><td colspan="2" style="padding:18px 14px 4px;text-align:center;">
-      <a href="${statusPageUrl(order.reference)}" style="display:inline-block;background:#CC4715;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 26px;border-radius:10px;">Bestellstatus live verfolgen</a>
+      <a href="${esc(statusPageUrl(order.reference))}" style="display:inline-block;background:#CC4715;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:12px 26px;border-radius:10px;">Bestellstatus live verfolgen</a>
       <p style="margin:10px 0 0;font-size:11px;color:#8F8471;">Du siehst dort in Echtzeit, wann dein Essen fertig ist.</p>
     </td></tr>` : '';
 
@@ -932,7 +933,7 @@ function buildStatusUpdateEmail(order, status) {
 
         ${(status === 'delivered' || status === 'picked_up') && order.reference ? `
         <p style="margin:6px 0 0;">
-          <a href="${statusPageUrl(order.reference)}" style="display:inline-block;border:1px solid #E85A24;color:#E85A24;padding:8px 18px;border-radius:999px;text-decoration:none;font-weight:700;font-size:14px;">Wie war's?</a>
+          <a href="${esc(statusPageUrl(order.reference))}" style="display:inline-block;border:1px solid #E85A24;color:#E85A24;padding:8px 18px;border-radius:999px;text-decoration:none;font-weight:700;font-size:14px;">Wie war's?</a>
         </p>
         <p style="color:#888;font-size:12px;margin:6px 0 0;">Ein Tipp auf die Sterne genügt. Kubi liest jede Rückmeldung selbst.</p>
         ` : ''}
@@ -957,7 +958,7 @@ function buildStatusUpdateEmail(order, status) {
 
 function buildOwnerNotificationEmail(order, statusUpdateBaseUrl) {
   const itemsHtml = (order.items || []).map(item =>
-    `<tr><td style="padding:6px 12px;border-bottom:1px solid #eee;">${esc(item.name)} × ${item.qty}</td>
+    `<tr><td style="padding:6px 12px;border-bottom:1px solid #eee;">${esc(item.name)} × ${esc(item.qty)}</td>
          <td style="padding:6px 12px;border-bottom:1px solid #eee;text-align:right;">${formatPrice(item.total)}</td></tr>`
   ).join('');
 
@@ -994,7 +995,7 @@ function buildOwnerNotificationEmail(order, statusUpdateBaseUrl) {
       ${order.phone ? `📞 <a href="tel:${esc(order.phone)}" style="color:#FFC93C;text-decoration:none;">${esc(order.phone)}</a> · ` : ''}
       ✉️ <a href="mailto:${esc(order.email)}" style="color:#FFC93C;text-decoration:none;">${esc(order.email)}</a>
     </p>
-    ${order.customerOrderNo ? `<p style="margin:0 0 16px;"><span style="display:inline-block;background:#0A0A0A;border:1px solid #2A2520;border-radius:6px;padding:6px 12px;color:#FFC93C;font-size:13px;font-weight:700;">Stammkunden-Zähler: ${order.customerOrderNo}. Bestellung <span style="color:#888;font-weight:400;">(geräte-lokal gezählt)</span></span></p>` : ''}
+    ${order.customerOrderNo ? `<p style="margin:0 0 16px;"><span style="display:inline-block;background:#0A0A0A;border:1px solid #2A2520;border-radius:6px;padding:6px 12px;color:#FFC93C;font-size:13px;font-weight:700;">Stammkunden-Zähler: ${esc(order.customerOrderNo)}. Bestellung <span style="color:#888;font-weight:400;">(geräte-lokal gezählt)</span></span></p>` : ''}
     ${order.loyaltyProgress ? `<p style="margin:0 0 16px;"><span style="display:inline-block;background:#0A0A0A;border:1px solid #2A2520;border-radius:6px;padding:6px 12px;color:#6DBE45;font-size:13px;font-weight:700;">Treuekarte: ${formatPrice(order.loyaltyProgress.spent)} / ${formatPrice(order.loyaltyProgress.goal)}${order.loyaltyProgress.doppelt ? ' &middot; <span style="color:#FFC93C;">Black Friday: doppelt gezählt</span>' : ''}${order.loyaltyProgress.earned > 0 ? ' &middot; <span style="color:#FFC93C;">★ Menü aufs Haus erreicht!</span>' : ''}${order.loyaltyProgress.applied && order.loyaltyDiscount ? ` &middot; <span style="color:#FFC93C;">${order.loyaltyType === 'menu' ? 'Menü aufs Haus eingelöst' : 'Bonus eingelöst'} (−${formatPrice(order.loyaltyDiscount)})</span>` : ''} <span style="color:#888;font-weight:400;">(geräte-lokal)</span></span></p>` : ''}
 
     <div style="background:#0A0A0A;padding:14px 16px;border-radius:8px;margin:16px 0;border-left:4px solid ${order.mode === 'delivery' ? '#E85A24' : '#6DBE45'};">
@@ -1195,12 +1196,12 @@ async function sendTelegram(order) {
   if (order.scheduledFor) L.push(`Vorbestellung: ${e(order.scheduledFor)}`);
   else if (order.pickupTime) L.push(`Zeit: ${e(order.pickupTime)}`);
   L.push('');
-  (order.items || []).forEach(it => L.push(`• ${it.qty}× ${e(it.name)}`));
+  (order.items || []).forEach(it => L.push(`• ${e(it.qty)}× ${e(it.name)}`));
   L.push('');
   const dealTg = Math.min(Number(order.dealDiscount) || 0, Number(order.discount) || 0);
   if (dealTg > 0) L.push(`🎂 Geburtstags-Deal: -${formatPrice(dealTg)}`);
   if ((Number(order.discount) || 0) - dealTg > 0.004) {
-    const pl = order.promo && order.promo.code ? ` (${order.promo.code}${order.promo.pct ? ' −' + order.promo.pct + '%' : ''})` : '';
+    const pl = order.promo && order.promo.code ? ` (${e(order.promo.code)}${order.promo.pct ? ' −' + e(order.promo.pct) + '%' : ''})` : '';
     L.push(`Rabatt${pl}: -${formatPrice(order.discount - dealTg)}`);
   }
   if (order.loyaltyDiscount > 0) L.push(`${order.loyaltyType === 'menu' ? '🎁 <b>' + e(treueLabel(order)) + '</b>' : 'Treuebonus'}: -${formatPrice(order.loyaltyDiscount)}`);
@@ -1208,7 +1209,7 @@ async function sendTelegram(order) {
   L.push(`<b>Gesamt: ${formatPrice(order.total)}</b>`);
   L.push(`Zahlung: ${order.payment === 'firma' ? 'Firmenrechnung ' + e(order.firmaName) + ', nicht kassieren' : (order.payment === 'sumup' ? (order.paymentPending ? 'Online (ausstehend)' : 'Online bezahlt') : 'Bar/EC vor Ort')}`);
   if (order.note) L.push(`Notiz: ${e(order.note)}`);
-  if (order.customerOrderNo) L.push(`Stammkunden-Zähler: ${order.customerOrderNo}. Bestellung`);
+  if (order.customerOrderNo) L.push(`Stammkunden-Zähler: ${e(order.customerOrderNo)}. Bestellung`);
   if (order.loyaltyProgress) {
     let lp = `Treuekarte: ${formatPrice(order.loyaltyProgress.spent)} / ${formatPrice(order.loyaltyProgress.goal)}`;
     if (order.loyaltyProgress.doppelt) lp += ' · Black Friday: doppelt gezählt';
@@ -1242,6 +1243,32 @@ async function addRevenue(s, patch) {
     }
     await s.setJSON(key, agg);
   } catch (e) {}
+}
+
+/* Bestelldaten aus dem Netz auf erlaubte Werte bringen, bevor Mail, Telegram,
+   Archiv oder Rechnung sie lesen. Der Handler ist von außen offen; ohne das
+   landeten rohe Werte (Menge, Zähler, Aktionscode) in Mails vom echten
+   Absender. Gibt false zurück, wenn die Referenz unbrauchbar ist. */
+const REFERENZ_MUSTER = /^[A-Za-z0-9-]{1,60}$/;
+const PROMO_MUSTER = /^[A-Z0-9ÄÖÜŞĞÇ]{3,20}$/;   // gleiches Muster wie im Shop (index.html)
+function bestellungNormalisieren(order) {
+  if (typeof order.reference !== 'string' || !REFERENZ_MUSTER.test(order.reference)) return false;
+  order.items = Array.isArray(order.items)
+    ? order.items
+        .filter((i) => i && typeof i === 'object' && !Array.isArray(i))
+        .map((i) => { i.qty = Math.min(99, Math.max(1, parseInt(i.qty, 10) || 1)); return i; })
+    : [];
+  order.customerOrderNo = Number.isSafeInteger(order.customerOrderNo) && order.customerOrderNo > 0
+    ? order.customerOrderNo : null;
+  const p = order.promo;
+  if (p && typeof p === 'object' && typeof p.code === 'string' && PROMO_MUSTER.test(p.code)) {
+    // Prozentsatz der Aktionsstaffel steht neben dem Code in Mail und Telegram
+    order.promo = { code: p.code };
+    if (Number.isInteger(p.pct) && p.pct > 0 && p.pct <= 100) order.promo.pct = p.pct;
+  } else {
+    order.promo = null;
+  }
+  return true;
 }
 
 // Idempotenz-Hülle siehe Dateiende (lib/idempotenz.js)
@@ -1444,6 +1471,9 @@ const mailHandler = async (event) => {
     const bestellHalt = await grenzen(event, 'bestellung', { mail: order.email, tel: order.phone });
     if (bestellHalt) return bestellHalt;
   }
+
+  // Referenz, Mengen, Stammkunden-Zähler und Aktionscode prüfen (alle Bestell-Typen)
+  if (!bestellungNormalisieren(order)) return json(400, { error: 'reference' });
 
   /* Betrag serverseitig nachrechnen, BEVOR daraus Ticket, Mail, Archiv,
      Rechnung und Treuegutschrift entstehen.
