@@ -13728,45 +13728,6 @@ function buildOrderDescription(o) {
   return parts.join(' · ').replace(/<[^>]*>/g, '').substring(0, 100);
 }
 
-// WhatsApp-Nachricht aus Order-Daten zusammenbauen
-function buildWhatsAppMessage(o, sumupPending, statusLinks) {
-  let m = `*Neue Bestellung – Grill'n Chill*\n\n`;
-  m += `*Name:* ${o.name}\n`;
-  m += `*Tel:* ${o.phone}\n`;
-  if (o.email) m += `*E-Mail:* ${o.email}\n`;
-  m += `*Modus:* ${o.mode === 'pickup' ? '📦 Abholung' : '🛵 Lieferung'}\n`;
-
-  if (o.mode === 'delivery' && o.deliveryAddress) {
-    m += `*Adresse:* ${o.deliveryAddress.street}, ${o.deliveryAddress.zip} ${o.deliveryAddress.city}\n`;
-    if (o.deliveryAddress.zone) {
-      m += `*Zone:* ${o.deliveryAddress.zone} (${o.deliveryAddress.distance.toFixed(1)} km)\n`;
-    }
-  } else if (o.mode === 'pickup') {
-    m += `*Abholzeit:* ${o.pickupTime}\n`;
-  }
-
-  m += `*Bezahlung:* ${o.payment === 'firma' ? 'Firmenrechnung ' + (o.firmaName || '') + ', nicht kassieren' : (o.payment === 'sumup' ? (sumupPending ? '💳 Online (SumUp) – ZAHLUNG AUSSTEHEND' : '💳 Online (SumUp) ✅ BEZAHLT') : '💶 Bar / EC vor Ort')}\n`;
-  if (o.note) m += `*Notiz:* ${o.note}\n`;
-  if (o.promo) m += `\n💸 *Promo:* ${o.promo.code} (Nutzung ${o.promo.usage}/${o.promo.max} für diese Tel-Nr)\n`;
-
-  m += `\n*Bestellung:*\n`;
-  o.items.forEach(i => {
-    m += `• ${i.qty}× ${i.name} (${formatPrice(i.total)})\n`;
-  });
-
-  m += `\n*Zwischensumme:* ${formatPrice(o.subtotal)}\n`;
-  if (o.discount > 0) m += `*Rabatt:* -${formatPrice(o.discount)}\n`;
-  if (o.loyaltyDiscount > 0) m += `*${o.loyaltyType === 'menu' ? 'Menü aufs Haus' : 'Treuebonus'}:* -${formatPrice(o.loyaltyDiscount)}\n`;
-  if (o.deliveryFee > 0) m += `*Liefergebühr:* ${formatPrice(o.deliveryFee)}\n`;
-  if (o.tip > 0) m += `*Trinkgeld:* ${formatPrice(o.tip)} 💛\n`;
-  m += `*Gesamt: ${formatPrice(o.total)}*`;
-
-  // Status-Links anhängen (falls vorhanden)
-  if (statusLinks) m += buildStatusLinksText(statusLinks);
-
-  return m;
-}
-
 function resetOrder() {
   cart = {};
   saveCart();
@@ -18774,7 +18735,7 @@ function abholnrAngekommen(order) {
 }
 
 // E-Mail-Versand via Netlify Function.
-// Rückgabe: false bei Fehler, sonst statusLinks-Objekt (oder true wenn keine Links)
+// Rückgabe: false bei Fehler, sonst true
 async function sendOrderConfirmationEmails(orderData) {
   if (!orderData.email) return true; // Keine E-Mail = kein Versand, aber kein Fehler
   const payload = {
@@ -18855,7 +18816,7 @@ async function sendOrderConfirmationEmails(orderData) {
       orderData.abholnr = data.abholnr;
       abholnrAngekommen(orderData);
     }
-    return data?.statusLinks || true;
+    return true;
   } catch (e) {
     console.warn('E-Mail-Versand fehlgeschlagen:', e);
     return false;
@@ -18923,17 +18884,6 @@ async function sendOwnerOrderNotification(orderData) {
     console.warn('Owner-Benachrichtigung fehlgeschlagen:', e);
     return false;
   }
-}
-
-// Baut die Status-Links als Text-Block für die WhatsApp-Nachricht
-function buildStatusLinksText(statusLinks) {
-  if (!statusLinks) return '';
-  let t = `\n\n━━━━━━━━━━━━━━\n📲 *Status an Kunde senden:*\n`;
-  if (statusLinks.preparing)        t += `\n👨‍🍳 In Zubereitung:\n${statusLinks.preparing}\n`;
-  if (statusLinks.on_the_way)       t += `\n🛵 Unterwegs:\n${statusLinks.on_the_way}\n`;
-  if (statusLinks.ready_for_pickup) t += `\n✅ Abholbereit:\n${statusLinks.ready_for_pickup}\n`;
-  if (statusLinks.delivered)        t += `\n🎉 Geliefert:\n${statusLinks.delivered}\n`;
-  return t;
 }
 
 /* ====================================================================

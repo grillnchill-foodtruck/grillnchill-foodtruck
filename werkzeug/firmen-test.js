@@ -86,8 +86,8 @@ const STEUER = new Function('MENU', 'entryUnitPrice', html.slice(sv, sb) + '\nre
 let fehler = 0, n = 0;
 const ok = (name, b, info) => { n++; process.stdout.write((b ? '✅ ' : '❌ ') + name + (b || !info ? '' : '  → ' + info) + '\n'); if (!b) fehler++; };
 let ip = 1;
-const ev = (body, eigeneIp, methode) => ({ httpMethod: methode || 'POST', headers: { 'x-nf-client-connection-ip': eigeneIp || ('10.9.0.' + (ip++ % 250)) }, body: JSON.stringify(body) });
-const call = async (h, body, eigeneIp) => { const r = await h.handler(ev(body, eigeneIp)); let d = {}; try { d = JSON.parse(r.body); } catch (e) {} return { s: r.statusCode, d, r }; };
+const ev = (body, eigeneIp, methode, extra) => ({ httpMethod: methode || 'POST', headers: { 'x-nf-client-connection-ip': eigeneIp || ('10.9.0.' + (ip++ % 250)), ...(extra || {}) }, body: JSON.stringify(body) });
+const call = async (h, body, eigeneIp, extra) => { const r = await h.handler(ev(body, eigeneIp, undefined, extra)); let d = {}; try { d = JSON.parse(r.body); } catch (e) {} return { s: r.statusCode, d, r }; };
 
 /* Bestellung so, wie die Kasse sie für "Auf Firmenrechnung" baut */
 let refZaehler = 0;
@@ -212,7 +212,9 @@ const bestellen = (o, eigeneIp) => call(mail, { type: 'order_confirmation', orde
   o = bestellung({ korb: KORB_KLEIN, email: 'lena@beispiel-gmbh.de', code: firma.code, ref: 'GNC-1' });
   ok('Bestellung mit erfundener Bestellnummer: 403', (await bestellen(o)).d.grund === 'pruefung');
   r = await call(mail, { type: 'owner_notification', order: bestellung({ korb: KORB_KLEIN, email: 'lena@beispiel-gmbh.de', code: firma.code }) });
-  ok('Firmenrechnung über owner_notification: 400', r.s === 400 && r.d.error === 'firma');
+  ok('Firmenrechnung über owner_notification von außen: 403 (nur noch intern)', r.s === 403);
+  r = await call(mail, { type: 'owner_notification', order: bestellung({ korb: KORB_KLEIN, email: 'lena@beispiel-gmbh.de', code: firma.code }) }, null, require('../netlify/functions/lib/bremse').internHeader());
+  ok('Firmenrechnung über owner_notification intern: 400', r.s === 400 && r.d.error === 'firma');
 
   // Gutschein, Stempelkarte, Trinkgeld und ein zu niedriger Betrag aus dem Browser
   o = bestellung({ korb: KORB_KLEIN, email: 'lena@beispiel-gmbh.de', code: firma.code });

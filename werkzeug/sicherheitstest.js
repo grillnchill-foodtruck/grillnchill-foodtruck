@@ -274,10 +274,10 @@ const guard = () => [...daten.keys()].filter((k) => k.startsWith('authguard|'));
 
   // Bestellweg (send-email) je E-Mail
   gr = [];
-  for (let i = 0; i <= G.bestellung.mail[0]; i++) gr.push(await call(mail, { type: 'owner_notification', order: { reference: 'GNC-' + (1e12 + i), email: 'viel@example.com', name: 'T', items: [], total: 10 } }, '10.160.0.' + (i + 1)));
+  for (let i = 0; i <= G.bestellung.mail[0]; i++) gr.push(await call(mail, { type: 'order_confirmation', order: { reference: 'GNC-' + (1e12 + i), email: 'viel@example.com', name: 'T', mode: 'pickup', payment: 'cash', items: [], total: 10 } }, '10.160.0.' + (i + 1)));
   ok('Bestellweg je E-Mail: ' + G.bestellung.mail[0] + ' durch, der nächste 429', gr.slice(0, -1).every((x) => x.s !== 429) && gr[gr.length - 1].s === 429);
   ok('Bestellweg: interner Aufruf (SumUp-Webhook) kommt trotzdem durch',
-    (await call(mail, { type: 'owner_notification', order: { reference: 'GNC-1999', email: 'viel@example.com', name: 'T', items: [], total: 10 } }, '10.160.1.1', bremse.internHeader())).s !== 429);
+    (await call(mail, { type: 'order_confirmation', order: { reference: 'GNC-1999', email: 'viel@example.com', name: 'T', mode: 'pickup', payment: 'cash', items: [], total: 10 } }, '10.160.1.1', bremse.internHeader())).s !== 429);
 
   /* ---- Notbremse über alle Absender mit Telegram-Drossel -------------------- */
   const telegramm = [];

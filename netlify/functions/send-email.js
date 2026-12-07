@@ -70,6 +70,7 @@ const { pruefeUndKorrigiere } = require('./lib/preisberechnung');
 const { codeSchluessel, codeNormalisieren } = require('./lib/gutschein-code');
 const gutscheinNutzung = require('./lib/gutschein-nutzung');
 const { schutz, saeubern, istIntern, grenzen } = require('./lib/bremse');
+const { statusLink: statusLinkBauen } = require('./lib/statuslink');
 const { vergebeAbholnr, abholTagFuer, nrText } = require('./lib/abholnummer');
 const firmen = require('./lib/firmen');   // Firmen-Mittag auf Monatsrechnung (Paket firmen)
 
@@ -954,24 +955,14 @@ function buildStatusUpdateEmail(order, status) {
   };
 }
 
-function buildOwnerNotificationEmail(order, statusUpdateBaseUrl, statusToken) {
+function buildOwnerNotificationEmail(order, statusUpdateBaseUrl) {
   const itemsHtml = (order.items || []).map(item =>
     `<tr><td style="padding:6px 12px;border-bottom:1px solid #eee;">${esc(item.name)} × ${item.qty}</td>
          <td style="padding:6px 12px;border-bottom:1px solid #eee;text-align:right;">${formatPrice(item.total)}</td></tr>`
   ).join('');
 
-  const ref = encodeURIComponent(order.reference);
-  const tok = encodeURIComponent(statusToken);
-  const orderJson = encodeURIComponent(JSON.stringify({
-    reference: order.reference,
-    name: order.name,
-    email: order.email,
-    total: order.total,
-    abholnr: Number.isInteger(order.abholnr) ? order.abholnr : undefined,
-  }));
-
-  const statusLink = (status) =>
-    `${statusUpdateBaseUrl}/status-update?ref=${ref}&status=${status}&token=${tok}&order=${orderJson}`;
+  // Je Knopf ein eigener Token nur für diese Bestellung und diesen Status (lib/statuslink.js)
+  const statusLink = (status) => statusLinkBauen(statusUpdateBaseUrl, order.reference, status);
 
   const buttons = order.mode === 'delivery'
     ? `
@@ -1149,34 +1140,6 @@ function buildCateringConfirmationEmail(c) {
   };
 }
 
-// Generiert signierte Status-Links für eine Bestellung (für WhatsApp)
-function buildStatusLinks(order, siteUrl, statusSecret) {  const ref = encodeURIComponent(order.reference);
-  const tok = encodeURIComponent(statusSecret);
-  const orderJson = encodeURIComponent(JSON.stringify({
-    reference: order.reference,
-    name: order.name,
-    email: order.email,
-    total: order.total,
-    abholnr: Number.isInteger(order.abholnr) ? order.abholnr : undefined,
-  }));
-  const link = (status) =>
-    `${siteUrl}/status-update?ref=${ref}&status=${status}&token=${tok}&order=${orderJson}`;
-
-  // Je nach Modus unterschiedliche Status
-  if (order.mode === 'delivery') {
-    return {
-      preparing:  link('preparing'),
-      on_the_way: link('on_the_way'),
-      delivered:  link('delivered'),
-    };
-  }
-  return {
-    preparing:        link('preparing'),
-    ready_for_pickup: link('ready_for_pickup'),
-    delivered:        link('delivered'),
-  };
-}
-
 // ============================================================
 //  Brevo API-Aufruf
 // ============================================================
@@ -1332,9 +1295,9 @@ const mailHandler = async (event) => {
     return json(400, { error: 'Missing type' });
   }
   // Gutschein- und Status-Mails löst nur der eigene Server aus (SumUp-Webhook,
-  // Admin-Aktionen, Statuslinks). Von außen ließen sich sonst echt aussehende
+  // Admin-Aktionen, Statuslinks, Inhabermail mit Status-Knöpfen). Von außen ließen sich sonst echt aussehende
   // Grill'n-Chill-Mails mit erfundenem Inhalt an jede Adresse schicken.
-  if ((type === 'giftcard' || type === 'status_update' || type === 'intern_bestaetigung') && !istIntern(event)) {
+  if ((type === 'giftcard' || type === 'status_update' || type === 'intern_bestaetigung' || type === 'owner_notification') && !istIntern(event)) {
     return json(403, { error: 'forbidden' });
   }
 
@@ -1523,8 +1486,7 @@ const mailHandler = async (event) => {
           const existing = await blobStore('orders').get(k, { type: 'json' });
           if (existing && existing.status === 'completed') {
             if (Number.isInteger(existing.abholnr)) order.abholnr = existing.abholnr;
-            const statusLinks = buildStatusLinks(order, siteUrl, statusSecret);
-            return json(200, { sent: 0, duplicate: true, type, statusLinks,
+            return json(200, { sent: 0, duplicate: true, type,
               abholnr: Number.isInteger(existing.abholnr) ? existing.abholnr : null });
           }
         }
@@ -1637,7 +1599,7 @@ const mailHandler = async (event) => {
       }
 
       const customerMail = buildOrderConfirmationEmail(order);
-      const ownerMail = buildOwnerNotificationEmail(order, siteUrl, statusSecret);
+      const ownerMail = buildOwnerNotificationEmail(order, siteUrl);
 
       await Promise.all([
         // Kunde und Inhaber bekommen dieselben Rechnungsdateien
@@ -1647,9 +1609,6 @@ const mailHandler = async (event) => {
           { email: ownerEmail, name: 'Grilln Chill' }, ownerMail.subject, ownerMail.html, anhaenge),
         sendTelegram(order),
       ]);
-
-      // Status-Links für WhatsApp generieren (signiert mit Secret, das nur hier bekannt ist)
-      const statusLinks = buildStatusLinks(order, siteUrl, statusSecret);
 
       // S1/S4: Treue-/Umsatz-/Referral-Gutschrift nur für verifizierte Bestellungen.
       //  - INTERNAL_HOOK_SECRET NICHT gesetzt  -> Schutz inaktiv, altes Verhalten (nichts bricht beim Deploy).
@@ -1676,7 +1635,7 @@ const mailHandler = async (event) => {
         }
       }
 
-      return json(200, { sent: 2, type, statusLinks, statusUrl: order.reference ? statusPageUrl(order.reference) : null,
+      return json(200, { sent: 2, type, statusUrl: order.reference ? statusPageUrl(order.reference) : null,
         abholnr: Number.isInteger(order.abholnr) ? order.abholnr : null });
     }
 
@@ -1693,11 +1652,10 @@ const mailHandler = async (event) => {
     // Type 1b: Nur Owner-Benachrichtigung (z. B. sofort bei Online-Zahlung, vor SumUp)
     if (type === 'owner_notification') {
       delete order.abholnr;   // vergibt nur order_confirmation
-      const ownerMail = buildOwnerNotificationEmail(order, siteUrl, statusSecret);
+      const ownerMail = buildOwnerNotificationEmail(order, siteUrl);
       await sendViaBreve(apiKey, senderEmail, senderName,
         { email: ownerEmail, name: 'Grilln Chill' }, ownerMail.subject, ownerMail.html);
-      const statusLinks = buildStatusLinks(order, siteUrl, statusSecret);
-      return json(200, { sent: 1, type, statusLinks, statusUrl: order.reference ? statusPageUrl(order.reference) : null });
+      return json(200, { sent: 1, type, statusUrl: order.reference ? statusPageUrl(order.reference) : null });
     }
 
     // Type 2: Status-Update an Kunde
