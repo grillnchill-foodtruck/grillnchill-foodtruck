@@ -66,7 +66,7 @@ const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 const crypto = require('crypto');
 const { getStore } = require('@netlify/blobs');
 const { buildInvoicePdf, buildInvoiceXml, trinkgeldImVat } = require('./lib/invoice');
-const { pruefeUndKorrigiere } = require('./lib/preisberechnung');
+const { pruefeUndKorrigiere, istTestCode } = require('./lib/preisberechnung');
 const { codeSchluessel, codeNormalisieren } = require('./lib/gutschein-code');
 const gutscheinNutzung = require('./lib/gutschein-nutzung');
 const { schutz, saeubern, istIntern, grenzen } = require('./lib/bremse');
@@ -1271,6 +1271,39 @@ function bestellungNormalisieren(order) {
   return true;
 }
 
+/* Zahlung direkt bei SumUp nachsehen, wie sumup-webhook.js. Liefert Status und
+   bereinigte Referenz, oder null bei Netzfehler, Zeitüberschreitung (8 s) oder
+   einer Antwort, die nicht ok ist. */
+async function sumupZahlung(checkoutId) {
+  const apiKey = process.env.SUMUP_API_KEY || '';
+  if (!apiKey) return null;
+  const abbruch = new AbortController();
+  const uhr = setTimeout(() => abbruch.abort(), 8000);
+  try {
+    const res = await fetch('https://api.sumup.com/v0.1/checkouts/' + encodeURIComponent(checkoutId), {
+      headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+      signal: abbruch.signal,
+    });
+    if (!res || !res.ok) return null;
+    const d = await res.json().catch(() => null);
+    if (!d || typeof d !== 'object') return null;
+    return {
+      status: String(d.status || '').toUpperCase(),
+      referenz: String(d.checkout_reference || '').replace(/[^A-Za-z0-9-]/g, '').slice(0, 60),
+    };
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(uhr);
+  }
+}
+
+// Antwort für eine schon abgeschlossene Bestellung (Webhook, Rückkehr und Abgleich überlappen)
+function doppeltAntwort(rec, type) {
+  const nr = rec && Number.isInteger(rec.abholnr) ? rec.abholnr : null;
+  return json(200, { sent: 0, duplicate: true, type, abholnr: nr });
+}
+
 // Idempotenz-Hülle siehe Dateiende (lib/idempotenz.js)
 const mailHandler = async (event) => {
   // Grundschutz: Anfragen je Absender und Größe begrenzen (lib/bremse.js)
@@ -1461,15 +1494,55 @@ const mailHandler = async (event) => {
     }
   }
 
-  const order = input.order;
+  let order = input.order;
   if (!order || !order.email || !order.reference) {
     return json(400, { error: 'Missing required fields', hint: 'order.email und order.reference sind Pflicht' });
+  }
+  // Diese Felder setzt nur der Server (Truck-Kasse, Zahlungsstand, Karte).
+  // Von außen verworfen, bevor irgendetwas sie liest.
+  if (!istIntern(event)) {
+    delete order.paidWith; delete order.paymentPending; delete order.card;
   }
   // Je E-Mail, je Telefon und Notbremse über alle Absender (lib/bremse.js,
   // GRENZEN.bestellung). Interne Aufrufe (SumUp-Webhook, Abgleich) zählen nicht.
   if (type === 'order_confirmation' || type === 'owner_notification') {
     const bestellHalt = await grenzen(event, 'bestellung', { mail: order.email, tel: order.phone });
     if (bestellHalt) return bestellHalt;
+  }
+
+  /* „Online bezahlt“ von außen nur mit echter Zahlung. Der Browser meldet sich
+     nach der Rückkehr von SumUp; geglaubt wird ihm nichts: Es braucht den
+     Kassen-Datensatz aus sumup-checkout.js und eine bei SumUp bestätigte
+     Zahlung für genau diese Referenz. Dann gilt die gespeicherte Bestellung,
+     nicht die aus dem Browser (sonst ließe sich nach einer kleinen Zahlung
+     eine größere bestätigen). Webhook und Abgleich rufen intern auf und haben
+     selbst bei SumUp nachgesehen. Testbestellungen nur mit gültigem Code.
+     Steht vor Preisprüfung, Abholnummer, Bestand, Rechnung und jeder Mail. */
+  if (type === 'order_confirmation' && !istIntern(event) && order.payment === 'sumup'
+      && !(order.isTest && istTestCode(order.testCode))) {
+    const ref = String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
+    let rec;
+    try {
+      rec = await blobStore('orders').get('o:' + ref, { type: 'json' });
+    } catch (e) {
+      console.error('Zahlungsprüfung:', e && e.message);
+      return json(503, { error: 'pruefung' });
+    }
+    if (!rec || !rec.checkoutId || !rec.order || typeof rec.order !== 'object') {
+      return json(402, { error: 'not_paid' });
+    }
+    // Erledigt oder erstattet: nie ein zweites Mal bestätigen (wie sumup-webhook.js)
+    if (rec.status === 'completed' || rec.status === 'refunded') return doppeltAntwort(rec, type);
+    const zahlung = await sumupZahlung(rec.checkoutId);
+    if (!zahlung) return json(503, { error: 'pruefung' });
+    // Nur PAID für genau diese Referenz. Steht der Datensatz auf storniert oder
+    // abgebrochen, zählt trotzdem die echte Zahlung (wie sumup-webhook.js).
+    if (zahlung.status !== 'PAID' || zahlung.referenz !== ref) return json(402, { error: 'not_paid' });
+    order = rec.order;
+    order.reference = ref;
+    if (!order.email) {
+      return json(400, { error: 'Missing required fields', hint: 'order.email und order.reference sind Pflicht' });
+    }
   }
 
   // Referenz, Mengen, Stammkunden-Zähler und Aktionscode prüfen (alle Bestell-Typen)
@@ -1514,11 +1587,7 @@ const mailHandler = async (event) => {
         if (order.reference) {
           const k = 'o:' + String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
           const existing = await blobStore('orders').get(k, { type: 'json' });
-          if (existing && existing.status === 'completed') {
-            if (Number.isInteger(existing.abholnr)) order.abholnr = existing.abholnr;
-            return json(200, { sent: 0, duplicate: true, type,
-              abholnr: Number.isInteger(existing.abholnr) ? existing.abholnr : null });
-          }
+          if (existing && existing.status === 'completed') return doppeltAntwort(existing, type);
         }
       } catch (e) {}
 

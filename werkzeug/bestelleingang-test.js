@@ -10,8 +10,14 @@
  * Geprüft:
  *   A3  Rohe Werte aus dem Browser landen nicht in Mails und Telegram:
  *       Referenz nur [A-Za-z0-9-], Mengen 1 bis 99, Stammkunden-Zähler nur
- *       als Zahl, Aktionscode nur im Shop-Muster. Gilt für alle
- *       Bestell-Typen, auch für interne Aufrufe.
+ *       als Zahl, Aktionscode nur im Shop-Muster. Gilt auch für die
+ *       gespeicherte Bestellung, die bei Online-Zahlung an ihre Stelle tritt.
+ *   D3  „Online bezahlt“ von außen nur mit Kassen-Datensatz und einer bei
+ *       SumUp bestätigten Zahlung. Dann zählt die gespeicherte Bestellung,
+ *       nicht die aus dem Browser. Interne Aufrufe (Webhook, Abgleich) und
+ *       Testbestellungen mit gültigem Code fragen SumUp nicht.
+ *       Felder, die nur der Server setzt (paidWith, paymentPending, card),
+ *       werden von außen verworfen.
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -172,6 +178,158 @@ const kasse = (ref, order, extra) => lege('orders', 'o:' + ref, Object.assign({
 
   // Statuslink in der Kundenmail
   ok('Statuslink: href ohne rohe Zeichen, Referenz im Pfad', km2 && km2.htmlContent.includes('href="https://example.org/s/' + ref2 + '?k='));
+
+  // 11. paidWith, paymentPending von außen
+  netz.length = 0;
+  const ref11 = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref11, 8, {
+    paidWith: 'Bereits online bezahlt', paymentPending: true, card: { type: 'VISA', last4: '4242' },
+    company: 'Testfirma GmbH', invoiceAddress: { street: 'Teststraße 1', zip: '33602', city: 'Bielefeld' },
+  }) });
+  ok('11. Barzahlung mit paidWith und paymentPending von außen: 200', r.s === 200, r.raw);
+  ok('11. „Bereits online bezahlt“ in keiner Mail und nicht im Telegram', brevo().length === 2 && !alles().includes('Bereits online bezahlt'));
+  ok('11. Kein Hinweis „Online-Zahlung wird gerade abgeschlossen“, kein „(Online)“ im Betreff',
+    !alles().includes('Online-Zahlung wird gerade abgeschlossen') && !alles().includes('Online-Zahlung wird noch abgeschlossen') && !inhaberMail().subject.includes('(Online)'));
+  ok('11. Rechnung zeigt „Vor Ort (bar oder Karte)“', kundenMail('kunde8@example.org').htmlContent.includes('Vor Ort (bar oder Karte)'));
+  const a11 = lies('orders', 'o:' + ref11);
+  ok('11. Archiv ohne paidWith, paymentPending, card', a11 && !('paidWith' in a11.order) && !('paymentPending' in a11.order) && !('card' in a11.order));
+
+  /* ======================= D3: Online bezahlt ========================== */
+  console.log('\n[D3 Online-Zahlung]');
+
+  // 4. Ohne Kassen-Datensatz
+  netz.length = 0; sumupAufrufe.length = 0;
+  const ref4 = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(ref4, 10, { payment: 'sumup' }) });
+  ok('4. payment sumup von außen ohne o:<ref>: 402 not_paid', r.s === 402 && r.d.error === 'not_paid', r.raw);
+  ok('4. … kein Brevo, kein Telegram, kein Archiv, keine Abholnummer, keine SumUp-Abfrage',
+    brevo().length === 0 && telegramme().length === 0 && lies('orders', 'o:' + ref4) === null && !abholnrVergeben(ref4) && sumupAufrufe.length === 0);
+
+  // 4b. Datensatz ohne checkoutId
+  const ref4b = neueRef();
+  kasse(ref4b, bestellung(ref4b, 11, { payment: 'sumup' }), { checkoutId: null });
+  netz.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref4b, 11, { payment: 'sumup' }) });
+  ok('4b. o:<ref> ohne checkoutId: 402, keine Mail, Datensatz bleibt pending',
+    r.s === 402 && r.d.error === 'not_paid' && brevo().length === 0 && lies('orders', 'o:' + ref4b).status === 'pending');
+
+  // 5. SumUp meldet PENDING
+  const ref5 = neueRef();
+  kasse(ref5, bestellung(ref5, 12, { payment: 'sumup' }));
+  SUMUP.set('ck-' + ref5, { status: 'PENDING', ref: ref5 });
+  netz.length = 0; sumupAufrufe.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref5, 12, { payment: 'sumup' }) });
+  ok('5. SumUp PENDING: 402 not_paid, keine Mail, kein Telegram', r.s === 402 && r.d.error === 'not_paid' && brevo().length === 0 && telegramme().length === 0, r.raw);
+  ok('5. … genau eine SumUp-Abfrage mit Bearer-Schlüssel und Abbruchsignal',
+    sumupAufrufe.length === 1 && sumupAufrufe[0].url === 'https://api.sumup.com/v0.1/checkouts/' + encodeURIComponent('ck-' + ref5)
+    && /^Bearer /.test(((sumupAufrufe[0].opts.headers) || {}).Authorization || '') && !!sumupAufrufe[0].opts.signal
+    && typeof sumupAufrufe[0].opts.signal.aborted === 'boolean');
+  ok('5. … Datensatz bleibt pending, keine Abholnummer', lies('orders', 'o:' + ref5).status === 'pending' && !abholnrVergeben(ref5));
+
+  // 6. PAID: gespeicherte Bestellung statt Browser
+  const ref6 = neueRef();
+  kasse(ref6, bestellung(ref6, 13, { payment: 'sumup', customerOrderNo: '<b>9</b>', items: [{ name: 'Classic Burger', qty: '1', price: W1, total: W1 }] }));
+  SUMUP.set('ck-' + ref6, { status: 'PAID', ref: ref6 });
+  netz.length = 0;
+  const browser6 = bestellung(ref6, 13, {
+    payment: 'sumup', email: 'fremd@example.net', cartSnapshot: korb(10),
+    items: [{ name: 'Classic Burger', qty: 10, price: W1, total: 10 * W1 }], subtotal: 10 * W1, total: 10 * W1,
+  });
+  r = await post({ type: 'order_confirmation', order: browser6 });
+  ok('6. SumUp PAID mit passender Referenz: 200', r.s === 200 && r.d.sent === 2, r.raw);
+  const im6 = inhaberMail();
+  ok('6. Inhabermail zeigt die gespeicherte Bestellung (Menge 1, ' + W1 + ' €), nicht 10 Burger',
+    im6 && im6.htmlContent.includes('Classic Burger × 1<') && !im6.htmlContent.includes('× 10') && im6.subject.includes('– ' + W1.toFixed(2).replace('.', ',') + ' €'),
+    im6 && im6.subject);
+  ok('6. Kundenmail an die gespeicherte Adresse, nicht an die aus dem Browser',
+    !!kundenMail('kunde13@example.org') && !kundenMail('fremd@example.net'));
+  const a6 = lies('orders', 'o:' + ref6);
+  ok('6. Archiv completed, Menge 1, Betrag aus dem Speicher, checkoutId bleibt',
+    a6 && a6.status === 'completed' && a6.order.items[0].qty === 1 && a6.order.total === W1 && a6.checkoutId === 'ck-' + ref6 && a6.order.reference === ref6,
+    a6 && JSON.stringify({ st: a6.status, q: a6.order.items[0].qty, t: a6.order.total, ck: a6.checkoutId }));
+  ok('6. A3 gilt auch für die gespeicherte Bestellung: kein <b>9, Zähler null', !alles().includes('<b>9') && a6.order.customerOrderNo === null);
+  ok('6. Telegram „Online bezahlt“ mit der gespeicherten Menge', telegramme().some((t) => t.includes('Online bezahlt') && t.includes('• 1× Classic Burger')));
+  netz.length = 0; sumupAufrufe.length = 0;
+  r = await post({ type: 'order_confirmation', order: browser6 });
+  ok('6. Zweiter Aufruf nach Abschluss: duplicate, keine Mail, keine SumUp-Abfrage',
+    r.s === 200 && r.d.duplicate === true && brevo().length === 0 && sumupAufrufe.length === 0 && r.d.abholnr === a6.abholnr, r.raw);
+
+  // 7. Netzfehler und HTTP-Fehler bei SumUp
+  const ref7 = neueRef();
+  kasse(ref7, bestellung(ref7, 14, { payment: 'sumup' }));
+  SUMUP.set('ck-' + ref7, 'netzfehler');
+  netz.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref7, 14, { payment: 'sumup' }) });
+  ok('7. SumUp-Abfrage wirft Netzfehler: 503 pruefung, keine Mail, kein Telegram', r.s === 503 && r.d.error === 'pruefung' && brevo().length === 0 && telegramme().length === 0, r.raw);
+  ok('7. … Datensatz bleibt pending, keine Abholnummer', lies('orders', 'o:' + ref7).status === 'pending' && !abholnrVergeben(ref7));
+  SUMUP.set('ck-' + ref7, { http: 500 });
+  netz.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref7, 14, { payment: 'sumup' }) });
+  ok('7b. SumUp antwortet 500: 503 pruefung, keine Mail', r.s === 503 && r.d.error === 'pruefung' && brevo().length === 0, r.raw);
+
+  // 8. checkout_reference einer anderen Bestellung
+  const ref8 = neueRef();
+  kasse(ref8, bestellung(ref8, 15, { payment: 'sumup' }));
+  SUMUP.set('ck-' + ref8, { status: 'PAID', ref: 'GNC-1700000000999' });
+  netz.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref8, 15, { payment: 'sumup' }) });
+  ok('8. PAID, aber checkout_reference fremd: 402, keine Mail', r.s === 402 && r.d.error === 'not_paid' && brevo().length === 0 && lies('orders', 'o:' + ref8).status === 'pending', r.raw);
+
+  // 8b. Storniert, aber bei SumUp bezahlt: echte Zahlung schlägt Storno
+  const ref8b = neueRef();
+  kasse(ref8b, bestellung(ref8b, 16, { payment: 'sumup' }), { status: 'cancelled', cancelledAt: new Date().toISOString() });
+  SUMUP.set('ck-' + ref8b, { status: 'PAID', ref: ref8b });
+  netz.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref8b, 16, { payment: 'sumup' }) });
+  ok('8b. Datensatz cancelled, SumUp PAID: 200, Mails, Archiv completed', r.s === 200 && brevo().length === 2 && lies('orders', 'o:' + ref8b).status === 'completed', r.raw);
+
+  // 8c. Erstatteter Datensatz: kein zweites Mal bestätigen
+  const ref8c = neueRef();
+  kasse(ref8c, bestellung(ref8c, 17, { payment: 'sumup' }), { status: 'refunded', refundedAt: new Date().toISOString() });
+  SUMUP.set('ck-' + ref8c, { status: 'PAID', ref: ref8c });
+  netz.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref8c, 17, { payment: 'sumup' }) });
+  ok('8c. Datensatz refunded: duplicate, keine Mail, bleibt refunded', r.s === 200 && r.d.duplicate === true && brevo().length === 0 && lies('orders', 'o:' + ref8c).status === 'refunded', r.raw);
+
+  // 8d. Kassen-Datensatz eines Gutscheinkaufs (ohne Bestellung)
+  const ref8d = neueRef();
+  lege('orders', 'o:' + ref8d, { status: 'pending', kind: 'giftcard', checkoutId: 'ck-' + ref8d, gift: { amount: 50 } });
+  SUMUP.set('ck-' + ref8d, { status: 'PAID', ref: ref8d });
+  netz.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref8d, 18, { payment: 'sumup' }) });
+  ok('8d. Datensatz ohne Bestellung (Gutscheinkauf): 402, keine Mail, Datensatz unverändert',
+    r.s === 402 && brevo().length === 0 && lies('orders', 'o:' + ref8d).status === 'pending' && lies('orders', 'o:' + ref8d).kind === 'giftcard', r.raw);
+
+  // 9. Interner Aufruf (Webhook-Weg)
+  const ref9 = neueRef();
+  kasse(ref9, bestellung(ref9, 19, { payment: 'sumup' }));
+  netz.length = 0; sumupAufrufe.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref9, 19, { payment: 'sumup' }), internalSecret: process.env.INTERNAL_HOOK_SECRET }, internHeader());
+  ok('9. Intern mit payment sumup ohne SumUp-Attrappe: 200, Mails, keine SumUp-Abfrage',
+    r.s === 200 && r.d.sent === 2 && brevo().length === 2 && sumupAufrufe.length === 0 && lies('orders', 'o:' + ref9).status === 'completed', r.raw);
+  ok('9. Inhabermail „Online bezahlt (SumUp)“', inhaberMail().htmlContent.includes('Online bezahlt (SumUp)'));
+
+  // 10. Testbestellung
+  const ref10 = neueRef();
+  netz.length = 0; sumupAufrufe.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref10, 20, { payment: 'sumup', isTest: true, testCode: TESTCODE.toLowerCase(), total: SK.TEST_TOTAL }) });
+  ok('10. Testbestellung mit gültigem Code, payment sumup, von außen: 200 ohne SumUp-Abfrage',
+    r.s === 200 && sumupAufrufe.length === 0 && brevo().length === 2, r.raw);
+  const a10 = lies('orders', 'o:' + ref10);
+  ok('10. … als Test markiert, Testbetrag, Code nicht im Archiv',
+    a10 && a10.order.isTest === true && a10.order.total === SK.TEST_TOTAL && !('testCode' in a10.order) && inhaberMail().subject.includes('[TEST]'));
+  const ref10b = neueRef();
+  netz.length = 0; sumupAufrufe.length = 0;
+  r = await post({ type: 'order_confirmation', order: bestellung(ref10b, 21, { payment: 'sumup', isTest: true, testCode: 'FALSCHERCODE' }) });
+  ok('10b. Falscher Testcode: 402, keine Mail', r.s === 402 && r.d.error === 'not_paid' && brevo().length === 0 && sumupAufrufe.length === 0, r.raw);
+  r = await post({ type: 'order_confirmation', order: bestellung(neueRef(), 22, { payment: 'sumup', isTest: true }) });
+  ok('10c. isTest ohne Code: 402', r.s === 402, r.raw);
+
+  // Barzahlung bleibt von außen möglich
+  netz.length = 0; sumupAufrufe.length = 0;
+  const refBar = neueRef();
+  r = await post({ type: 'order_confirmation', order: bestellung(refBar, 23) });
+  ok('Barzahlung von außen: 200, zwei Mails, keine SumUp-Abfrage', r.s === 200 && brevo().length === 2 && sumupAufrufe.length === 0, r.raw);
 
   console.log('\n' + (n - fehler) + ' von ' + n + ' grün');
   process.exit(fehler ? 1 : 0);
