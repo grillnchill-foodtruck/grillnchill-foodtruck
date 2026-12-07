@@ -19,7 +19,7 @@ const F = path.join(__dirname, '..', 'netlify', 'functions');
 
 const daten = new Map();
 const ablage = (name) => ({
-  async get(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
+  async get(k, o) { if (speicherKaputt) throw new Error('Speicher gestört'); const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
   async getWithMetadata(k, o) { const v = daten.get(name + '|' + k); return v === undefined ? null : { data: o && o.type === 'json' ? JSON.parse(v) : v, etag: '"e"', metadata: {} }; },
   async setJSON(k, v, o) { const id = name + '|' + k; if (o && o.onlyIfNew && daten.has(id)) return { modified: false }; daten.set(id, JSON.stringify(v)); return { modified: true, etag: '"e"' }; },
   async set(k, v) { daten.set(name + '|' + k, String(v)); return { modified: true }; },
@@ -66,7 +66,8 @@ console.error = () => {}; console.warn = () => {};
 mail = require(F + '/send-email.js');
 const update = require(F + '/status-update.js');
 const bremse = require(F + '/lib/bremse.js');
-const { statusToken } = require(F + '/lib/statuslink.js');
+const { statusToken, pruefeStatusToken } = require(F + '/lib/statuslink.js');
+let speicherKaputt = false;
 
 let fehler = 0, n = 0;
 const ok = (name, b, info) => { n++; console.log((b ? '✅ ' : '❌ ') + name + (b || info === undefined ? '' : '\n   ' + info)); if (!b) fehler++; };
@@ -159,6 +160,26 @@ const bestellung = (ref, name) => ({
   g = await knopf(refA, 'preparing', tokenA, { order: JSON.stringify({ name: 'Fremd Erfunden', email: 'fremd@example.net' }) });
   ok('URL-Parameter order wird ignoriert: gespeicherter Name und Adresse',
     g.body.includes('Lena Test') && !g.body.includes('Fremd') && brevo().every((m) => m.to[0].email !== 'fremd@example.net'));
+
+  /* Nachbesserung: Token-Prüfung wirft nie, eigene Seite bei Lesefehler */
+  netz.length = 0;
+  let wirft = false, erg;
+  try { erg = await knopf(refA, 'preparing', 'ä' + 'a'.repeat(31)); } catch (e) { wirft = true; }
+  ok('Nicht-ASCII-Token (32 Zeichen, 33 Bytes): verweigert, keine Ausnahme', !wirft && erg.body.includes('Zugriff verweigert') && statusMails().length === 0);
+  wirft = false;
+  try { [undefined, null, 5, {}, [], 'x'].forEach((t) => { if (pruefeStatusToken(refA, 'preparing', t) !== false) throw new Error('nicht false'); }); } catch (e) { wirft = true; }
+  ok('pruefeStatusToken wirft bei keiner Eingabe und liefert false', !wirft);
+  const geheimAlt = process.env.STATUS_UPDATE_SECRET;
+  process.env.STATUS_UPDATE_SECRET = '';
+  ok('Ohne STATUS_UPDATE_SECRET: Prüfung false, Seite verweigert',
+    pruefeStatusToken(refA, 'preparing', tokenA) === false && (await knopf(refA, 'preparing', tokenA)).body.includes('Zugriff verweigert') && statusMails().length === 0);
+  process.env.STATUS_UPDATE_SECRET = geheimAlt;
+  speicherKaputt = true;
+  netz.length = 0;
+  g = await knopf(refA, 'preparing', tokenA);
+  speicherKaputt = false;
+  ok('Lesefehler im Speicher: eigene Seite, nicht "nicht gefunden", keine Mail',
+    g.body.includes('konnte nicht geladen werden') && !g.body.includes('nicht gefunden') && statusMails().length === 0);
 
   console.log('\n' + (n - fehler) + ' von ' + n + ' grün');
   process.exit(fehler ? 1 : 0);

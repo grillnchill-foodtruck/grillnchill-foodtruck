@@ -52,7 +52,7 @@ function blobStore(name) {
   return getStore(opts);
 }
 
-// Titel und Meldung werden hier NICHT escapt: Aufrufer escapen jeden Wert selbst.
+// Der Titel wird hier escapt, die Meldung nicht: Aufrufer escapen jeden Wert in der Meldung selbst.
 function htmlPage(title, message, color = '#6DBE45') {
   return {
     statusCode: 200,
@@ -123,6 +123,7 @@ exports.handler = async (event) => {
     satz = await blobStore('orders').get('o:' + ref, { type: 'json' });
   } catch (e) {
     console.error('status-update: Speicher nicht lesbar:', e && e.message);
+    return fehlerSeite('Bestellung konnte nicht geladen werden', 'Bitte gleich noch einmal tippen.', 'Es wurde nichts gesendet.');
   }
   const order = satz && satz.order;
   if (!order || typeof order !== 'object') {

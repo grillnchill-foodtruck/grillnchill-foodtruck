@@ -18735,7 +18735,7 @@ function abholnrAngekommen(order) {
 }
 
 // E-Mail-Versand via Netlify Function.
-// Rückgabe: false bei Fehler, sonst true
+// Rückgabe: false bei Fehler, { firmaFehler, rest } bei abgelehnter Firmenrechnung, sonst true
 async function sendOrderConfirmationEmails(orderData) {
   if (!orderData.email) return true; // Keine E-Mail = kein Versand, aber kein Fehler
   const payload = {

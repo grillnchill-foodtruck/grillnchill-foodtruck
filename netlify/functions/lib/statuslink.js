@@ -21,9 +21,16 @@ function statusToken(ref, status) {
 }
 
 function pruefeStatusToken(ref, status, token) {
-  const soll = statusToken(ref, status);
-  if (!soll || typeof token !== 'string' || token.length !== soll.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(soll));
+  try {
+    // Nur 32 Hex-Zeichen kommen in Frage: so sind Zeichen- und Bytelänge gleich
+    // und timingSafeEqual kann nie wegen unterschiedlicher Länge werfen.
+    if (typeof token !== 'string' || !/^[0-9a-f]{32}$/.test(token)) return false;
+    const soll = statusToken(String(ref), String(status));
+    if (!soll) return false;
+    return crypto.timingSafeEqual(Buffer.from(token), Buffer.from(soll));
+  } catch (e) {
+    return false;
+  }
 }
 
 function statusLink(basisUrl, ref, status) {
