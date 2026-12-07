@@ -6,7 +6,8 @@
  *   GET  ?ref=GNC-…&k=<key>        → öffentlicher Status (Key aus Mail/Erfolgsseite)
  *   GET  ?ref=GNC-…&ck=<checkoutId>→ wie oben, Nachweis über geheime SumUp-ID
  *   POST { action:'set', password|secret, reference, state }
- *        → Team setzt Status (alle Rollen); Push an den Kunden, falls abonniert
+ *        → Team setzt Status (alle Rollen); Push an den Kunden, falls abonniert.
+ *          secret (STATUS_UPDATE_SECRET) nur mit internem Header (status-update.js)
  *          Optional ankunftMin (1-120) bei state 'on_the_way': Ankunftszeit aus
  *          der Fahrer-Ansicht, steht dann in rec.fahrt { start, ankunft, minuten, von }
  *          und im Push/Mail. Jeder andere Status beendet die Fahrt (rec.fahrt.ende)
@@ -47,7 +48,7 @@ const { mitglied } = require('./lib/team-passwort');
 const { sendeApns } = require('./lib/apns');
 const { pruefeTeamToken } = require('./lib/team-device');
 const { sendeTeamPush } = require('./lib/team-push');
-const { schutz, internHeader } = require('./lib/bremse');
+const { schutz, internHeader, istIntern } = require('./lib/bremse');
 const { positionenLoeschen } = require('./lib/lieferung');
 
 const STATES = ['confirmed', 'preparing', 'ready_for_pickup', 'on_the_way', 'picked_up', 'delivered'];
@@ -93,6 +94,14 @@ function store(name) {
     opts.token = process.env.NETLIFY_BLOBS_TOKEN;
   }
   return getStore(opts);
+}
+
+// Zeitkonstanter Vergleich über die Hashes, damit die Länge nichts verrät
+function gleichesGeheimnis(ist, soll) {
+  if (typeof ist !== 'string' || typeof soll !== 'string' || !ist || !soll) return false;
+  const a = crypto.createHash('sha256').update(ist).digest();
+  const b = crypto.createHash('sha256').update(soll).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 function statusKey(ref) {
@@ -306,9 +315,11 @@ exports.handler = async (event) => {
   }
 
   if (input.action === 'set') {
-    // Team (alle Rollen) – oder interner Aufruf über das Status-Secret (Mail-Links)
+    // Team (alle Rollen) oder interner Aufruf über das Status-Secret (Mail-Links
+    // über status-update.js). Das Secret gilt nur zusammen mit dem internen
+    // Header (lib/bremse.js), von außen reicht es allein nicht.
     let who = null;
-    if (input.secret && input.secret === (process.env.STATUS_UPDATE_SECRET || '__none__')) {
+    if (input.secret && istIntern(event) && gleichesGeheimnis(input.secret, process.env.STATUS_UPDATE_SECRET)) {
       who = { role: 'system', name: 'Status-Mail-Link' };
     } else if (input.teamToken) {
       // Gekoppeltes Team-Geraet (Apple Watch, Widget). Fehlversuche zaehlen

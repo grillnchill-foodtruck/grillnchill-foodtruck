@@ -181,6 +181,29 @@ const bestellung = (ref, name) => ({
   ok('Lesefehler im Speicher: eigene Seite, nicht "nicht gefunden", keine Mail',
     g.body.includes('konnte nicht geladen werden') && !g.body.includes('nicht gefunden') && statusMails().length === 0);
 
+  /* Nachbesserung I3: order-status setzt den Status über das Geheimnis nur intern */
+  const os = require(F + '/order-status.js');
+  const setzen = async (body, headers) => {
+    const rr = await os.handler({ httpMethod: 'POST', headers: { 'x-nf-client-connection-ip': ip(), ...(headers || {}) }, body: JSON.stringify(body) });
+    let d = {}; try { d = JSON.parse(rr.body); } catch (e) {}
+    return { s: rr.statusCode, d };
+  };
+  const fstate = (ref) => (JSON.parse(daten.get('orders|o:' + ref) || '{}')).fstate;
+  let s1 = await setzen({ action: 'set', secret: GEHEIM, reference: refB, state: 'ready_for_pickup' });
+  ok('order-status set mit richtigem Geheimnis, ohne internen Header: 401, Status unverändert',
+    s1.s === 401 && fstate(refB) !== 'ready_for_pickup', JSON.stringify(s1));
+  s1 = await setzen({ action: 'set', secret: GEHEIM, reference: refB, state: 'on_the_way' }, { 'x-gnc-intern': 'a'.repeat(64) });
+  ok('… mit gefälschtem internen Header: 401', s1.s === 401 && fstate(refB) !== 'on_the_way', JSON.stringify(s1));
+  s1 = await setzen({ action: 'set', secret: 'falsch-' + GEHEIM, reference: refB, state: 'picked_up' }, bremse.internHeader());
+  ok('… intern, aber falsches Geheimnis: 401', s1.s === 401 && fstate(refB) !== 'picked_up', JSON.stringify(s1));
+  s1 = await setzen({ action: 'set', secret: GEHEIM, reference: refB, state: 'ready_for_pickup' }, bremse.internHeader());
+  ok('… mit internHeader() und richtigem Geheimnis: 200, Status gesetzt',
+    s1.s === 200 && s1.d.state === 'ready_for_pickup' && fstate(refB) === 'ready_for_pickup', JSON.stringify(s1));
+  const sitzung = require(F + '/lib/admin-sitzung.js');
+  const kubi = await sitzung.erstelle('kubi-test-passwort', { role: 'superadmin', name: 'Kubi' }, { zweiFaktor: true });
+  s1 = await setzen({ action: 'set', password: kubi.token, reference: refB, state: 'picked_up' });
+  ok('… Team-Weg mit Sitzung bleibt unverändert: 200', s1.s === 200 && fstate(refB) === 'picked_up', JSON.stringify(s1));
+
   console.log('\n' + (n - fehler) + ' von ' + n + ' grün');
   process.exit(fehler ? 1 : 0);
 })();

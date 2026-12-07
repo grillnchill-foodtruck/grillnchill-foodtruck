@@ -72,8 +72,8 @@ let fehler = 0, n = 0;
 const ok = (name, b, info) => { n++; console.log((b ? '✅ ' : '❌ ') + name + (b || info === undefined ? '' : '\n   ' + JSON.stringify(info))); if (!b) fehler++; };
 let ipN = 1;
 const ip = () => '10.77.0.' + (ipN++ % 250);
-const post = async (h, body, eigeneIp) => {
-  const r = await h.handler({ httpMethod: 'POST', headers: { 'x-nf-client-connection-ip': eigeneIp || ip() }, body: JSON.stringify(body) });
+const post = async (h, body, eigeneIp, kopf) => {
+  const r = await h.handler({ httpMethod: 'POST', headers: { 'x-nf-client-connection-ip': eigeneIp || ip(), ...(kopf || {}) }, body: JSON.stringify(body) });
   let d = {}; try { d = JSON.parse(r.body); } catch (e) {}
   return { s: r.statusCode, d, body: r.body };
 };
@@ -244,10 +244,11 @@ const treffer = (lat, lng, extra) => [{ lat: String(lat), lon: String(lng), addr
   ok('Zugestellt: Statusseite bekommt keine Position mehr', r.s === 200 && r.d.aktiv === false && !('pos' in r.d));
   r = await post(fahrer, { action: 'position', password: kubi.token, refs: [rFern], lat: 51.99, lng: 8.49 });
   ok('Zugestellt: neue Position wird nicht mehr gespeichert', r.d.gespeichert.length === 0 && !daten.has('fahrt|pos:' + rFern));
-  // Zustellung über den Mail-Link (Status-Secret) räumt genauso auf
+  // Zustellung über den Mail-Link (Status-Secret) räumt genauso auf. Das Secret
+  // gilt nur intern (status-update.js schickt internHeader() mit).
   await post(status, { action: 'set', password: kubi.token, reference: rMitte, state: 'on_the_way' });
   await post(fahrer, { action: 'position', password: kubi.token, refs: [rMitte], lat: 51.99, lng: 8.49 });
-  await post(status, { action: 'set', secret: 'test-status-geheim', reference: rMitte, state: 'delivered' });
+  await post(status, { action: 'set', secret: 'test-status-geheim', reference: rMitte, state: 'delivered' }, undefined, internHeader());
   ok('Zugestellt per Mail-Link: Positionen ebenfalls gelöscht', !daten.has('fahrt|pos:' + rMitte));
   daten.set('fahrt|pos:GNC-1700000000000', JSON.stringify({ lat: 52, lng: 8.5, at: new Date(Date.now() - 7 * 3600000).toISOString() }));
   await post(fahrer, { action: 'liste', password: kubi.token });
