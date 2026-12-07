@@ -347,6 +347,7 @@ I18N.en = {
     "zone.min_fee": "Minimum order: {min} · Delivery fee: {fee}",
     "co.creating_payment": "Creating payment page ...", "co.sending": "Sending order ...",
     "co.pay_not_completed": "Payment not completed. We've saved your cart and details. You can try again or pay on site.", "co.pay_checking": "We're still checking your payment. If you've already paid, the confirmation will arrive by email within a few minutes. Please do NOT pay again. We'll check again the next time this page loads.",
+    "co.pay_check_now": "Check status", "co.pay_paid_before": "Your previous payment went through. We’re completing this order now.", "co.pay_unavailable": "Online payment isn’t available right now", "co.net_timeout": "The connection is too slow right now. Try again in a moment.", "pay.prev_paid": "Your previous purchase is paid. You’ll get it by email shortly.", "co.pay_switch_cash": "Pay on site instead", "co.pay_or_call": "or give us a call:",
     "co.min_online": "Online payment requires at least 1.00 €. Please add more or pay on site.",
     "co.success_title": "Order received", "co.success_thanks": "Thank you for your order.", "co.status_link": "Track your order live",
     "co.success_body": "We've received your order and are getting started. We'll email you the confirmation with all details.",

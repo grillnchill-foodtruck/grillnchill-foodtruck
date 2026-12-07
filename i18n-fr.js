@@ -347,6 +347,7 @@ I18N.fr = {
     "zone.min_fee": "Commande minimum : {min} · Frais de livraison : {fee}",
     "co.creating_payment": "Création de la page de paiement ...", "co.sending": "Envoi de la commande ...",
     "co.pay_not_completed": "Le paiement n'est pas finalisé. On a sauvegardé ton panier et tes infos. Tu peux réessayer ou payer sur place.", "co.pay_checking": "On vérifie encore ton paiement. Si tu as déjà payé, la confirmation arrive par e-mail d'ici quelques minutes. Ne paie PAS une deuxième fois. On revérifiera au prochain chargement de la page.",
+    "co.pay_check_now": "Vérifier le statut", "co.pay_paid_before": "Ton paiement précédent est bien arrivé. On finalise cette commande.", "co.pay_unavailable": "Paiement en ligne impossible pour le moment", "co.net_timeout": "La connexion est trop lente en ce moment. Réessaie dans un instant.", "pay.prev_paid": "Ton achat précédent est payé. Tu le reçois par e-mail dans un instant.", "co.pay_switch_cash": "Payer plutôt sur place", "co.pay_or_call": "ou appelle-nous :",
     "co.min_online": "Le paiement en ligne nécessite au moins 1,00 €. Ajoute quelque chose ou paie sur place.",
     "co.success_title": "Commande reçue", "co.success_thanks": "Merci pour ta commande.", "co.status_link": "Suis ta commande en direct",
     "co.success_body": "On a bien reçu ta commande et on s'y met. On t'envoie la confirmation avec tous les détails par e-mail.",

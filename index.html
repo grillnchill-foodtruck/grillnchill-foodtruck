@@ -2460,6 +2460,14 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 }
 /* Echte Fehler (Pflichtfeld fehlt, Bestellung gescheitert) bleiben rot */
 .cart-warn-banner.ist-fehler { border-color: rgba(224, 72, 72, 0.45); border-left-color: var(--color-error); background: rgba(224, 72, 72, 0.1); }
+/* Prüfzustand: Online-Zahlung ungeklärt, Bestellen gesperrt (zahlungPruefBoxSync).
+   Ruhig und klar: eine Aussage, ein Knopf, Tippziel mindestens 44 px. */
+.cart-warn-banner.zahl-pruef { display: block; }
+.zahl-pruef p { margin: 0 0 0.7rem; }
+.zahl-pruef .btn { min-height: 44px; }
+/* Bestellknöpfe im Prüfzustand: sehen gesperrt aus, ein Tipp zeigt den Hinweis */
+.btn.zahl-gesperrt, .ap-knopf.zahl-gesperrt, .co-ap.zahl-gesperrt { opacity: 0.5; cursor: not-allowed; }
+.btn.zahl-gesperrt { transform: none !important; box-shadow: none !important; }
 .cart-foot-sum {
   display: flex; align-items: baseline; justify-content: space-between;
   gap: 1rem;
@@ -8045,6 +8053,52 @@ function idemSchluessel(art) {
   return art + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
 }
 
+/* ---- Netzaufrufe mit Frist (Befund N3) ----
+   Ein Aufruf, der nie antwortet, ließ die Kasse bisher endlos warten.
+   fetchMitFrist(url, optionen, ms) arbeitet wie fetch, bricht aber nach ms
+   Millisekunden ab und wirft dann einen Fehler mit name 'Zeitlimit'
+   (istZeitlimit(err)). Die Frist gilt, bis die Antwort ganz gelesen ist;
+   zurück kommt eine fertig gelesene Response (ok, status, headers, json()).
+   Fristen je Aufruf stehen in FRISTEN (Millisekunden). */
+var FRISTEN = {
+  kasse: 20000,          // sumup-checkout, je Versuch (auch cancelOnly)
+  status: 15000,         // sumup-status
+  bestellstatus: 10000,  // order-status
+  wallet: 25000,         // Apple Pay / Google Pay: Token an den Server
+  gutschein: 10000,      // voucher-check
+  pass: 20000,           // burger-pass
+};
+function fetchMitFrist(url, optionen, ms) {
+  var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  var o = Object.assign({}, optionen || {});
+  if (ctrl) o.signal = ctrl.signal;
+  return new Promise(function (fertig, fehler) {
+    var vorbei = false;
+    var uhr = setTimeout(function () {
+      vorbei = true;
+      try { if (ctrl) ctrl.abort(); } catch (e) {}
+      var err = new Error('Zeitlimit: keine Antwort nach ' + ms + ' ms');
+      err.name = 'Zeitlimit';
+      fehler(err);
+    }, ms);
+    fetch(url, o).then(function (res) {
+      return res.text().then(function (text) {
+        // Antwort ganz gelesen: neu verpackt, damit json() und headers wie gewohnt gehen
+        var ohneInhalt = res.status === 204 || res.status === 205 || res.status === 304;
+        return new Response(ohneInhalt ? null : text, { status: res.status, statusText: res.statusText, headers: res.headers });
+      });
+    }).then(function (r) {
+      if (vorbei) return;
+      clearTimeout(uhr); fertig(r);
+    }, function (e) {
+      if (vorbei) return;
+      clearTimeout(uhr); fehler(e);
+    });
+  });
+}
+function istZeitlimit(err) { return !!err && err.name === 'Zeitlimit'; }
+function warteMs(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
 // TEST_MODE_NO_BACKEND:
 //   true  = simuliert Online-Zahlung, ohne dass Netlify-Function existiert
 //   false = nutzt echtes SumUp-Backend
@@ -11657,6 +11711,15 @@ function updateCheckoutSummary() {
     // Eine laufende Zonen-Pruefung zaehlt wie "Adresse noch nicht geprueft"
     const blocked = checkoutMode === 'delivery' &&
       (zoneChecking || !deliveryZone || cartSubtotal() < deliveryZone.minOrder);
+    /* Online-Zahlung ungeklärt (Befund N1): Bestellen gesperrt, online und
+       bar. Der Knopf sieht gesperrt aus (aria-disabled), bleibt aber
+       antippbar: submitOrder zeigt dann den Prüfzustand statt zu bestellen. */
+    const zahlGesperrt = zahlungGesperrt();
+    submitBtn.classList.toggle('zahl-gesperrt', zahlGesperrt);
+    if (zahlGesperrt) submitBtn.setAttribute('aria-disabled', 'true'); else submitBtn.removeAttribute('aria-disabled');
+    const ap = document.getElementById('coApBtn'), gp = document.getElementById('coGooglePay');
+    if (ap) ap.classList.toggle('zahl-gesperrt', zahlGesperrt);
+    if (gp) gp.classList.toggle('zahl-gesperrt', zahlGesperrt);
     // Waehrend der Bestellung nicht entsperren; der Zustand gilt nach dem Warten
     if (gncIsBusy(submitBtn)) { submitBtn._busyWasDisabled = blocked; return; }
     submitBtn.disabled = blocked || checkoutBusy;
@@ -12227,6 +12290,8 @@ function cartGoBack() {
   const inner = renderCart;
   renderCart = function () {
     const r = inner.apply(this, arguments);
+    // Prüfzustand der Online-Zahlung (Hinweis, gesperrte Knöpfe) nach jedem Aufbau
+    zahlungPruefBoxSync();
     if (window.updateCartScrollEdges) requestAnimationFrame(window.updateCartScrollEdges);
     return r;
   };
@@ -13256,6 +13321,9 @@ async function submitOrder(e) {
   const gpWunsch = GOOGLEPAY_WUNSCH;
   GOOGLEPAY_WUNSCH = false;
   if (!gpWunsch) GP.token = null;
+  // Eine Online-Zahlung ist noch ungeklärt (Befund N1): weder online noch bar
+  // bestellen. Wer schon bezahlt hat, würde sonst ein zweites Mal zahlen.
+  if (zahlungGesperrt()) { GP.token = null; zahlungPruefungZeigen(); return; }
   if (!validateCheckoutForm()) return;
   // Sperre VOR dem ersten await: ein zweiter Tipp startet keine zweite Bestellung
   if (checkoutBusy) return;
@@ -17856,6 +17924,7 @@ function applePayKnopf(sichtbar) {
   if (h && gewaehlt === 'sumup') h.textContent = t(wallet ? 'ap.card_hint' : (direktZahlungAktiv() ? 'pay.w_hint' : 'checkout.hint_online'));
 }
 function applePayKaufen() {
+  if (zahlungGesperrt()) { zahlungPruefungZeigen(); return; }   // Online-Zahlung ungeklärt (N1)
   if (AP_LAUF || checkoutBusy || !applePayBereit()) return;
   APPLEPAY_WUNSCH = true;
   triggerCheckoutSubmit();
@@ -17890,10 +17959,11 @@ async function walletVerarbeiten(aktion, w, token) {
   }
   return st;
 }
-// Abgebrochen oder abgelehnt: Vorgang stornieren, Zwischenspeicher leeren, Kasse wieder frei
+/* Abgebrochen oder abgelehnt: Vorgang stornieren, Kasse wieder frei. Der
+   Zwischenspeicher bleibt, bis der Server das Storno bestätigt
+   (kasseVorgangStornieren). */
 function walletVorgangVerwerfen(w) {
   kasseVorgangStornieren(w);
-  try { var p = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); if (p && p.reference === w.ref) localStorage.removeItem(PENDING_STORE_KEY); } catch (e) {}
   releaseCheckout();
 }
 // Freigabe im Blatt: Token zum Server, Ergebnis zurück ans Blatt (Haken oder Fehler)
@@ -18026,6 +18096,7 @@ function googlePayKnopf(sichtbar) {
   return an;
 }
 function googlePayKaufen() {
+  if (zahlungGesperrt()) { zahlungPruefungZeigen(); return; }   // Online-Zahlung ungeklärt (N1)
   var g = gpKonfig();
   if (!g || !googlePayBereit() || GP.laeuft || checkoutBusy) return;
   if (!validateCheckoutForm()) return;
@@ -18259,7 +18330,7 @@ async function kasseWidgetPruefen(anlass) {
   }
   gncWaitHide();
   if (st === 'FAILED' || st === 'EXPIRED') {
-    try { var p = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); if (p && p.reference === w.ref) localStorage.removeItem(PENDING_STORE_KEY); } catch (e) {}
+    pendingAendern(w.ref, null);
     kasseWidgetSchliessen();
     flashCartNotice(t('pay.w_declined'));
     return;
@@ -18279,14 +18350,18 @@ async function kasseWidgetPruefen(anlass) {
   if (!w.nachgefragt) { w.nachgefragt = true; setTimeout(function () { if (KASSE_W === w) kasseWidgetPruefen('success'); }, 8000); }
 }
 
+/* Widget- oder Wallet-Vorgang ohne Zahlung verlassen (Befund D1): im
+   Hintergrund stornieren. gnc_pending_v1 erst nach cancelled: true löschen;
+   bei bezahlt die Bestellung abschließen; bei unklar oder Netzfehler stehen
+   lassen (der nächste Bestellversuch schickt ihn als supersedes). Der Merker
+   zurueck hält den Warenkorb beim nächsten Laden zu. */
 function kasseVorgangStornieren(w) {
-  try {
-    fetch(SUMUP_ENDPOINT, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cancelOnly: true, supersedes: { reference: w.ref, checkoutId: w.checkoutId } }),
-    }).catch(function () {});
-  } catch (e) {}
-  try { var p = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); if (p && p.reference === w.ref) localStorage.removeItem(PENDING_STORE_KEY); } catch (e) {}
+  pendingAendern(w.ref, { zurueck: true });
+  return vorgangStornieren({ reference: w.ref, checkoutId: w.checkoutId }).then(function (erg) {
+    if (erg === 'storniert') pendingAendern(w.ref, null);
+    else if (erg === 'bezahlt') handlePaymentReturn({ nachBezahlt: true });
+    return erg;
+  });
 }
 
 // „Zurück zu deinen Angaben“: Vorgang stornieren, Formular mit allen Eingaben zeigen
@@ -18610,151 +18685,337 @@ function stelleKasseWieder(order) {
   }
 }
 
-async function handlePaymentReturn() {
-  /* ZUERST den Bestellknopf entsperren.
-     Vor dem Sprung zu SumUp wird er auf "Erstelle Zahlungsseite ..." gesetzt
-     und gesperrt. Kommt der Kunde mit der Zurueck-Taste wieder, liefert der
-     Browser die Seite aus dem bfcache – unveraendert, mitsamt gesperrtem
-     Knopf. Diese Funktion hatte drei Ausgaenge, die ohne Zuruecksetzen
-     endeten (Rueckzieher, Netzwerkfehler, gar kein offener Vorgang). In allen
-     drei Faellen sass der Kunde vor einem toten Knopf und kam nicht mehr zur
-     Zahlung.
-     Deshalb hier ganz oben und VOR jedem await: was danach kommt, fragt bei
-     SumUp nach und dauert. */
-  try { resetCheckoutSubmitLabel(); } catch (e) {}
+/* ====================================================================
+   PRÜFZUSTAND DER ONLINE-ZAHLUNG (Befunde N1, D1)
+   Solange ein Vorgang aus gnc_pending_v1 geprüft wird oder sein Stand
+   ungeklärt ist, ist Bestellen gesperrt, online UND bar: Wer online schon
+   bezahlt hat und dann noch einmal bestellt, zahlt doppelt.
+   - Erste Prüfung: Sperre sofort, Warte-Ebene „Zahlung wird geprüft“.
+   - Kein Urteil nach 12 s (Netz, Zeitlimit, unerwartete Antwort): Prüfzustand.
+     Der Warenkorb öffnet sich mit Hinweis (co.pay_checking) und dem Knopf
+     „Status prüfen“; im Hintergrund alle 15 s eine neue Prüfung, bis zu
+     3 Minuten, außerdem bei „online“ und wenn die Seite wieder sichtbar wird.
+   - Urteil PAID: Erfolgsweg, FAILED/EXPIRED: „nicht bezahlt“, PENDING:
+     Rückzieher (Kasse wieder offen, Vorgang im Hintergrund stornieren).
+   Nie zwei Prüfungen gleichzeitig (zahlungPruefLauf), also nie zwei Abschlüsse.
+   Für Aufgabe 4: zahlungGesperrt(), zahlungPruefungZeigen(), zahlungUnklarZeigen(),
+   handlePaymentReturn({ leise | knopf | nachBezahlt }). */
+var ZAHLUNG_PRUEFUNG = null;      // { ref, ungeklaert, takt, bis } solange gesperrt
+var zahlungPruefLauf = null;      // laufende Prüfung (Promise)
+var zahlungPrueftSichtbar = 0;    // sichtbare Prüfungen (Warte-Ebene), für die Zurück-Geste
+var ZAHLUNG_TAKT_MS = 15000, ZAHLUNG_TAKT_DAUER_MS = 180000, ZAHLUNG_URTEIL_MS = 12000;
 
+function zahlungGesperrt() { return !!ZAHLUNG_PRUEFUNG; }
+
+// Sperre setzen (vor dem ersten await der Prüfung)
+function zahlungPruefungSperren(pending) {
+  if (!ZAHLUNG_PRUEFUNG) ZAHLUNG_PRUEFUNG = { ref: null, ungeklaert: false, takt: 0, bis: 0 };
+  if (pending && pending.reference) ZAHLUNG_PRUEFUNG.ref = pending.reference;
+  zahlungPruefBoxSync();
+}
+// Kein Urteil: Prüfzustand mit Hintergrund-Takt
+function zahlungPruefungUngeklaert() {
+  if (!ZAHLUNG_PRUEFUNG) ZAHLUNG_PRUEFUNG = { ref: null, ungeklaert: false, takt: 0, bis: 0 };
+  ZAHLUNG_PRUEFUNG.ungeklaert = true;
+  // Takt läuft nicht (mehr): neu starten, wieder für 3 Minuten
+  if (!ZAHLUNG_PRUEFUNG.takt) zahlungTaktStarten();
+  zahlungPruefBoxSync();
+}
+function zahlungTaktStarten() {
+  var z = ZAHLUNG_PRUEFUNG;
+  if (!z) return;
+  if (z.takt) clearInterval(z.takt);
+  z.bis = Date.now() + ZAHLUNG_TAKT_DAUER_MS;
+  z.takt = setInterval(zahlungPruefungTakt, ZAHLUNG_TAKT_MS);
+}
+function zahlungPruefungTakt() {
+  var z = ZAHLUNG_PRUEFUNG;
+  if (!z) return;
+  if (!z.ungeklaert || Date.now() > z.bis) {
+    // Nach 3 Minuten Schluss: Sperre und Hinweis bleiben, „Status prüfen“ geht weiter
+    clearInterval(z.takt); z.takt = 0;
+    return;
+  }
+  handlePaymentReturn({ leise: true });
+}
+// Urteil da: Sperre weg, Takt aus, Hinweis weg
+function zahlungPruefungBeenden() {
+  var z = ZAHLUNG_PRUEFUNG;
+  ZAHLUNG_PRUEFUNG = null;
+  if (z && z.takt) clearInterval(z.takt);
+  zahlungPruefBoxSync();
+}
+// Knopf „Status prüfen“
+function zahlungJetztPruefen(btn) {
+  if (btn && gncIsBusy(btn)) return;
+  if (btn) gncBusy(btn, true);
+  return handlePaymentReturn({ knopf: true }).then(function () { if (btn) gncBusy(btn, false); });
+}
+// Hintergrund: Netz wieder da oder Seite wieder sichtbar
+function zahlungPruefungAnstossen() {
+  if (document.hidden) return;
+  if (ZAHLUNG_PRUEFUNG && ZAHLUNG_PRUEFUNG.ungeklaert) handlePaymentReturn({ leise: true });
+}
+window.addEventListener('online', zahlungPruefungAnstossen);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) zahlungPruefungAnstossen(); });
+
+/* Hinweis oben im Warenkorb und Zustand der Bestellknöpfe. Läuft nach jedem
+   Neuaufbau des Warenkorbs (renderCart) und bei jeder Änderung der Sperre. */
+function zahlungPruefBoxSync() {
+  var body = document.getElementById('cartBody');
+  var box = document.getElementById('zahlPruef');
+  if (!ZAHLUNG_PRUEFUNG) {
+    if (box) box.remove();
+  } else if (body && (!box || box.parentNode !== body)) {
+    if (box) box.remove();
+    box = document.createElement('div');
+    box.id = 'zahlPruef';
+    box.className = 'cart-warn-banner zahl-pruef';
+    box.setAttribute('role', 'status');
+    box.setAttribute('tabindex', '-1');
+    box.innerHTML = '<p>' + escG(t('co.pay_checking')) + '</p>'
+      + '<button type="button" class="btn btn-secondary btn-sm" data-on-click="zahlungJetztPruefen(this)">' + escG(t('co.pay_check_now')) + '</button>';
+    body.insertBefore(box, body.firstChild);
+  }
+  try { updateCheckoutSummary(); } catch (e) {}
+}
+// Tipp auf „Bestellen“, Apple Pay oder Google Pay im Prüfzustand: Hinweis zeigen
+function zahlungPruefungZeigen() {
+  var drawer = document.getElementById('cartDrawer');
+  if (!drawer || !drawer.classList.contains('open')) openCart();
+  else zahlungPruefBoxSync();
+  var box = document.getElementById('zahlPruef');
+  var body = document.getElementById('cartBody');
+  if (body) body.scrollTop = 0;
+  if (box) { try { box.focus({ preventScroll: true }); } catch (e) {} }
+}
+/* Stand einer Zahlung unklar, ohne Rückkehr von SumUp: Server meldet
+   vorheriger_unklar, Wallet-Zahlung ohne Antwort, Widget-Rückfall. Der Vorgang
+   steht in gnc_pending_v1; der Prüfzustand fragt im Hintergrund bei SumUp. */
+function zahlungUnklarZeigen() {
+  var p = null;
+  try { p = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); } catch (e) {}
+  zahlungPruefungSperren(p);
+  zahlungPruefungUngeklaert();
+  try { resetCheckoutSubmitLabel(); } catch (e) {}
+  gncWaitHide();
+  zahlungPruefungZeigen();
+}
+
+/* Vorgang in gnc_pending_v1 ändern, aber nur, wenn dort noch derselbe steht.
+   aenderung null: löschen. Ein inzwischen neuer Bestellversuch bleibt unberührt. */
+function pendingAendern(ref, aenderung) {
+  try {
+    var p = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null');
+    if (!p || p.reference !== ref) return false;
+    if (aenderung === null) localStorage.removeItem(PENDING_STORE_KEY);
+    else localStorage.setItem(PENDING_STORE_KEY, JSON.stringify(Object.assign(p, aenderung)));
+    return true;
+  } catch (e) { return false; }
+}
+/* Offenen Vorgang bei SumUp stornieren (cancelOnly). Liefert 'storniert',
+   'bezahlt', 'unklar', 'nichts' oder 'fehler' (Netz, Zeitlimit). Wirft nie. */
+async function vorgangStornieren(p) {
+  try {
+    var r = await fetchMitFrist(SUMUP_ENDPOINT, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cancelOnly: true, supersedes: { reference: p.reference, checkoutId: p.checkoutId } }),
+    }, FRISTEN.kasse);
+    var d = await r.json().catch(function () { return null; });
+    if (!r.ok || !d) return 'fehler';
+    if (d.cancelled === true) return 'storniert';
+    if (d.bezahlt === true) return 'bezahlt';
+    if (d.unklar === true) return 'unklar';
+    return 'nichts';
+  } catch (e) { return 'fehler'; }
+}
+
+/* Zahlungsstatus bei SumUp: 'paid' | 'notpaid' (FAILED/EXPIRED) | 'backedout'
+   (PENDING: ohne Zahlung zurück) | 'unknown'. Spätestens nach 12 s 'unknown'. */
+async function zahlungsUrteil(pending) {
+  if (pending && pending.isTest) return 'paid';   // simulierter Test-Erfolg
+  if (!pending || !pending.checkoutId) return 'notpaid';
+  var frage = (async function () {
+    try {
+      var r = await fetchMitFrist('/.netlify/functions/sumup-status?id=' + encodeURIComponent(pending.checkoutId), {}, FRISTEN.status);
+      var d = await r.json().catch(function () { return null; });
+      if (r.ok && d && d.status) {
+        var st = String(d.status).toUpperCase();
+        if (st === 'PAID') return 'paid';
+        if (st === 'FAILED' || st === 'EXPIRED') return 'notpaid';
+        if (st === 'PENDING') return 'backedout';
+      }
+    } catch (e) {}
+    return 'unknown';   // Netz, Zeitlimit oder unerwartete Antwort
+  })();
+  var uhr = 0;
+  var frist = new Promise(function (fertig) { uhr = setTimeout(function () { fertig('unknown'); }, ZAHLUNG_URTEIL_MS); });
+  try { return await Promise.race([frage, frist]); }
+  finally { clearTimeout(uhr); }
+}
+
+/* Rückkehr von SumUp (?payment=return), Selbstheilung beim Laden, Abschluss
+   nach Widget/Apple Pay/Google Pay und der Prüfzustand laufen alle hierüber.
+   o.leise: Hintergrund-Takt (keine Warte-Ebene, kein Umbau)
+   o.knopf: „Status prüfen“ (Warenkorb ist schon offen)
+   o.nachBezahlt: Server meldet den vorigen Versuch als bezahlt (vorheriger_bezahlt) */
+function handlePaymentReturn(o) {
+  o = Object.assign({}, o);
+  if (zahlungPruefLauf) {
+    // Es prüft schon jemand: anhängen statt doppelt prüfen (nie zwei Abschlüsse).
+    // „Vorige Zahlung bezahlt“ prüft danach noch einmal, falls noch etwas offen ist.
+    if (!o.nachBezahlt) return zahlungPruefLauf;
+    return zahlungPruefLauf.then(function () { return handlePaymentReturn(o); });
+  }
+  var lauf = zahlungRueckkehrPruefen(o).catch(function (e) {
+    console.error('Zahlungsprüfung:', e);
+    try { gncWaitHide(); } catch (e2) {}
+    // Im Zweifel nie entsperren: Prüfzustand statt freiem Bestellknopf
+    if (ZAHLUNG_PRUEFUNG) zahlungPruefungUngeklaert();
+  }).then(function () {
+    if (o.sichtbar) { o.sichtbar = false; zahlungPrueftSichtbar--; }
+    if (zahlungPruefLauf === lauf) zahlungPruefLauf = null;
+  });
+  zahlungPruefLauf = lauf;
+  return lauf;
+}
+
+async function zahlungRueckkehrPruefen(o) {
   const params = new URLSearchParams(window.location.search);
   let status = params.get('payment');
+  const vonUrl = !!status;
 
   // Bestellung aus dauerhaftem Speicher laden (übersteht die Weiterleitung)
   let pending = null;
-  try { pending = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); } catch(e) {}
+  try { pending = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null'); } catch (e) {}
+  const offen = !!(pending && !pending.isTest && pending.checkoutId);
 
-  /* Der Kunde kann waehrend der Statusabfrage laengst erneut auf "Bestellen"
-     gedrueckt haben – der Knopf ist ja jetzt wieder frei. Dann steht im
-     Zwischenspeicher bereits der NEUE Vorgang, und ihn zu loeschen wuerde die
-     frische Bestellung um ihren Nachweis bringen. Aufgeraeumt wird nur, was
-     noch derselbe Vorgang ist. */
-  const raeumeAufWennNochAktuell = () => {
-    try {
-      const jetzt = JSON.parse(localStorage.getItem(PENDING_STORE_KEY) || 'null');
-      if (jetzt && pending && jetzt.reference !== pending.reference) return;
-      localStorage.removeItem(PENDING_STORE_KEY);
-    } catch (e) {}
+  /* Sperre ZUERST, vor jedem await: Solange geprüft wird, bestellt niemand
+     (auch nicht bar). Auch bei der Selbstheilung ohne ?payment=. */
+  if (offen) zahlungPruefungSperren(pending);
+
+  /* Dann den Bestellknopf zurücksetzen. Vor dem Sprung zu SumUp wird er
+     gesperrt; kommt der Kunde mit der Zurück-Taste wieder, liefert der Browser
+     die Seite aus dem bfcache mitsamt gesperrtem Knopf. Die Zahlungssperre von
+     oben bleibt dabei bestehen (updateCheckoutSummary). Der Hintergrund-Takt
+     und „Status prüfen“ lassen den Knopf in Ruhe. */
+  if (!o.leise && !o.knopf) { try { resetCheckoutSubmitLabel(); } catch (e) {} }
+
+  // Vorige Zahlung bezahlt, Vorgang aber schon abgeschlossen: nichts mehr zu tun
+  if (o.nachBezahlt && !pending) { zahlungPruefungBeenden(); return; }
+
+  /* Selbstheilung: Auch OHNE SumUp-Rücksprung (?payment=…) offene Zahlungen
+     prüfen. Fall: Kunde hat bezahlt, aber den Tab auf der SumUp-Seite
+     geschlossen. Beim nächsten Besuch wird die Bestellung nachträglich
+     abgeschlossen. */
+  if (status !== 'return' && status !== 'success') status = offen ? 'return' : null;
+  if (!status) { zahlungPruefungBeenden(); return; }
+
+  /* Der Kunde kann während der Statusabfrage längst einen neuen Vorgang
+     gestartet haben. Aufgeräumt wird nur, was noch derselbe Vorgang ist. */
+  const raeumeAuf = () => { if (pending) pendingAendern(pending.reference, null); };
+  const cleanUrl = () => {
+    if (vonUrl) { try { window.history.replaceState({}, '', window.location.pathname + gncAppSuche()); } catch (e) {} }
   };
 
-  // Selbstheilung: Auch OHNE SumUp-Rücksprung (?payment=…) offene Zahlungen prüfen.
-  // Fall: Kunde hat bezahlt, aber den Tab auf der SumUp-Seite geschlossen – beim
-  // nächsten normalen Besuch wird die Bestellung hier nachträglich abgeschlossen.
-  if (!status) {
-    if (pending && !pending.isTest && pending.checkoutId) {
-      status = 'return'; // gleiche Prüf-Logik nutzen (nur PAID zählt)
-    } else {
-      return;
-    }
+  /* Schon einmal ohne Zahlung zurückgekommen (Merker zurueck) und jetzt nur
+     neu geladen: still prüfen, den Warenkorb nicht jedes Mal aufreißen. */
+  const stillZurueck = !vonUrl && !o.nachBezahlt && !o.knopf && !!(pending && pending.zurueck);
+  const zeigen = !o.leise && !stillZurueck;
+  if (zeigen) {
+    o.sichtbar = true; zahlungPrueftSichtbar++;
+    if (o.nachBezahlt) gncWaitOverlay(t('co.pay_paid_before'), '');
+    else gncWaitOverlay(t('wait.paying'), t('wait.paying_sub'));
   }
 
-  const cleanUrl = () => window.history.replaceState({}, '', window.location.pathname + gncAppSuche());
+  // Echten Zahlungsstatus bei SumUp prüfen: NUR PAID zählt als bezahlt
+  let verdict = await zahlungsUrteil(pending);
+  // Der Server hat den Versuch als bezahlt gemeldet: nie stornieren, im Zweifel prüfen
+  if (o.nachBezahlt && verdict === 'backedout') verdict = 'unknown';
 
-  if (status === 'return' || status === 'success') {
-    // Wer gerade bezahlt hat, sieht sofort, dass geprueft wird. Sicherheitsnetz:
-    // spaetestens nach 12 s verschwindet die Ebene, egal was passiert.
-    gncWaitOverlay(t('wait.paying'), t('wait.paying_sub'));
-    var payWaitT = setTimeout(gncWaitHide, 12000);
-    // Echten Zahlungsstatus bei SumUp prüfen – NUR "PAID" zählt als bezahlt.
-    // Dreiwertig: 'paid' | 'notpaid' (FAILED/EXPIRED) | 'unknown' (Netzwerkfehler o. Ä.)
-    // Bei 'unknown' bleibt der Zwischenspeicher erhalten – die Seite prüft beim
-    // nächsten Laden erneut (Selbstheilung), und Webhook/5-Min-Abgleich benachrichtigen
-    // serverseitig ohnehin. So kann ein Kunde nie versehentlich DOPPELT bezahlen.
-    let verdict = 'notpaid';
-    if (pending && pending.isTest) {
-      verdict = 'paid'; // simulierter Test-Erfolg
-    } else if (pending && pending.checkoutId) {
-      verdict = 'unknown';
-      try {
-        const r = await fetch('/.netlify/functions/sumup-status?id=' + encodeURIComponent(pending.checkoutId));
-        const d = await r.json().catch(() => null);
-        if (r.ok && d && d.status) {
-          const st = String(d.status).toUpperCase();
-          if (st === 'PAID') verdict = 'paid';
-          else if (st === 'FAILED' || st === 'EXPIRED') verdict = 'notpaid';
-          else if (st === 'PENDING') verdict = 'backedout'; // Kunde ist ohne Zahlung zurück
-          else verdict = 'unknown'; // unerwartete Antwort
-        }
-      } catch(e) { verdict = 'unknown'; }
+  cleanUrl();
+
+  if (verdict === 'unknown') {
+    // Kein Urteil (Netz, Zeitlimit, unerwartete Antwort): nicht stumm enden.
+    // Prüfzustand: Hinweis mit „Status prüfen“, Bestellen gesperrt, der Vorgang
+    // bleibt gespeichert, im Hintergrund wird alle 15 s neu geprüft.
+    zahlungPruefungUngeklaert();
+    if (zeigen) {
+      if (checkoutStep !== 'details') stelleKasseWieder(pending && pending.order);
+      gncWaitHide();
+      if (o.knopf) renderCart(); else openCart();
     }
-    const paid = verdict === 'paid';
+    return;
+  }
 
-    cleanUrl();
-
-    if (verdict === 'backedout') {
-      // Zurück ohne Zahlung: Vorgang serverseitig stornieren, als wäre nie bestellt worden.
-      // Kein Banner, kein Phantom im Admin – Warenkorb bleibt zum Weiterbestellen erhalten.
-      try {
-        fetch(SUMUP_ENDPOINT, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cancelOnly: true, supersedes: { reference: pending.reference, checkoutId: pending.checkoutId } }),
-        }).catch(() => {});
-      } catch (e) {}
-      /* Dort weitermachen, wo er war: Schritt 3 von 3 mit allem Ausgefuellten.
-         Vorher kam der Kunde hier oben auf der Startseite heraus und musste
-         die ganze Kasse noch einmal durchlaufen.
-         Bewusst OHNE Hinweistext: Er hat selbst abgebrochen, das muss ihm
-         niemand melden. */
-      const abzug = pending && pending.order;
-      raeumeAufWennNochAktuell();
-      stelleKasseWieder(abzug);
-      clearTimeout(payWaitT); gncWaitHide();
+  if (verdict === 'backedout') {
+    /* Zurück ohne Zahlung: Kasse sofort wieder offen, dort weitermachen, wo er
+       war (Schritt 3 mit allem Ausgefüllten), ohne Hinweistext. Der Vorgang
+       wird im Hintergrund storniert und erst nach cancelled: true gelöscht.
+       Bei unklar oder Netzfehler bleibt er stehen: Der nächste Bestellversuch
+       schickt ihn als supersedes, der Server prüft dann erneut. Der Merker
+       zurueck hält den Warenkorb beim nächsten Laden zu. */
+    pendingAendern(pending.reference, { zurueck: true });
+    zahlungPruefungBeenden();
+    if (zeigen && !o.knopf) {
+      stelleKasseWieder(pending.order);
+      gncWaitHide();
       setTimeout(() => openCart(), 250);
-      return;
+    } else if (zeigen) {
+      gncWaitHide();
     }
-
-    if (verdict === 'unknown') {
-      // Echter Netzwerkfehler bei der Prüfung: still bleiben, beim nächsten Laden erneut
-      // prüfen. Webhook/Abgleich benachrichtigen serverseitig ohnehin bei Zahlung.
-      clearTimeout(payWaitT); gncWaitHide();
-      return;
-    }
-
-    if (paid && pending && pending.order) {
-      // Status-Link für die Erfolgsseite holen (Nachweis: geheime Checkout-ID)
-      try {
-        const sres = await fetch('/.netlify/functions/order-status?ref=' + encodeURIComponent(pending.reference) + '&ck=' + encodeURIComponent(pending.checkoutId || ''));
-        if (sres.ok) {
-          const sd = await sres.json();
-          if (sd && sd.statusUrl) pending.order.statusUrl = sd.statusUrl;
-          if (sd && Number.isInteger(sd.abholnr)) pending.order.abholnr = sd.abholnr;   // Webhook war schneller
-        }
-      } catch (e) {}
-      // ✅ Bezahlt: Bestätigung an Kunde + Inhaber, Warenkorb leeren, Erfolgsseite
-      sendOrderConfirmationEmails(pending.order);
-      commitOrderSuccess(pending.order, pending.cartSnapshot || {});
-      lastCompletedOrder = pending.order;
-      raeumeAufWennNochAktuell();
-      cart = {}; saveCart();
-      checkoutStep = 'success';
-      if (typeof celebrateOrderSuccess === 'function') setTimeout(celebrateOrderSuccess, 350);
-      clearTimeout(payWaitT); gncWaitHide();
-      setTimeout(() => openCart(), 200);
-    } else {
-      // ❌ Nicht bezahlt / abgebrochen: Warenkorb + Daten bleiben erhalten,
-      // der Kunde kann erneut eine Zahlungsart wählen. KEINE Bestellung, KEINE Mail.
-      // Hier stand nur checkoutStep = 'details'. Das reichte nicht: Bei einer
-      // Lieferung waren Modus und Zone nach dem Neuladen weg, und der
-      // Bestellknopf blieb mit "Adresse fehlt" gesperrt. Dieselbe
-      // Wiederherstellung wie beim Rueckzieher – hier zusaetzlich mit Hinweis,
-      // weil die Zahlung wirklich fehlgeschlagen ist.
-      const abzug2 = pending && pending.order;
-      raeumeAufWennNochAktuell();
-      stelleKasseWieder(abzug2);
-      clearTimeout(payWaitT); gncWaitHide();
-      setTimeout(() => {
-        openCart();
-        flashCartNotice(t('co.pay_not_completed'));
-      }, 250);
-    }
+    vorgangStornieren(pending).then((erg) => {
+      if (erg === 'storniert') raeumeAuf();
+      else if (erg === 'bezahlt') handlePaymentReturn({ nachBezahlt: true });
+    });
+    return;
   }
+
+  if (verdict === 'paid' && pending && pending.order) {
+    // Status-Link für die Erfolgsseite holen (Nachweis: geheime Checkout-ID)
+    try {
+      const sres = await fetchMitFrist('/.netlify/functions/order-status?ref=' + encodeURIComponent(pending.reference) + '&ck=' + encodeURIComponent(pending.checkoutId || ''), {}, FRISTEN.bestellstatus);
+      if (sres.ok) {
+        const sd = await sres.json();
+        if (sd && sd.statusUrl) pending.order.statusUrl = sd.statusUrl;
+        if (sd && Number.isInteger(sd.abholnr)) pending.order.abholnr = sd.abholnr;   // Webhook war schneller
+      }
+    } catch (e) {}
+    // ✅ Bezahlt: Bestätigung an Kunde + Inhaber, Warenkorb leeren, Erfolgsseite
+    sendOrderConfirmationEmails(pending.order);
+    commitOrderSuccess(pending.order, pending.cartSnapshot || {});
+    lastCompletedOrder = pending.order;
+    raeumeAuf();
+    cart = {}; saveCart();
+    checkoutStep = 'success';
+    // Erst jetzt entsperren: Korb ist leer, dazwischen bestellt niemand
+    zahlungPruefungBeenden();
+    if (typeof celebrateOrderSuccess === 'function') setTimeout(celebrateOrderSuccess, 350);
+    gncWaitHide();
+    setTimeout(() => openCart(), 200);
+    return;
+  }
+
+  /* ❌ Nicht bezahlt (FAILED/EXPIRED): Warenkorb + Daten bleiben erhalten, der
+     Kunde kann erneut eine Zahlungsart wählen. KEINE Bestellung, KEINE Mail.
+     Wiederhergestellt wird wie beim Rückzieher (Lieferzone, Trinkgeld,
+     Gutschein), hier mit Hinweis, weil die Zahlung wirklich fehlschlug. */
+  raeumeAuf();
+  zahlungPruefungBeenden();
+  if (stillZurueck) return;   // längst zurückgezogener Versuch ist nur abgelaufen
+  if (o.leise || o.knopf) {
+    // Aus dem Prüfzustand: Kasse steht schon, nur der Hinweis
+    if (zeigen) gncWaitHide();
+    renderCart();
+    flashCartNotice(t('co.pay_not_completed'));
+    return;
+  }
+  stelleKasseWieder(pending && pending.order);
+  gncWaitHide();
+  setTimeout(() => {
+    openCart();
+    flashCartNotice(t('co.pay_not_completed'));
+  }, 250);
 }
 
 /* Abholnummer kam vom Server (send-email). Bei Online-Zahlung steht die

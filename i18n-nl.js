@@ -347,6 +347,7 @@ I18N.nl = {
     "zone.min_fee": "Minimale bestelling: {min} · Bezorgkosten: {fee}",
     "co.creating_payment": "Betaalpagina aanmaken ...", "co.sending": "Bestelling versturen ...",
     "co.pay_not_completed": "De betaling is niet afgerond. We hebben je winkelwagen en je gegevens opgeslagen. Je kunt het opnieuw proberen of ter plaatse betalen.", "co.pay_checking": "We controleren je betaling nog. Heb je al betaald, dan komt de bevestiging binnen enkele minuten per e-mail. Betaal NIET nog een keer. Als de pagina opnieuw laadt, controleren we opnieuw.",
+    "co.pay_check_now": "Status controleren", "co.pay_paid_before": "Je vorige betaling is binnen. We ronden deze bestelling nu af.", "co.pay_unavailable": "Online betalen lukt nu even niet", "co.net_timeout": "De verbinding is nu te traag. Probeer het zo opnieuw.", "pay.prev_paid": "Je vorige aankoop is betaald. Je krijgt hem zo per e-mail.", "co.pay_switch_cash": "Liever ter plaatse betalen", "co.pay_or_call": "of bel ons:",
     "co.min_online": "Online betalen kan vanaf 1.00 €. Voeg meer toe of betaal ter plaatse.",
     "co.success_title": "Bestelling ontvangen", "co.success_thanks": "Bedankt voor je bestelling.", "co.status_link": "Volg je bestelling live",
     "co.success_body": "We hebben je bestelling ontvangen en gaan aan de slag. De bevestiging met alle details sturen we je per e-mail.",
