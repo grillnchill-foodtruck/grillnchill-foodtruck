@@ -442,6 +442,10 @@ function bestellung(datum, o) {
     const f = async (url, opt) => {
       f.aufrufe.push(String(url));
       const nr = f.aufrufe.filter((x) => x.includes('/history')).length;
+      // Teil E: gleichzeitige Einzelabrufe zählen (die Wellen)
+      const einzelAbruf = String(url).includes('/transactions?');
+      if (einzelAbruf) { f.laufend++; f.maxParallel = Math.max(f.maxParallel, f.laufend); }
+      try {
       if (o.vorher) await o.vorher(String(url));
       if (o.wirft) throw new Error('Netz weg');
       if (o.status) return antwortVon(o.status, { message: 'nein' });
@@ -450,6 +454,7 @@ function bestellung(datum, o) {
       const u = new URL(url);
       if (u.origin !== 'https://api.sumup.com') return antwortVon(404, {});
       if (u.pathname === '/v2.1/merchants/MTEST/transactions/history') {
+        if (o.liste) { const r = await o.liste(nr, String(url), opt); if (r) return r; }
         const q = u.searchParams;
         let liste = alle.slice().sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
         if (!o.ohneZeitfilter && q.get('oldest_time')) liste = liste.filter((t) => Date.parse(t.timestamp) >= Date.parse(q.get('oldest_time')));
@@ -462,14 +467,20 @@ function bestellung(datum, o) {
       }
       if (u.pathname === '/v2.1/merchants/MTEST/transactions') {
         f.details.push(u.searchParams.get('id'));
+        // wie im Netz: die Antwort kommt später, gleichzeitige Abrufe überlappen
+        await new Promise((r) => setImmediate(r));
         const t = alle.find((x) => x.id === u.searchParams.get('id'));
+        if (t && o.einzel) { const r = await o.einzel(t, opt); if (r) return r; }
         if (!t) return antwortVon(404, {});
         return antwortVon(200, Object.assign({}, t, { products: o.produkte ? o.produkte(t) : [] }));
       }
       return antwortVon(404, {});
+      } finally { if (einzelAbruf) f.laufend--; }
     };
     f.aufrufe = [];
     f.details = [];
+    f.laufend = 0;
+    f.maxParallel = 0;
     return f;
   }
   /* Speicher mit etag für die reine Logik */
@@ -500,6 +511,18 @@ function bestellung(datum, o) {
     return { r, etappen: n + 1 };
   };
   const zaehlwerte = (z) => JSON.stringify({ a: z.anzahl, t: z.tage, s: z.stunden, w: z.wochentage });
+  /* Teil E: Ist das Zählen in einer Etappe fertig, liest der Artikel-Durchgang
+     die Liste in derselben Etappe noch einmal. Seine erste Seite ist die zweite
+     Listenabfrage ohne oldest_ref (ab Index ab). zaehlTeil: nur die Abrufe des
+     Zählens samt Probe. */
+  const zaehlTeil = (su, ab) => {
+    ab = ab || 0;
+    const starts = [];
+    su.aufrufe.forEach((u, i) => { if (i >= ab && u.includes('/history') && !u.includes('oldest_ref')) starts.push(i); });
+    return su.aufrufe.slice(ab, starts.length > 1 ? starts[1] : su.aufrufe.length);
+  };
+  const listenAbrufe = (urls) => urls.filter((u) => u.includes('/history')).length;
+  const einzelIds = (urls) => urls.filter((u) => u.includes('/transactions?')).map((u) => new URL(u).searchParams.get('id'));
 
   /* Datensatz A: Seitenrand mitten in drei Zahlungen derselben Sekunde */
   const A = [
@@ -535,7 +558,7 @@ function bestellung(datum, o) {
   let z = erg.zustand;
   const KEY = 'wrapped:sumup:2026';
   ok('SumUp: Schlüssel wrapped:sumup:2026, Version 1', sj.KEY(2026) === KEY && st.m.has(KEY) && z.v === 1);
-  ok('SumUp: Seitenwechsel über links (5 Seiten), danach fertig', su.aufrufe.filter((u) => u.includes('/history')).length === 5 && z.fertig === true && sj.zustandVon(z) === 'fertig', su.aufrufe.length + ' ' + JSON.stringify(z.anzahl));
+  ok('SumUp: Seitenwechsel über links (5 Seiten), danach fertig', listenAbrufe(zaehlTeil(su)) === 5 && z.fertig === true && sj.zustandVon(z) === 'fertig', su.aufrufe.length + ' ' + JSON.stringify(z.anzahl));
   const erste = new URL(su.aufrufe[0]);
   ok('SumUp: Abfrage aufsteigend, 100 je Seite, nur erfolgreiche Zahlungen, Jahr in Berlin-Zeit', erste.searchParams.get('order') === 'ascending' && erste.searchParams.get('limit') === '100'
     && erste.searchParams.getAll('statuses[]').join() === 'SUCCESSFUL' && erste.searchParams.getAll('types[]').join() === 'PAYMENT'
@@ -544,7 +567,9 @@ function bestellung(datum, o) {
   ok('SumUp: Tage [gesamt, truck] in Berlin-Zeit', JSON.stringify(z.tage) === '{"2026-08-14":[5,4],"2026-08-15":[2,2],"2026-08-21":[1,1]}', JSON.stringify(z.tage));
   ok('SumUp: Stunden nur Truck (12 Uhr: 5, 13 Uhr: 2, online um 18 Uhr nicht)', z.stunden.length === 24 && z.stunden[12] === 5 && z.stunden[13] === 2 && z.stunden[18] === 0 && z.stunden.reduce((a, b) => a + b, 0) === 7);
   ok('SumUp: Wochentage gesamt (Freitag 6, Samstag 2)', z.wochentage.length === 7 && z.wochentage[5] === 6 && z.wochentage[6] === 2 && z.wochentage.reduce((a, b) => a + b, 0) === 8);
-  ok('SumUp: bis = letzte Zahlung, amRand = ihr Code, produkte null', z.bis === '2026-08-21T10:10:00.000Z' && z.amRand.join() === 'TC000014' && z.produkte === null);
+  // Teil E: produkte kommt aus dem Artikel-Durchgang derselben Etappe (Attrappe ohne products)
+  ok('SumUp: bis = letzte Zahlung, amRand = ihr Code, produkte aus dem Artikel-Durchgang', z.bis === '2026-08-21T10:10:00.000Z' && z.amRand.join() === 'TC000014'
+    && z.produkte && z.produkte.fertig === true && z.produkte.zahlungen === z.anzahl.POS + z.anzahl.CASH + z.anzahl.sonst && z.produkte.mitArtikeln === 0, JSON.stringify(z.produkte));
   const REFERENZ = zaehlwerte(z);
   const gespeichert = st.roh(KEY);
   ok('SumUp: Zustand ohne IDs, Mails, Beträge, Beschreibungen, Kartentyp', !/tx-id|geheim|@|47\.11|4711|Classic Burger, Pommes|Ayşe|Max Muster|VISA|contactless|amount|product_summary|Grilln Chill|history|oldest_ref/.test(gespeichert), gespeichert.slice(0, 300));
@@ -591,7 +616,8 @@ function bestellung(datum, o) {
   ok('Fortsetzen: nach ' + (etappen.length + 1) + ' Etappen gleiche Zählung wie in einem Lauf', zaehlwerte(erg.zustand) === REFERENZ && erg.zustand.fertig === true, zaehlwerte(erg.zustand));
   ok('Zeitbudget: kein echtes Warten', ECHT() - t0su < 1500, (ECHT() - t0su) + ' ms');
   const abrufeVorher = su.aufrufe.length;
-  erg = await lauf(st, su, { start: 0, uhr: () => 5000, budgetMs: 1000 });
+  // grenzeMs 5000: auch die Restzeit des Artikel-Durchgangs (Teil E) ist aufgebraucht
+  erg = await lauf(st, su, { start: 0, uhr: () => 5000, budgetMs: 1000, grenzeMs: 5000 });
   ok('Zeitbudget schon verbraucht: kein Abruf, Stand unverändert', su.aufrufe.length === abrufeVorher && zaehlwerte(erg.zustand) === REFERENZ, (su.aufrufe.length - abrufeVorher) + ' Abrufe');
 
   // Zeitrahmen der ganzen Etappe: Frist je Abruf aus der Restzeit, auch das Lesen des Körpers
@@ -721,7 +747,7 @@ function bestellung(datum, o) {
   ];
   su = sumupAttrappe(E, { ohneZeitfilter: true, seite: 1 });
   z = (await sj.weiter({ jahr: 2025, store: speicher(), holen: su, merchant: 'MTEST', apiKey: SCHLUESSEL, jetzt: JETZT })).zustand;
-  ok('Jahresende: Seitenwechsel über den 31.12. endet beim ersten Treffer im Folgejahr, fertig', su.aufrufe.filter((u) => u.includes('/history')).length === 3 && z.fertig === true && z.offen === false
+  ok('Jahresende: Seitenwechsel über den 31.12. endet beim ersten Treffer im Folgejahr, fertig', listenAbrufe(zaehlTeil(su)) === 3 && z.fertig === true && z.offen === false
     && z.anzahl.POS === 2 && sj.zustandVon(z) === 'fertig', su.aufrufe.length + ' ' + JSON.stringify(z.anzahl));
 
   // Artikel-Probe: höchstens 20 Einzelabrufe, über das Jahr verteilt, höchstens 15 Namen
@@ -731,17 +757,21 @@ function bestellung(datum, o) {
   su = sumupAttrappe(C, { seite: 25, produkte: (t) => (Number(t.transaction_code.slice(2)) % 4 === 0 ? [] : [{ name: 'Artikel ' + (Number(t.transaction_code.slice(2)) % 23), quantity: 2, price: 9.5, id: 'prod-geheim' }, { name: '  Pommes\u0007 <b>', quantity: 1 }]) });
   st = speicher();
   z = (await lauf(st, su)).zustand;
-  const monate = new Set(su.details.map((id) => C.find((t) => t.id === id).timestamp.slice(0, 7)));
-  const geprobt = su.details.map((id) => C.find((t) => t.id === id));
-  ok('Probe: 20 Einzelabrufe, nur Truck-Zahlungen, über mindestens 10 Monate verteilt', su.details.length === 20 && geprobt.every((t) => t.payment_type !== 'ECOM') && monate.size >= 10, su.details.length + ' ' + [...monate].join());
+  // Teil E: danach holt der Artikel-Durchgang alle Truck-Zahlungen einzeln, hier zählt nur die Probe
+  const probeIds = einzelIds(zaehlTeil(su));
+  const monate = new Set(probeIds.map((id) => C.find((t) => t.id === id).timestamp.slice(0, 7)));
+  const geprobt = probeIds.map((id) => C.find((t) => t.id === id));
+  ok('Probe: 20 Einzelabrufe, nur Truck-Zahlungen, über mindestens 10 Monate verteilt', probeIds.length === 20 && geprobt.every((t) => t.payment_type !== 'ECOM') && monate.size >= 10, probeIds.length + ' ' + [...monate].join());
   ok('Probe: geprüft, mit Produkten, höchstens 15 Namen', z.probe && z.probe.geprueft === 20 && z.probe.mitProdukten === geprobt.filter((t) => Number(t.transaction_code.slice(2)) % 4 !== 0).length
     && Object.keys(z.probe.beispiele).length <= 15 && z.probe.beispiele.Pommes >= 1, JSON.stringify(z.probe));
   ok('Probe: Namen ohne Steuerzeichen und spitze Klammern, ohne Preise und IDs', !/prod-geheim|9\.5|price|<|\u0007/.test(st.roh(KEY)));
   ok('Probe öffentlich: Namen nach Häufigkeit, höchstens 15', (() => { const p = sj.fuerAntwort(z).probe; return p && p.geprueft === 20 && Array.isArray(p.beispiele) && p.beispiele.length <= 15 && p.beispiele[0] === 'Pommes'; })(), JSON.stringify(sj.fuerAntwort(z).probe));
-  const nDetails = su.details.length;
+  const abProbe = su.aufrufe.length;
   C.push(zahlung('2026-12-07T12:00:00Z', 'POS'));
   await lauf(st, su, { jetzt: JETZT + 60000 });
-  ok('Probe nur beim ersten Abgleich des Jahres', su.details.length === nDetails);
+  // Teil E: der Artikel-Durchgang holt nur die neue Zahlung einzeln
+  ok('Probe nur beim ersten Abgleich des Jahres', einzelIds(zaehlTeil(su, abProbe)).length === 0
+    && einzelIds(su.aufrufe.slice(abProbe)).join() === C[C.length - 1].id, einzelIds(su.aufrufe.slice(abProbe)).length + ' Einzelabrufe');
   st = speicher();
   su = sumupAttrappe(C.slice(0, 20), { seite: 25, produkte: () => [] });
   z = (await lauf(st, su)).zustand;
@@ -779,6 +809,390 @@ function bestellung(datum, o) {
   ok('Folie bar: nur mit Bar UND Karte', !ids(mitSu((d) => { d.sumup.cash = 0; d.sumup.bar = 0; })).split(',').includes('bar') && !ids(mitSu((d) => { d.sumup.pos = 0; })).split(',').includes('bar'));
   ok('Folie bar: 0,4 % zeigt 1 %, 99,6 % zeigt 99 %', f('bar', bw.folien(mitSu((d) => { d.sumup.bar = 0.004; }))).gross === '1 %' && f('bar', bw.folien(mitSu((d) => { d.sumup.bar = 0.996; }))).gross === '99 %');
   ok('Folien mit SumUp: kein Gedankenstrich, kein Umsatz', bw.folien(mitSu()).every((x) => ohneStrich(JSON.stringify(x))) && !/Umsatz|€|revenue|amount/.test(JSON.stringify(bw.folien(mitSu()))));
+
+  /* ==== 12. TEIL E: ARTIKEL AUS SUMUP (lib/sumup-artikel.js) ============== */
+  let sa = null;
+  try { sa = require(F + '/lib/sumup-artikel.js'); } catch (e) { console.log('   lib/sumup-artikel.js fehlt: ' + String(e && e.message).split('\n')[0]); }
+  /* Jeder Fall einzeln: eine Ausnahme (fehlende Funktion) zählt als rot, nicht als Abbruch */
+  const pruefe = async (name, fn) => {
+    let b = false, info;
+    try { const r = await fn(); if (Array.isArray(r)) { b = !!r[0]; info = r[1]; } else b = !!r; } catch (e) { info = 'Ausnahme: ' + String(e && e.message).split('\n')[0]; }
+    ok(name, b, info);
+  };
+  const js = (o) => JSON.stringify(o, Object.keys(o || {}).sort());
+  /* Gesehene SumUp-Namen; Trenner als Escape (Bindestrich, U+2013, U+2014) */
+  const NAME = {
+    classic: '01 \u2013 Classic Burger', cheese: '02 \u2013 Cheese Burger', chili: '03 \u2013 Chili Cheese Burger',
+    crispy: '06 - Crispy Chicken Burger', kubis: '08 \u2014 Kubis Special', nug6: '09 \u2014 6er Nuggets', nug9: '10 \u2014 9er Nuggets',
+    double: '12 \u2014 Double Patty', pommes: '13 \u2014 Pommes', menuP: '15 \u2014 Menü Pommes', menuS: '16 \u2014 Menü Süßkartoffel',
+    kola: 'Fritz Kola', betrag: 'Individueller Betrag',
+  };
+  const FREI = 'Ohne Zwiebeln für Max';
+
+  /* ---- Katalogname und Zuordnung (rein) ---- */
+  await pruefe('Katalogname: Nummer mit Trenner (-, U+2013, U+2014, Punkt, Doppelpunkt) oder Name aus der Speisekarte', () =>
+    [NAME.classic, NAME.crispy, NAME.kubis, '01. Classic Burger', '1: Pommes', '205 - Artikel', NAME.kola, 'Pommes', 'Süßkartoffelpommes', 'Cheeseburger (Veggie/Vegan)']
+      .every((x) => sa.istKatalogname(x, SK)));
+  await pruefe('Katalogname: Individueller Betrag, frei getippter Text, Nummer ohne Trenner, vier Ziffern, Trenner ohne Name nicht', () =>
+    [NAME.betrag, FREI, '2 Burger für Max', '1234 - Test', '12 -', '12 - ', 'Tisch 4: Max', ''].every((x) => !sa.istKatalogname(x, SK)));
+  await pruefe('Zuordnung: alle gesehenen Namen', () => {
+    const zu = sa.zuordnen({ [NAME.classic]: 10, [NAME.cheese]: 8, [NAME.chili]: 6, [NAME.crispy]: 5, [NAME.kubis]: 7, [NAME.nug6]: 3, [NAME.nug9]: 2,
+      [NAME.double]: 4, [NAME.pommes]: 9, [NAME.menuP]: 11, [NAME.menuS]: 5, [NAME.kola]: 12 }, SK);
+    return [js(zu.burger) === js({ classic: 10, cheese: 8, chilicheese: 6, crispy: 5, kubis: 7 }) && zu.pommes === 20 && zu.spommes === 5 && zu.extraDouble === 4
+      && zu.nuggets === 5 && zu.getraenke === 12 && js(zu.dips) === '{}' && zu.unbekannt.length === 0, JSON.stringify(zu)];
+  });
+  await pruefe('Zuordnung: gleicher Name mit allen Trennern (-, U+2013, U+2014, Punkt, Doppelpunkt) und ohne Nummer', () => {
+    const zu = sa.zuordnen({ '01 - Classic Burger': 1, '01 \u2013 Classic Burger': 1, '01 \u2014 Classic Burger': 1, '01\u2014Classic Burger': 1, '01. Classic Burger': 1, '01: Classic Burger': 1, 'Classic Burger': 1 }, SK);
+    return [zu.burger.classic === 7 && zu.unbekannt.length === 0, JSON.stringify(zu)];
+  });
+  await pruefe('Zuordnung: Alias-Tabelle (Süßkartoffel, 20er Nuggets, Cheese Burger ohne Nummer)', () => {
+    const zu = sa.zuordnen({ '14 \u2013 Süßkartoffel': 2, '11 \u2013 20er Nuggets': 1, 'Cheese Burger': 3, 'chili cheese burger': 1, 'MENÜ SÜSSKARTOFFEL': 1 }, SK);
+    return [zu.spommes === 3 && zu.nuggets === 1 && zu.burger.cheese === 3 && zu.burger.chilicheese === 1 && zu.unbekannt.length === 0, JSON.stringify(zu)];
+  });
+  await pruefe('Zuordnung: Veggie und Vegan gehen auf die -veg-Variante, falls es sie gibt', () => {
+    const zu = sa.zuordnen({ '04 \u2013 Classic Burger Veggie': 2, '05 \u2013 Cheese Burger vegan': 1, 'Chili-Cheese-Burger (Veggie/Vegan)': 1, '07 \u2013 Crispy Chicken Burger Veggie': 4 }, SK);
+    return [zu.burger['classic-veg'] === 2 && zu.burger['cheese-veg'] === 1 && zu.burger['chilicheese-veg'] === 1 && !zu.burger.classic && !zu.burger.crispy
+      && zu.unbekannt.join() === '07 \u2013 Crispy Chicken Burger Veggie', JSON.stringify(zu)];
+  });
+  await pruefe('Zuordnung: Dips aus der Speisekarte, Unbekanntes nach Stück sortiert', () => {
+    const zu = sa.zuordnen({ '20 \u2013 Dip Mango Curry': 5, 'Dip: Mayo': 2, '17 \u2013 Trüffel Burger': 3, '18 \u2013 Halloumi': 9 }, SK);
+    return [zu.dips['dip-mango'] === 5 && zu.dips['dip-mayo'] === 2 && zu.unbekannt.join('|') === '18 \u2013 Halloumi|17 \u2013 Trüffel Burger', JSON.stringify(zu)];
+  });
+  await pruefe('Zuordnung: Getränke zählen auf keiner Folie (nur getraenke)', () => {
+    const zu = sa.zuordnen({ [NAME.kola]: 4, 'Fritz Orange': 1 }, SK);
+    return zu.getraenke === 5 && js(zu.burger) === '{}' && zu.pommes === 0;
+  });
+
+  /* ---- Durchgang: Datensatz R ---- */
+  const PR = new Map();
+  const R = [];
+  const KOERBE = [
+    [[NAME.classic, 1], [NAME.pommes, 1]],
+    [[NAME.cheese, 2], [NAME.menuP, 2], [NAME.kola, 1]],
+    [[NAME.chili, 1], [NAME.menuS, 1]],
+    [[NAME.kubis, 1], [NAME.double, 1], [NAME.betrag, 1]],
+    [[NAME.crispy, 1], [NAME.nug6, 1]],
+    [[NAME.nug9, 3]],
+    [],
+    [[NAME.classic, 1], [NAME.double, 1], [FREI, 1]],
+  ];
+  let kNr = 0;
+  const truckZahlung = (iso, art) => {
+    const t = zahlung(iso, art);
+    PR.set(t.id, KOERBE[kNr++ % KOERBE.length].map(([name, quantity]) => ({ name, quantity, price: 9.5, id: 'prod-geheim', description: 'Rezept geheim' })));
+    R.push(t);
+  };
+  for (const tag of ['2026-10-09', '2026-10-10', '2026-10-16']) {
+    for (let i = 0; i < 10; i++) truckZahlung(tag + 'T10:' + String(10 + i * 3).padStart(2, '0') + ':00Z', i % 3 === 0 ? 'CASH' : 'POS');
+    for (let i = 0; i < 3; i++) truckZahlung(tag + 'T12:00:00Z', 'POS');   // drei in derselben Sekunde
+    R.push(zahlung(tag + 'T12:30:00Z', 'ECOM', { text: 'Grilln Chill Bestellung' }));
+    R.push(zahlung(tag + 'T12:31:00Z', 'ECOM', { text: 'Grilln Chill Geschenkgutschein 50 EUR - Ayşe Yılmaz' }));
+    R.push(zahlung(tag + 'T12:32:00Z', 'ECOM', { text: 'Grilln Chill Burger-Pass 4 Menues - Max Muster' }));
+    R.push(zahlung(tag + 'T12:33:00Z', 'ECOM', { text: 'Grilln Chill Catering-Anzahlung 2026-0042' }));
+    R.push(zahlung(tag + 'T12:34:00Z', 'POS', { type: 'REFUND' }));
+    R.push(zahlung(tag + 'T12:35:00Z', 'POS', { status: 'FAILED' }));
+  }
+  const prR = (t) => PR.get(t.id) || [];
+  const truckIds = R.filter((t) => t.status === 'SUCCESSFUL' && t.type === 'PAYMENT' && t.payment_type !== 'ECOM').map((t) => t.id);
+  const ohneEinzel = R.filter((t) => !truckIds.includes(t.id)).map((t) => t.id);
+  const nichtKatalog = new Set([NAME.betrag, FREI]);
+  const erwN = {};
+  let erwAndere = 0, erwMit = 0, erwBurger = 0, erwPommes = 0;
+  for (const id of truckIds) {
+    const p = PR.get(id);
+    if (p.length) erwMit++;
+    for (const a of p) {
+      if (nichtKatalog.has(a.name)) erwAndere += a.quantity; else erwN[a.name] = (erwN[a.name] || 0) + a.quantity;
+      if ([NAME.classic, NAME.cheese, NAME.chili, NAME.kubis, NAME.crispy].includes(a.name)) erwBurger += a.quantity;
+      if ([NAME.pommes, NAME.menuP, NAME.menuS].includes(a.name)) erwPommes += a.quantity;
+    }
+  }
+  /* Probe schon erledigt (alle Fächer voll): Einzelabrufe kommen dann nur aus dem Artikel-Durchgang */
+  const ohneProbe = async (st) => { await st.setJSON(KEY, { v: 1, jahr: 2026, probe: { geprueft: 20, mitProdukten: 20, beispiele: {}, faecher: new Array(20).fill(1), ende: 1 } }); return st; };
+  const attR = (o) => sumupAttrappe(R, Object.assign({ seite: 10, produkte: prR }, o || {}));
+  const artZustand = (z) => (sa && sa.zustandVon ? sa.zustandVon(z) : 'unbekannt');
+  const bisArtikel = async (st, holen, extra, max) => {
+    let r = null, n = 0;
+    for (; n < (max || 60); n++) { r = await lauf(st, holen, extra); if (sj.zustandVon(r.zustand) !== 'laeuft' && artZustand(r.zustand) !== 'laeuft') break; }
+    return { r, etappen: n + 1 };
+  };
+
+  // Referenz: eine Etappe ohne Zeitgrenze
+  const stRef = await ohneProbe(speicher());
+  const suRef = attR();
+  const ergRef = await lauf(stRef, suRef);
+  const REF = ergRef.zustand.produkte || {};
+  await pruefe('Artikel: ein Lauf prüft jede Truck-Zahlung genau einmal (zahlungen = Truck-Zahlungen), fertig', () =>
+    [REF.zahlungen === truckIds.length && REF.fertig === true && REF.offen === false && suRef.details.length === truckIds.length && new Set(suRef.details).size === truckIds.length,
+      JSON.stringify(REF).slice(0, 300) + ' details ' + suRef.details.length]);
+  await pruefe('Artikel: Katalognamen mit Stück, Individueller Betrag und freier Text nur unter andere', () =>
+    [js(REF.namen) === js(erwN) && REF.andere === erwAndere && !(NAME.betrag in REF.namen) && !(FREI in REF.namen), JSON.stringify(REF.namen) + ' andere ' + REF.andere]);
+  await pruefe('Artikel: mitArtikeln, ohneArtikel, fehlend', () => REF.mitArtikeln === erwMit && REF.ohneArtikel === truckIds.length - erwMit && REF.fehlend === 0 && REF.haengt === null);
+  await pruefe('Artikel: ECOM, Gutschein, Pass, Catering, REFUND und FAILED ohne Einzelabruf', () => !suRef.details.some((id) => ohneEinzel.includes(id)));
+  await pruefe('Artikel: liest dieselbe Liste wie das Zählen (aufsteigend, gleiches Ende, ab Jahresanfang)', () => {
+    const hist = suRef.aufrufe.filter((u) => u.includes('/history') && !u.includes('oldest_ref')).map((u) => new URL(u).searchParams);
+    return [hist.length === 2 && hist.every((q) => q.get('order') === 'ascending' && q.get('newest_time') === '2026-12-07T22:59:59.999Z' && q.get('oldest_time') === '2025-12-31T23:00:00.000Z'),
+      hist.map((q) => q.toString()).join(' | ')];
+  });
+  await pruefe('Artikel: Wellen mit höchstens 6 Einzelabrufen gleichzeitig (Vorgabe GRENZEN.artikelParallel)', () => [sj.GRENZEN.artikelParallel === 6 && suRef.maxParallel === 6, String(suRef.maxParallel)]);
+  await pruefe('Artikel: Wellengröße über Optionen klein stellbar (2)', async () => {
+    const s2 = attR();
+    const e2 = await lauf(await ohneProbe(speicher()), s2, { grenzen: { artikelParallel: 2 } });
+    return [s2.maxParallel === 2 && js(e2.zustand.produkte.namen) === js(REF.namen), String(s2.maxParallel)];
+  });
+  await pruefe('Artikel: Stand bleibt v 1, Zählwerte wie ohne Artikel-Durchgang', () => ergRef.zustand.v === 1 && ergRef.zustand.anzahl.POS + ergRef.zustand.anzahl.CASH === truckIds.length && ergRef.zustand.fertig === true);
+  await pruefe('Artikel: produkte ohne IDs, Beträge, Beschreibungen, freie Texte; Codes nur in amRand', () => {
+    const p = JSON.parse(stRef.roh(KEY)).produkte;
+    const s = JSON.stringify(Object.assign({}, p, { amRand: [] }));
+    return [!/tx-id|prod-geheim|geheim|9\.5|47\.11|price|amount|Rezept|description|kubi\.kasse|Zwiebeln|Individueller|TC\d/.test(s) && p.amRand.length > 0 && p.amRand.every((c) => /^TC\d+$/.test(c)), s.slice(0, 300)];
+  });
+  await pruefe('Artikel: Antwort mit Zustand, Ziel, Burger, Pommes; ohne Codes und IDs', () => {
+    const a = sj.fuerAntwort(ergRef.zustand, { sk: SK }).artikel;
+    const s = JSON.stringify(sj.fuerAntwort(ergRef.zustand, { sk: SK }));
+    return [a && a.zustand === 'fertig' && a.fertig === true && a.zahlungen === truckIds.length && a.truck === truckIds.length && a.burger === erwBurger && a.pommes === erwPommes
+      && Array.isArray(a.unbekannt) && a.unbekannt.length === 0 && !/TC\d|tx-id|amRand|haengt|namen/.test(s) && !('pause' in sj.fuerAntwort(ergRef.zustand, { sk: SK })), JSON.stringify(a)];
+  });
+  await pruefe('Artikel: Antwort ohne Stand „nie“', () => { const a = sj.fuerAntwort(null).artikel; return a && a.zustand === 'nie' && a.zahlungen === 0 && a.burger === 0 && a.unbekannt.length === 0; });
+
+  // Startet erst nach fertigem Zählen; danach Fortsetzen ohne Doppelzählung am Rand
+  let uhrE = 0;
+  const tick = (ms) => async () => { await null; uhrE += ms; };   // nach dem Start der ganzen Welle
+  let stE = await ohneProbe(speicher());
+  let suE = attR({ vorher: tick(1000) });
+  const uhrOpt = (extra) => Object.assign({ uhr: () => uhrE, start: uhrE, grenzeMs: 4500 }, extra || {});
+  let ergE = await lauf(stE, suE, uhrOpt());
+  await pruefe('Reihenfolge der Durchgänge: Zählen noch offen -> kein Einzelabruf, produkte null, Artikel „nie“', () =>
+    [sj.zustandVon(ergE.zustand) === 'laeuft' && suE.details.length === 0 && ergE.zustand.produkte === null && sj.fuerAntwort(ergE.zustand).artikel.zustand === 'nie',
+      sj.zustandVon(ergE.zustand) + ' ' + suE.details.length + ' ' + JSON.stringify(ergE.zustand.produkte)]);
+  ergE = await lauf(stE, suE, uhrOpt());
+  await pruefe('Reihenfolge der Durchgänge: in der Etappe, in der das Zählen fertig wird, beginnt der Artikel-Durchgang', () =>
+    [sj.zustandVon(ergE.zustand) === 'fertig' && ergE.zustand.produkte && suE.details.length > 0 && artZustand(ergE.zustand) === 'laeuft' && sj.fuerAntwort(ergE.zustand).artikel.zustand === 'laeuft',
+      sj.zustandVon(ergE.zustand) + ' details ' + suE.details.length + ' ' + artZustand(ergE.zustand)]);
+  const zwischen = [];
+  for (let i = 0; i < 80 && (sj.zustandVon(ergE.zustand) === 'laeuft' || artZustand(ergE.zustand) === 'laeuft'); i++) {
+    ergE = await lauf(stE, suE, uhrOpt({ grenzen: { artikelParallel: 2 } }));
+    zwischen.push(JSON.parse(JSON.stringify(ergE.zustand.produkte)));
+  }
+  const PE = ergE.zustand.produkte || {};
+  await pruefe('Fortsetzen: nach ' + (zwischen.length + 2) + ' Etappen gleiche Zählung wie in einem Lauf', () =>
+    [zwischen.length > 5 && js(PE.namen) === js(REF.namen) && PE.andere === REF.andere && PE.zahlungen === REF.zahlungen && PE.mitArtikeln === REF.mitArtikeln && PE.fertig === true,
+      zwischen.length + ' ' + JSON.stringify(PE).slice(0, 300)]);
+  await pruefe('Fortsetzen: keine Zahlung doppelt abgerufen (Zeiger nur über Erfolgreiches)', () => [new Set(suE.details).size === suE.details.length && suE.details.length === truckIds.length, suE.details.length + ' Abrufe']);
+  await pruefe('Fortsetzen: eine Etappe endete mitten in drei Zahlungen derselben Sekunde (Rand über amRand)', () =>
+    zwischen.some((p) => /T12:00:00/.test(p.bis || '') && p.amRand.length > 0 && p.amRand.length < 3));
+  await pruefe('Fortsetzen: zwischendurch „laeuft“ mit offen, am Ende „fertig“', () => zwischen.slice(0, -1).every((p) => p.offen === true || p.fertig === false) && artZustand(ergE.zustand) === 'fertig');
+
+  // 404 -> fehlend, geht weiter
+  let P = null;
+  suE = attR({ einzel: async (t) => (t.id === truckIds[4] ? antwortVon(404, {}) : null) });
+  ergE = await lauf(await ohneProbe(speicher()), suE);
+  P = ergE.zustand.produkte || {};
+  await pruefe('404 beim Einzelabruf: zählt als fehlend, der Rest läuft weiter', () => [P.fehlend === 1 && P.zahlungen === truckIds.length && P.fertig === true && P.mitArtikeln + P.ohneArtikel === truckIds.length - 1 && ergE.zustand.fehler === null, JSON.stringify(P).slice(0, 200)]);
+
+  // 5xx einmal -> Etappe endet, nächste macht weiter
+  let einmal = true;
+  stE = await ohneProbe(speicher());
+  suE = attR({ einzel: async (t) => { if (t.id === truckIds[9] && einmal) { einmal = false; return antwortVon(503, {}); } return null; } });
+  ergE = await lauf(stE, suE);
+  P = ergE.zustand.produkte || {};
+  await pruefe('5xx beim Einzelabruf: Etappe endet davor (9 geprüft), kein gespeicherter Fehler, läuft', () =>
+    [ergE.zustand.fehler === null && JSON.parse(stE.roh(KEY)).fehler === null && P.zahlungen === 9 && P.offen === true && P.fertig === false && P.haengt && P.haengt.n === 1 && artZustand(ergE.zustand) === 'laeuft',
+      JSON.stringify(P).slice(0, 250)]);
+  ergE = await lauf(stE, suE);
+  P = ergE.zustand.produkte || {};
+  await pruefe('5xx: nächste Etappe macht weiter, gleiche Zählung, haengt weg', () => [js(P.namen) === js(REF.namen) && P.zahlungen === REF.zahlungen && P.fehlend === 0 && P.haengt === null && P.fertig === true, JSON.stringify(P).slice(0, 250)]);
+
+  // Zeitablauf beim Einzelabruf (echte Uhr, kleine Grenze): Abbruch an der Grenze
+  stE = await ohneProbe(speicher());
+  // hängt, bis abgebrochen wird; der Zeitgeber nach 5 s hält nur den Prozess wach (der Fristzeitgeber ist unref)
+  const haengtBisAbbruch = (opt) => new Promise((_, ab) => {
+    const halt = setTimeout(() => ab(new Error('nie abgebrochen')), 5000);
+    opt.signal.addEventListener('abort', () => { clearTimeout(halt); ab(new Error('abgebrochen')); });
+  });
+  suE = attR({ einzel: (t, opt) => (t.id === truckIds[2] ? haengtBisAbbruch(opt) : null) });
+  const tZ = ECHT();
+  ergE = await lauf(stE, suE, { uhr: ECHT, grenzeMs: 700, grenzen: { abrufMinMs: 50 } });
+  const dZ = ECHT() - tZ;
+  P = ergE.zustand.produkte || {};
+  await pruefe('Zeitablauf beim Einzelabruf: Abbruch an der Grenze (0,7 s), Etappe endet davor, kein Fehler', () =>
+    [dZ < 1500 && ergE.zustand.fehler === null && P.zahlungen === 2 && P.haengt && P.haengt.n === 1, dZ + ' ms ' + JSON.stringify(P).slice(0, 200)]);
+
+  // 429 -> pause
+  stE = await ohneProbe(speicher());
+  suE = attR({ einzel: async (t) => (t.id === truckIds[7] ? antwortVon(429, {}) : null) });
+  ergE = await lauf(stE, suE);
+  await pruefe('429 beim Einzelabruf: pause, Stand davor gespeichert (7 geprüft), pause nicht gespeichert', () =>
+    [ergE.pause === true && ergE.zustand.produkte.zahlungen === 7 && JSON.parse(stE.roh(KEY)).produkte.zahlungen === 7 && !/pause/.test(stE.roh(KEY)) && ergE.zustand.fehler === null,
+      JSON.stringify({ pause: ergE.pause, z: ergE.zustand.produkte && ergE.zustand.produkte.zahlungen })]);
+  await pruefe('429: Antwort trägt pause: true, sonst kein pause', () => sj.fuerAntwort(ergE.zustand, { pause: true }).pause === true && !('pause' in sj.fuerAntwort(ergE.zustand)));
+  suE = attR({ liste: async (nr) => (nr === 2 ? antwortVon(429, {}) : null) });
+  ergE = await lauf(stE, suE);
+  await pruefe('429 bei der Artikel-Liste: pause, Stand unverändert', () => ergE.pause === true && ergE.zustand.produkte.zahlungen === 7 && suE.details.length === 0 && ergE.zustand.fehler === null);
+
+  // haengt: dieselbe Zahlung scheitert drei Etappen hintereinander
+  stE = await ohneProbe(speicher());
+  suE = attR({ einzel: async (t) => (t.id === truckIds[3] ? antwortVon(500, {}) : null) });
+  const hs = [];
+  for (let i = 0; i < 3; i++) { ergE = await lauf(stE, suE); hs.push(JSON.parse(JSON.stringify(ergE.zustand.produkte || {}))); }
+  await pruefe('haengt: zwei Etappen bleibt der Zeiger vor derselben Zahlung (n 1, dann 2)', () =>
+    [hs[0].zahlungen === 3 && hs[1].zahlungen === 3 && hs[0].haengt && hs[0].haengt.n === 1 && hs[1].haengt.n === 2 && hs[0].haengt.code === hs[1].haengt.code, JSON.stringify(hs.map((h) => [h.zahlungen, h.haengt]))]);
+  await pruefe('haengt: in der dritten Etappe als fehlend übersprungen', () => [hs[2].fehlend === 1 && hs[2].zahlungen > 3 && hs[2].haengt === null, JSON.stringify([hs[2].zahlungen, hs[2].fehlend, hs[2].haengt])]);
+  ergE = (await bisArtikel(stE, suE)).r;
+  P = ergE.zustand.produkte || {};
+  await pruefe('haengt: danach alle übrigen geprüft, nur diese eine fehlt, kein Fehler', () => P.zahlungen === truckIds.length && P.fehlend === 1 && P.fertig === true && ergE.zustand.fehler === null);
+  await pruefe('haengt: Antwort ohne den Code der hängenden Zahlung', () => !/TC\d/.test(JSON.stringify(sj.fuerAntwort(hs[1], { sk: SK }))) && !/TC\d/.test(JSON.stringify(sj.fuerAntwort({ v: 1, jahr: 2026, produkte: hs[1] }, { sk: SK }))));
+
+  // 401/403 beim Einzelabruf -> Fehler nicht_erlaubt, Stand davor
+  stE = await ohneProbe(speicher());
+  suE = attR({ einzel: async (t) => (t.id === truckIds[5] ? antwortVon(403, {}) : null) });
+  ergE = await lauf(stE, suE);
+  await pruefe('403 beim Einzelabruf: Fehler nicht_erlaubt gespeichert, Stand davor (5 geprüft)', () =>
+    [ergE.zustand.fehler === 'nicht_erlaubt' && JSON.parse(stE.roh(KEY)).fehler === 'nicht_erlaubt' && ergE.zustand.produkte.zahlungen === 5 && artZustand(ergE.zustand) === 'fehler', JSON.stringify([ergE.zustand.fehler, ergE.zustand.produkte])]);
+
+  // Neu anfangen nur mit den Artikeln: produkte auf null; Reihenfolge; etag
+  const refRoh = JSON.parse(stRef.roh(KEY));
+  const nurArtikelNeu = async () => { const st = speicher(); await st.setJSON(KEY, Object.assign({}, refRoh, { produkte: null })); return st; };
+  let stN = await nurArtikelNeu();
+  suE = attR({ absteigendAb: 3 });
+  ergE = await lauf(stN, suE);
+  await pruefe('Reihenfolge: zweite Artikel-Seite absteigend -> Fehler reihenfolge, Stand nach der ersten Seite (10)', () =>
+    [ergE.zustand.fehler === 'reihenfolge' && JSON.parse(stN.roh(KEY)).fehler === 'reihenfolge' && ergE.zustand.produkte && ergE.zustand.produkte.zahlungen === 10 && artZustand(ergE.zustand) === 'fehler',
+      JSON.stringify([ergE.zustand.fehler, ergE.zustand.produkte && ergE.zustand.produkte.zahlungen])]);
+  ergE = (await bisArtikel(stN, attR())).r;
+  await pruefe('Neu anfangen: produkte null, Zählwerte bleiben, Artikel von vorn gleich, Fehler weg', () =>
+    zaehlwerte(ergE.zustand) === zaehlwerte(refRoh) && js(ergE.zustand.produkte.namen) === js(REF.namen) && ergE.zustand.produkte.zahlungen === REF.zahlungen && ergE.zustand.fehler === null);
+  stN = await nurArtikelNeu();
+  let andereE = null;
+  const suA = attR();
+  const suB = attR({ einzel: async () => { if (!andereE) { andereE = lauf(stN, suA); await andereE; } return null; } });
+  const verlE = await lauf(stN, suB);
+  await pruefe('etag: Artikel-Durchgang gleichzeitig, Verlierer bekommt den gespeicherten Stand', async () => verlE.konflikt === true && (await andereE).konflikt !== true && JSON.stringify(verlE.zustand) === JSON.stringify(sj.normal(JSON.parse(stN.roh(KEY)), 2026)));
+  await pruefe('etag: gleichzeitig trotzdem einfach gezählt', () => { const p = JSON.parse(stN.roh(KEY)).produkte; return js(p.namen) === js(REF.namen) && p.zahlungen === REF.zahlungen; });
+
+  // Artikel-Liste scheitert (Auftrag des Koordinators): Etappe endet, Stand bleibt, kein gespeicherter Fehler
+  for (const [name, liste] of [
+    ['503', async (nr) => (nr === 2 ? antwortVon(503, {}) : null)],
+    ['Netzfehler', async (nr) => { if (nr === 2) throw new Error('Netz weg'); return null; }],
+    ['Antwort ohne JSON', async (nr) => (nr === 2 ? { ok: true, status: 200, json: async () => { throw new Error('kein JSON'); } } : null)],
+  ]) {
+    stN = await nurArtikelNeu();
+    suE = attR({ liste });
+    ergE = await lauf(stN, suE);
+    await pruefe('Artikel-Liste ' + name + ': Etappe endet, kein gespeicherter Fehler, Durchgang läuft weiter', () =>
+      [ergE.zustand.fehler === null && JSON.parse(stN.roh(KEY)).fehler === null && suE.details.length === 0 && artZustand(ergE.zustand) === 'laeuft' && sj.fuerAntwort(ergE.zustand).zustand === 'fertig',
+        JSON.stringify([ergE.zustand.fehler, artZustand(ergE.zustand)])]);
+  }
+  stN = await nurArtikelNeu();
+  suE = attR({ liste: (nr, url, opt) => (nr === 2 ? haengtBisAbbruch(opt) : null) });
+  const tL = ECHT();
+  ergE = await lauf(stN, suE, { uhr: ECHT, grenzeMs: 600, grenzen: { abrufMinMs: 50 } });
+  await pruefe('Artikel-Liste Zeitablauf: Abbruch an der Grenze, kein gespeicherter Fehler', () => [ECHT() - tL < 1500 && ergE.zustand.fehler === null && JSON.parse(stN.roh(KEY)).fehler === null && artZustand(ergE.zustand) === 'laeuft', (ECHT() - tL) + ' ms']);
+  ergE = (await bisArtikel(stN, attR())).r;
+  await pruefe('Artikel-Liste: nach dem Aussetzer macht die nächste Etappe weiter', () => js(ergE.zustand.produkte.namen) === js(REF.namen) && ergE.zustand.produkte.fertig === true);
+
+  // Nichts Neues: kein zweiter Listenabruf, wenn die Artikel das Zählen eingeholt haben
+  suE = attR();
+  await lauf(stRef, suE);
+  await pruefe('Eingeholt: nächste Etappe ohne Listenabruf und Einzelabruf für Artikel', () => [suE.aufrufe.filter((u) => u.includes('/history')).length === 1 && suE.details.length === 0, suE.aufrufe.length + ' Abrufe']);
+
+  // Neue Zahlungen am nächsten Tag: Artikel holen nur das Neue
+  const neuT = zahlung('2026-12-08T10:00:00Z', 'POS');
+  PR.set(neuT.id, [{ name: NAME.kubis, quantity: 2 }]);
+  R.push(neuT);
+  suE = attR();
+  ergE = await lauf(stRef, suE, { jetzt: JETZT + 86400000 });
+  await pruefe('Neuer Tag: nur die neue Zahlung einzeln abgerufen, Kubis Special + 2', () =>
+    [suE.details.join() === neuT.id && ergE.zustand.produkte.namen[NAME.kubis] === REF.namen[NAME.kubis] + 2 && ergE.zustand.produkte.zahlungen === REF.zahlungen + 1, suE.details.join()]);
+  R.pop();
+
+  // 200-Namen-Grenze
+  const viele = [];
+  for (let i = 1; i <= 205; i++) viele.push({ name: i + ' - Artikel ' + String(i).padStart(3, '0'), quantity: 1 });
+  ergE = await lauf(await ohneProbe(speicher()), sumupAttrappe([zahlung('2026-10-20T10:00:00Z', 'POS')], { produkte: () => viele }));
+  await pruefe('200-Namen-Grenze: 200 Namen, der Rest unter andere', () => [ergE.zustand.produkte && Object.keys(ergE.zustand.produkte.namen).length === 200 && ergE.zustand.produkte.andere === 5, ergE.zustand.produkte && Object.keys(ergE.zustand.produkte.namen).length]);
+
+  // Zeitbudget mit Uhr-Attrappe: kein Abruf beginnt nach 7,7 s (Restzeit unter 0,8 s bis 8,5 s)
+  uhrE = 0;
+  const starts = [];
+  suE = attR({ vorher: async () => { starts.push(uhrE); await null; uhrE += 300; } });
+  ergE = await lauf(await ohneProbe(speicher()), suE, { uhr: () => uhrE, start: 0 });
+  await pruefe('Zeitbudget: kein Abruf beginnt mit weniger als 0,8 s Restzeit bis 8,5 s ab Handlerstart', () =>
+    [starts.length > 8 && starts.every((s) => s <= sj.GRENZEN.etappeMs - sj.GRENZEN.abrufMinMs) && sj.GRENZEN.etappeMs === 8500 && artZustand(ergE.zustand) === 'laeuft' && suE.details.length > 6, starts.join()]);
+
+  // normal(): produkte bleibt erhalten und wird geprüft
+  await pruefe('normal: produkte bleibt erhalten (Version 1)', () => { const n1 = sj.normal(refRoh, 2026); return n1.v === 1 && n1.produkte && js(n1.produkte.namen) === js(REF.namen) && n1.produkte.zahlungen === REF.zahlungen && n1.produkte.fertig === true; });
+  await pruefe('normal: Unbrauchbares in produkte wird bereinigt', () => {
+    const n2 = sj.normal({ v: 1, jahr: 2026, produkte: { bis: 'quatsch', amRand: [1, 'TC1'], zahlungen: -3, mitArtikeln: 1.5, ohneArtikel: 2, fehlend: '4',
+      namen: { '<b>x</b>': 2, '01 - Pommes': 'viele', '01 - Classic Burger': 4 }, andere: 2, haengt: { code: 5, n: 'x' }, fertig: 'ja', offen: true } }, 2026).produkte;
+    return [n2 && n2.bis === null && n2.amRand.join() === 'TC1' && n2.zahlungen === 0 && n2.mitArtikeln === 0 && n2.ohneArtikel === 2 && n2.fehlend === 0
+      && js(n2.namen) === js({ '01 - Classic Burger': 4 }) && n2.andere === 2 && n2.haengt === null && n2.fertig === false && n2.offen === true, JSON.stringify(n2)];
+  });
+  await pruefe('normal: produkte null bleibt null (Artikel neu anfangen)', () => sj.normal({ v: 1, jahr: 2026, produkte: null }, 2026).produkte === null && sj.normal({ v: 1, jahr: 2026 }, 2026).produkte === null);
+
+  // Antwort: höchstens 10 unbekannte Namen, nach Stück
+  await pruefe('Antwort: höchstens 10 nicht zugeordnete Namen, häufigste zuerst', () => {
+    const namen = { [NAME.classic]: 150 };
+    for (let i = 0; i < 12; i++) namen[(30 + i) + ' \u2013 Neu ' + i] = i + 1;
+    const a = sj.fuerAntwort({ v: 1, jahr: 2026, anzahl: { POS: 50, CASH: 30, ECOM: 5, sonst: 0 }, fertig: true, aktualisiert: '2026-12-08T11:00:00.000Z',
+      produkte: Object.assign(sa.leerProdukte(), { fertig: true, zahlungen: 80, namen }) }, { sk: SK }).artikel;
+    return [a.zustand === 'fertig' && a.truck === 80 && a.burger === 150 && a.unbekannt.length === 10 && a.unbekannt[0] === '41 \u2013 Neu 11', JSON.stringify(a)];
+  });
+
+  /* ---- Folien mit SumUp-Artikeln ---- */
+  const JAHRESNAMEN = { [NAME.classic]: 1800, [NAME.cheese]: 1500, [NAME.chili]: 900, [NAME.crispy]: 700, [NAME.kubis]: 1200, [NAME.double]: 600,
+    [NAME.pommes]: 2000, [NAME.menuP]: 900, [NAME.menuS]: 400, '20 \u2013 Dip Mango Curry': 300, '21 \u2013 Dip Mayo': 120, [NAME.kola]: 800 };
+  const kasse = (namen, fertig) => bw.kassenArtikel(sa.auswertung({ v: 1, jahr: 2026, produkte: Object.assign(sa.leerProdukte(), { fertig: fertig !== false, namen }) }, SK), SK);
+  const mitKasse = (fn, namen, fertig) => { const d = mitSu(); d.artikel = kasse(namen || JAHRESNAMEN, fertig); if (fn) fn(d); return d; };
+  await pruefe('Kasse: Burger gesamt, Top 3, Beilagen, Dip, doppelt aus den Artikeln', () => {
+    const k = kasse(JAHRESNAMEN);
+    return [k.fertig === true && k.burger === 6100 && k.burgerTop.map((b) => b.id).join() === 'classic,cheese,kubis' && k.beilagen.pommes === 2900 && k.beilagen.spommes === 400
+      && k.dipTop.id === 'dip-mango' && nah(k.doppelt.anteil, 1800 / 6100), JSON.stringify(k)];
+  });
+  await pruefe('Folien mit SumUp-Artikeln: Reihenfolge unverändert (19)', () => [ids(mitKasse()) === ALLE19, ids(mitKasse())]);
+  await pruefe('Folie burger: Kubis Eingabe hat Vorrang (6.480, ohne Quelle)', () => { const x = f('burger', bw.folien(mitKasse())); return x.gross === '6.480' && !x.quelle; });
+  await pruefe('Folie burger: ohne Eingabe aus SumUp (6.100, aus meiner Kasse)', () => { const x = f('burger', bw.folien(mitKasse((d) => { d.eingaben.burger = null; }))); return [x && x.gross === '6.100' && x.text === 'Burger habe ich für euch gegrillt.' && x.quelle === 'aus meiner Kasse', JSON.stringify(x)]; });
+  await pruefe('Folie burger: Eingabe 0 zählt als leer, SumUp springt ein', () => f('burger', bw.folien(mitKasse((d) => { d.eingaben.burger = 0; }))).gross === '6.100');
+  await pruefe('Folie pommes: Kubis Eingabe hat Vorrang, sonst Pommes plus Süßkartoffel aus SumUp (3.300)', () => {
+    const a = f('pommes', bw.folien(mitKasse()));
+    const b = f('pommes', bw.folien(mitKasse((d) => { d.eingaben.pommes = null; })));
+    return [a.gross === '4.120' && !a.quelle && b && b.gross === '3.300' && b.quelle === 'aus meiner Kasse' && b.text === 'Portionen Pommes gingen über meinen Tresen.', JSON.stringify([a, b])];
+  });
+  await pruefe('Folie nummer1: Top 3 aus SumUp mit Bild aus der Speisekarte, Quelle Kasse', () => {
+    const x = f('nummer1', bw.folien(mitKasse()));
+    return [x.gross === 'Classic Burger' && x.text === 'Platz 2: Cheeseburger · Platz 3: Kubis Special' && x.top[0].bild === '/produktbilder/classic.webp' && x.quelle === 'aus meiner Kasse' && !('stueck' in x.top[0]), JSON.stringify(x)];
+  });
+  await pruefe('Folie nummer1: Gleichstand nach Reihenfolge der Speisekarte', () => {
+    const x = f('nummer1', bw.folien(mitKasse(null, { [NAME.kubis]: 60, [NAME.crispy]: 60, [NAME.classic]: 60 })));
+    return [x.top.map((b) => b.id).join() === 'classic,crispy,kubis', JSON.stringify(x.top)];
+  });
+  await pruefe('Folie beilage: Anteil aus SumUp (klassisch 88 %), Lieblingsdip aus SumUp, Quelle Kasse', () => {
+    const x = f('beilage', bw.folien(mitKasse()));
+    return [x.art === 'klassisch' && x.gross === '88 %' && x.extra === 'Lieblingsdip: Mango-Curry' && x.quelle === 'aus meiner Kasse', JSON.stringify(x)];
+  });
+  await pruefe('Folie beilage: ohne Dips in SumUp kommt der Lieblingsdip wie bisher aus dem Shop', () => {
+    const n = Object.assign({}, JAHRESNAMEN); delete n['20 \u2013 Dip Mango Curry']; delete n['21 \u2013 Dip Mayo'];
+    const d = mitKasse(null, n); d.shop.dipTop = { id: 'dip-sweetsour', name: 'Süß-Sauer' };
+    return f('beilage', bw.folien(d)).extra === 'Lieblingsdip: Süß-Sauer';
+  });
+  await pruefe('Folie doppelt: (Double Patty + Kubis Special) durch Burger aus SumUp: jeder 3., Quelle Kasse', () => {
+    const x = f('doppelt', bw.folien(mitKasse()));
+    return [x.n === 3 && x.gross === 'Jeder 3.' && x.quelle === 'aus meiner Kasse' && nah(x.anteil, 1800 / 6100), JSON.stringify(x)];
+  });
+  await pruefe('Folie doppelt: SumUp unter 10 % -> keine Folie (gleiche Schwelle)', () => !ids(mitKasse(null, Object.assign({}, JAHRESNAMEN, { [NAME.double]: 0, [NAME.kubis]: 10 }))).split(',').includes('doppelt'));
+  await pruefe('Schwelle MIN_SUMUP: 99 Burger aus SumUp -> alles wie bisher, 100 -> SumUp', () => {
+    const d99 = mitKasse((d) => { d.eingaben.burger = null; d.eingaben.pommes = null; }, { [NAME.classic]: 99, [NAME.pommes]: 50 });
+    const d100 = mitKasse((d) => { d.eingaben.burger = null; d.eingaben.pommes = null; }, { [NAME.classic]: 100, [NAME.pommes]: 50 });
+    const n99 = f('nummer1', bw.folien(d99));
+    return [!ids(d99).split(',').includes('burger') && !ids(d99).split(',').includes('pommes') && n99.quelle === 'aus euren Online-Bestellungen' && f('beilage', bw.folien(d99)).quelle === 'aus euren Online-Bestellungen'
+      && f('burger', bw.folien(d100)).gross === '100' && f('nummer1', bw.folien(d100)).quelle === 'aus meiner Kasse', ids(d99) + ' / ' + ids(d100)];
+  });
+  await pruefe('SumUp-Artikel nicht fertig: alles wie bisher', () => {
+    const a = bw.folien(mitKasse(null, JAHRESNAMEN, false));
+    const b = bw.folien(mitSu());
+    return JSON.stringify(a) === JSON.stringify(b);
+  });
+  await pruefe('Ohne SumUp-Artikel: Folien genau wie bisher', () => JSON.stringify(bw.folien(Object.assign(mitSu(), { artikel: null }))) === JSON.stringify(bw.folien(mitSu())));
+  await pruefe('Folien mit SumUp-Artikeln: kein Gedankenstrich, keine Nummern-Präfixe', () => bw.folien(mitKasse((d) => { d.eingaben.burger = null; })).every((x) => ohneStrich(JSON.stringify(x)) && !/\b\d{2} [-\u2013\u2014]/.test(JSON.stringify(x))));
 
   /* ---- Function: POST { jahr, sumup: 'weiter' } und GET ---- */
   process.env.SUMUP_API_KEY = SCHLUESSEL;
@@ -855,6 +1269,43 @@ function bestellung(datum, o) {
   ip++;
   r = await get(tokenAdmin, { jahr: '2026' });
   ok('Nach dem Fehler: keine SumUp-Folien, Fehler im Stand', r.d.sumup.fehler === 'nicht_erlaubt' && !r.d.folien.some((x) => ['bestellungen', 'bestertag', 'stunde', 'bar'].includes(x.id)));
+
+  /* ---- Teil E über die Function ---- */
+  const korbD = () => [{ name: NAME.classic, quantity: 1 }, { name: NAME.pommes, quantity: 1 }, { name: '19 \u2013 Neuer Burger', quantity: 1 }];
+  global.fetch = sumupAttrappe(D, { seite: 50, produkte: korbD });
+  daten.delete('cockpit|' + KEY);
+  daten.set('cockpit|wrapped:eingaben:2026', JSON.stringify({ tage: 142 }));
+  ip++;
+  r = await post(wrapped, { jahr: 2026, sumup: 'weiter' }, null, { 'x-gnc-sitzung': tokenAdmin });
+  await pruefe('Function: Etappe mit Artikeln -> artikel fertig, Burger, Pommes, nicht Zugeordnetes, ohne Codes', () => {
+    const a = r.d.sumup && r.d.sumup.artikel;
+    return [r.s === 200 && a && a.zustand === 'fertig' && a.zahlungen === truckD.length && a.truck === truckD.length && a.burger === truckD.length && a.pommes === truckD.length
+      && a.unbekannt.join() === '19 \u2013 Neuer Burger' && !/TC\d|tx-id|amRand|namen|haengt/.test(r.roh) && !('pause' in r.d.sumup), r.roh.slice(0, 400)];
+  });
+  ip++;
+  r = await get(tokenAdmin, { jahr: '2026' });
+  await pruefe('Function GET: Burger und Pommes aus SumUp (Kasse), Nummer 1 aus SumUp', () => {
+    const fb = f('burger', r.d.folien), fp = f('pommes', r.d.folien), n1 = f('nummer1', r.d.folien);
+    return [truckD.length >= 100 && fb && fb.gross === bw.zahl(truckD.length) && fb.quelle === 'aus meiner Kasse' && fp && fp.gross === bw.zahl(truckD.length) && n1.gross === 'Classic Burger'
+      && n1.quelle === 'aus meiner Kasse' && r.d.sumup.artikel.zustand === 'fertig' && !/TC\d|tx-id/.test(r.roh), JSON.stringify(r.d.folien.map((x) => x.id + ':' + x.gross))];
+  });
+  daten.set('cockpit|wrapped:eingaben:2026', JSON.stringify({ burger: 6480, tage: 142 }));
+  ip++;
+  r = await get(tokenAdmin, { jahr: '2026' });
+  await pruefe('Function GET: Kubis Burger-Zahl hat Vorrang vor SumUp', () => f('burger', r.d.folien).gross === '6.480' && !f('burger', r.d.folien).quelle && f('pommes', r.d.folien).quelle === 'aus meiner Kasse');
+  global.fetch = sumupAttrappe(D, { seite: 50, produkte: korbD, einzel: async () => antwortVon(429, {}) });
+  const rohP = JSON.parse(daten.get('cockpit|' + KEY));
+  rohP.produkte = null;
+  daten.set('cockpit|' + KEY, JSON.stringify(rohP));
+  ip++;
+  r = await post(wrapped, { jahr: 2026, sumup: 'weiter' }, null, { 'x-gnc-sitzung': tokenAdmin });
+  await pruefe('Function: 429 von SumUp -> pause: true in der Antwort, nicht gespeichert', () =>
+    [r.s === 200 && r.d.sumup.pause === true && r.d.sumup.artikel.zustand === 'laeuft' && !/pause/.test(daten.get('cockpit|' + KEY)), r.roh.slice(0, 300)]);
+  await pruefe('Bremse: 120 Anfragen je 10 Minuten, die 121. bekommt 429', async () => {
+    let erste = 0;
+    for (let i = 1; i <= 121; i++) { const x = await get(tokenStaff, {}, '10.77.0.1'); if (x.s === 429 && !erste) erste = i; }
+    return [erste === 121, 'erste 429 bei Anfrage ' + erste];
+  });
   global.fetch = fetchVorher;
 
   console.log('\n' + (n - fehler) + ' von ' + n + ' grün');
