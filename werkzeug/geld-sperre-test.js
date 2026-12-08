@@ -39,8 +39,15 @@
  *      Bestellung, alte Sperre ohne Datensatz und offener SumUp-Datensatz
  *      bekommen den Firmencheck wie bisher.
  *  11  Gesamtprüfung Minor 3: Brevo oder Telegram hängen. Je Aufruf gilt
- *      eine Frist von 4 s; Zeitablauf wirkt wie ein Fehler des Dienstes
- *      (Brevo: 502, Sperre weg, Bestellung offen; Telegram: still, 200).
+ *      eine Frist aus der Restzeit (Maßstab 1:4); Zeitablauf wirkt wie ein
+ *      Fehler des Dienstes (Brevo: 502, Sperre weg, Bestellung offen;
+ *      Telegram: still, 200).
+ *  12  Zweite Nachbesserung W1: Frist je Versandaufruf aus der Restzeit bis
+ *      8 s nach dem Start des exportierten Handlers (mindestens 1,5 s), bzw.
+ *      aus context.getRemainingTimeInMillis, wenn knapper. Brevo braucht 5 s
+ *      und liefert 201 → 200, genau ein Mailsatz. Später Start → kürzere
+ *      Frist, Ende vor dem Limit. Promise.allSettled: Scheitert ein Kanal,
+ *      laufen die anderen zu Ende, die Antwort bleibt ein Fehler.
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -57,6 +64,7 @@ const latenz = () => { zufall = (zufall * 1103515245 + 12345) % 2147483648; retu
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 let schreibStoerung = null;   // (store, key) => true: dieser Schreibzugriff wirft
 let ohneMetadaten = false;    // true: Speicher ohne getWithMetadata
+let speicherWarten = null;    // (store, key) => ms: dieser Lesezugriff dauert zusätzlich so lange (später Start, W1)
 
 function bedingtSchreiben(id, wert, o) {
   const e = daten.get(id);
@@ -69,7 +77,7 @@ function bedingtSchreiben(id, wert, o) {
 const ablage = (name) => {
   const s = {
     async get(k, o) {
-      await warte(latenz());
+      await warte(latenz() + ((speicherWarten && speicherWarten(name, k)) || 0));
       const e = daten.get(name + '|' + k);
       if (!e) return null;
       return o && o.type === 'json' ? JSON.parse(e.v) : e.v;
@@ -92,7 +100,7 @@ const ablage = (name) => {
   };
   if (!ohneMetadaten) {
     s.getWithMetadata = async (k, o) => {
-      await warte(latenz());
+      await warte(latenz() + ((speicherWarten && speicherWarten(name, k)) || 0));
       const e = daten.get(name + '|' + k);
       if (!e) return null;
       return { data: o && o.type === 'json' ? JSON.parse(e.v) : e.v, etag: e.etag, metadata: {} };
@@ -129,6 +137,14 @@ const SUMUP = new Map();      // checkoutId -> { status, ref }
 let brevoStoerung = false;    // true: Brevo antwortet 500
 let brevoLangsam = 0;         // ms zusätzlich je Brevo-Aufruf (Halter hält die Sperre länger)
 let haengt = null;            // (url, body) => true: der Dienst antwortet nie, nur der Abbruch (Frist) beendet den Aufruf
+// (url, body) => { ms, status } oder null: der Dienst antwortet nach ms (abbrechbar
+// wie echtes fetch), mit status >= 400 als Fehler, sonst Erfolg (W1)
+let netzRegel = null;
+const fertig = [];            // abgeschlossene Aufrufe nach netzRegel: { url, body, t }
+const warteAbbrechbar = (ms, sig) => new Promise((ja, nein) => {
+  const t = setTimeout(ja, ms);
+  if (sig) sig.addEventListener('abort', () => { clearTimeout(t); nein(new Error('abgebrochen')); });
+});
 global.fetch = async (url, opts) => {
   const u = String(url);
   netz.push({ url: u, body: (opts && opts.body) || '' });
@@ -137,6 +153,14 @@ global.fetch = async (url, opts) => {
       const sig = opts && opts.signal;
       if (sig) sig.addEventListener('abort', () => nein(new Error('abgebrochen')));
     });
+  }
+  const regel = netzRegel && netzRegel(u, String((opts && opts.body) || ''));
+  if (regel) {
+    await warteAbbrechbar(regel.ms || 0, opts && opts.signal);
+    fertig.push({ url: u, body: String((opts && opts.body) || ''), t: Date.now() });
+    if (regel.status >= 400) return { ok: false, status: regel.status, json: async () => ({ message: 'Attrappe' }), text: async () => '' };
+    if (u.includes('api.brevo.com')) return { ok: true, status: 201, json: async () => ({ messageId: 'm' }), text: async () => '' };
+    return { ok: true, status: 200, json: async () => ({ ok: true }), text: async () => '' };
   }
   await warte(40);            // Brevo, Telegram und SumUp brauchen in echt länger als der Speicher
   if (u.includes('api.brevo.com')) {
@@ -589,12 +613,20 @@ function einmalBestaetigt(was, rs, ref) {
     }
   }
 
-  /* 11) Gesamtprüfung Minor 3: Frist für Brevo und Telegram ---------------- */
-  console.log('\n[11] Brevo oder Telegram hängen: Frist von 4 s je Aufruf (Gesamtprüfung Minor 3)');
+  /* 11) Brevo oder Telegram hängen: Frist aus der Restzeit ----------------- */
+  // Gesamtprüfung Minor 3, seit der zweiten Nachbesserung (W1) nicht mehr fest
+  // 4 s, sondern aus der verbleibenden Laufzeit. Die Zeiten laufen hier im
+  // Maßstab 1:4 (Limit 2,5 s statt 10 s), damit der Test nicht 8 s wartet.
+  console.log('\n[11] Brevo oder Telegram hängen: Frist aus der Restzeit (Maßstab 1:4, Gesamtprüfung Minor 3, W1)');
+  const VZ = mail.VERSAND_ZEIT || null;
+  ok('[11] Versandzeiten einstellbar wie ZEIT in lib/kasse-abloesen.js (Limit 10 s, Rest 2 s, mindestens 1,5 s)',
+    !!VZ && VZ.limitMs === 10000 && VZ.reserveMs === 2000 && VZ.minMs === 1500, JSON.stringify(VZ));
+  const VZ_ECHT = VZ ? Object.assign({}, VZ) : null;
+  const klein = () => { if (VZ) Object.assign(VZ, { limitMs: 2500, reserveMs: 500, minMs: 375 }); };
+  const echt = () => { if (VZ) Object.assign(VZ, VZ_ECHT); };
+  const mitDeckel = (p, ms) => Promise.race([p, warte(ms || 7000).then(() => 'haengt')]);
   {
-    // Ohne Frist hinge der Aufruf bis zum Abbruch der Function (10 s). Der
-    // Test wartet höchstens 7 s, damit er ohne Frist rot wird statt zu hängen.
-    const mitDeckel = (p) => Promise.race([p, warte(7000).then(() => 'haengt')]);
+    klein();
     const refB = neueRef(); const oB = bestellung(refB); offen(refB, oB);
     const refT = neueRef(); const oT = bestellung(refT); offen(refT, oT);
     // Bestellung B: beide Brevo-Mails hängen. Bestellung T: nur das Telegramm hängt.
@@ -606,15 +638,106 @@ function einmalBestaetigt(was, rs, ref) {
       mitDeckel(mail.handler(intern(oT))).then((r) => ({ r, ms: Date.now() - t0 })),
     ]);
     haengt = null;
-    ok('[11] Brevo hängt: nach etwa 4 s Antwort >= 500 statt Hängen bis zum Limit',
-      rB.r !== 'haengt' && rB.r.statusCode >= 500 && rB.ms >= 3500 && rB.ms < 6500,
+    echt();
+    ok('[11] Brevo hängt: Antwort >= 500 vor dem Limit (2,5 s im Maßstab), nicht erst beim Abbruch',
+      rB.r !== 'haengt' && rB.r.statusCode >= 500 && rB.ms >= 1000 && rB.ms < 2500,
       (rB.r === 'haengt' ? 'hängt nach 7 s noch' : rB.r.statusCode + ' ' + rB.r.body) + ', ' + rB.ms + ' ms');
     ok('[11] … Sperre gelöst, Bestellung offen (Abgleich oder Webhook versuchen neu)',
       lies('orders', 'ol:' + refB) === null && status(refB) === 'pending',
       'ol: ' + JSON.stringify(lies('orders', 'ol:' + refB)) + ', o: ' + status(refB));
-    ok('[11] Telegram hängt: nach etwa 4 s 200 mit beiden Mails, Bestellung completed',
-      rT.r !== 'haengt' && rT.r.statusCode === 200 && body(rT.r).sent === 2 && status(refT) === 'completed' && rT.ms >= 3500 && rT.ms < 6500,
+    ok('[11] Telegram hängt: vor dem Limit 200 mit beiden Mails, Bestellung completed',
+      rT.r !== 'haengt' && rT.r.statusCode === 200 && body(rT.r).sent === 2 && status(refT) === 'completed' && rT.ms >= 1000 && rT.ms < 2500,
       (rT.r === 'haengt' ? 'hängt nach 7 s noch' : rT.r.statusCode + ' ' + rT.r.body) + ', ' + rT.ms + ' ms');
+  }
+
+  /* 12) Zweite Nachbesserung W1: Frist aus der Restzeit, allSettled -------- */
+  // Mit der festen Frist von 4 s brach ein langsames, aber erfolgreiches Brevo
+  // ab: 502, die Hülle merkt sich nichts, finally löst die Sperre, und die
+  // Wiederholung schickte Mails und Telegramm noch einmal. Jetzt gilt je
+  // Versandaufruf die Restzeit bis 8 s nach dem Start des Handlers (mindestens
+  // 1,5 s), so bleiben etwa 2 s für afterOrderHooks.
+  console.log('\n[12] Versandfrist aus der verbleibenden Laufzeit, alle Kanäle laufen zu Ende (zweite Nachbesserung W1)');
+  {
+    // a) echte Zeiten: Brevo braucht 5 s und liefert dann 201
+    echt();
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    netzRegel = (u, b) => (u.includes('api.brevo.com') && b.includes(ref) ? { ms: 5000 } : null);
+    netz.length = 0;
+    const t0 = Date.now();
+    const r1 = await mitDeckel(mail.handler(intern(o)), 9500);
+    const ms = Date.now() - t0;
+    netzRegel = null;
+    await warte(100);
+    const r2 = await mail.handler(intern(o));   // Wiederholung durch Webhook oder Abgleich
+    ok('[12a] Brevo antwortet nach 5 s mit 201: 200 mit beiden Mails, Bestellung completed',
+      r1 !== 'haengt' && r1.statusCode === 200 && body(r1).sent === 2 && status(ref) === 'completed' && ms >= 4900 && ms < 9500,
+      (r1 === 'haengt' ? 'hängt' : r1.statusCode + ' ' + r1.body) + ', ' + ms + ' ms, o: ' + status(ref));
+    ok('[12a] … Wiederholung ist duplicate: genau ein Mailsatz und ein Telegramm',
+      r2.statusCode === 200 && body(r2).duplicate === true && brevo().length === 2 && telegramme().length === 1,
+      r2.statusCode + ' ' + r2.body + ', Brevo: ' + brevo().length + ', Tg: ' + telegramme().length);
+  }
+  {
+    // b) später Start: Vor dem Handler hängt die Idempotenz-Hülle 1,2 s am
+    //    Speicher (Maßstab 1:4, Limit 2,5 s). Die Frist zählt ab dem Start des
+    //    exportierten Handlers, wird also kürzer, und die Function endet vor dem Limit.
+    klein();
+    const ref = neueRef(); const o = bestellung(ref, { payment: 'cash' });
+    let einmal = 1200;
+    speicherWarten = (name) => { if (name !== 'idempotenz' || !einmal) return 0; const w = einmal; einmal = 0; return w; };
+    haengt = (u, b) => u.includes('api.brevo.com') && b.includes(ref);
+    netz.length = 0;
+    const t0 = Date.now();
+    const r = await mitDeckel(mail.handler(extern(o, 'bestaetigung-' + ref)), 6000);
+    const ms = Date.now() - t0;
+    haengt = null; speicherWarten = null;
+    echt();
+    ok('[12b] später Start (1,2 s vor dem Handler): kürzere Frist, Antwort >= 500 vor dem Limit (2,5 s im Maßstab)',
+      r !== 'haengt' && r.statusCode >= 500 && ms >= 1200 && ms < 2500,
+      (r === 'haengt' ? 'hängt' : r.statusCode + ' ' + r.body) + ', ' + ms + ' ms');
+    ok('[12b] … Sperre gelöst, nichts als fertig gemerkt (Wiederholung darf neu laufen)',
+      lies('orders', 'ol:' + ref) === null && status(ref) !== 'completed',
+      'ol: ' + JSON.stringify(lies('orders', 'ol:' + ref)) + ', o: ' + status(ref));
+  }
+  {
+    // c) Netlify meldet die Restzeit (context.getRemainingTimeInMillis): sie gilt,
+    //    wenn sie knapper ist als die Rechnung ab dem Start
+    klein();
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    haengt = (u, b) => u.includes('api.brevo.com') && b.includes(ref);
+    netz.length = 0;
+    const t0 = Date.now();
+    const kontext = { getRemainingTimeInMillis: () => 900 - (Date.now() - t0) };
+    const r = await mitDeckel(mail.handler(intern(o), kontext), 6000);
+    const ms = Date.now() - t0;
+    haengt = null;
+    echt();
+    ok('[12c] Restzeit laut Netlify 0,9 s: Frist daraus, Antwort >= 500 vor Ablauf der Restzeit',
+      r !== 'haengt' && r.statusCode >= 500 && ms < 900,
+      (r === 'haengt' ? 'hängt' : r.statusCode + ' ' + r.body) + ', ' + ms + ' ms');
+  }
+  {
+    // d) allSettled: Die Kundenmail scheitert sofort (Brevo 500). Inhaber-Mail
+    //    und Telegramm brauchen 400 ms. Die Antwort kommt erst, wenn beide fertig
+    //    sind, statt die Function mit offenen Aufrufen zu beenden.
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    const anKunde = (b) => { try { return JSON.parse(b).to[0].email === o.email; } catch (e) { return false; } };
+    netzRegel = (u, b) => {
+      if (!b.includes(ref)) return null;
+      if (u.includes('api.brevo.com') && anKunde(b)) return { ms: 0, status: 500 };
+      return { ms: 400 };
+    };
+    fertig.length = 0;
+    netz.length = 0;
+    const r = await mail.handler(intern(o));
+    const fertigBeiAntwort = fertig.filter((x) => x.body.includes(ref)).length;
+    await warte(500);
+    netzRegel = null;
+    ok('[12d] Kundenmail scheitert sofort: 502 erst, wenn Inhaber-Mail und Telegramm fertig sind (allSettled)',
+      r.statusCode >= 500 && fertigBeiAntwort === 3,
+      r.statusCode + ' ' + r.body + ', fertig bei der Antwort: ' + fertigBeiAntwort + ' von 3');
+    ok('[12d] … Antwort wie bisher: Fehler, Sperre gelöst, Bestellung offen',
+      lies('orders', 'ol:' + ref) === null && status(ref) === 'pending',
+      'ol: ' + JSON.stringify(lies('orders', 'ol:' + ref)) + ', o: ' + status(ref));
   }
 
   console.log(`\n${n - fehler} von ${n} grün`);

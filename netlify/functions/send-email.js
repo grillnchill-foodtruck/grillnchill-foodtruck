@@ -84,8 +84,34 @@ const { abrufMitFrist } = require('./lib/kasse-abloesen');   // Aufruf mit Frist
 /* Frist je Aufruf an Brevo und Telegram bei der Bestellbestätigung
    (Gesamtprüfung Minor 3). Hängt ein Dienst, bricht Netlify die Function
    sonst nach 10 s ab, ohne dass finally die Sperre löst. Zeitablauf zählt
-   wie ein Fehler des Dienstes: Brevo → 502, Telegram → still weiter. */
-const VERSAND_FRIST_MS = 4000;
+   wie ein Fehler des Dienstes: Brevo → 502, Telegram → still weiter.
+   Seit der zweiten Nachbesserung (W1) aus der Restzeit statt fest 4 s: Ein
+   abgebrochener POST ist bei Brevo meist schon angekommen, und nach einem
+   502 schickt die Wiederholung alles noch einmal. Deshalb darf der Versand
+   bis 8 s nach dem Start des Handlers dauern (mindestens 1,5 s); etwa 2 s
+   bleiben für afterOrderHooks und die Antwort. Ein 502 entsteht so nur dort,
+   wo die Function sonst ohnehin gestorben wäre.
+   Nur Tests verkleinern diese Werte (werkzeug/geld-sperre-test.js). */
+const VERSAND_ZEIT = {
+  limitMs: 10000,    // Netlify bricht synchrone Functions nach 10 s ab
+  reserveMs: 2000,   // bleibt für afterOrderHooks, den Firmenvermerk und die Antwort
+  minMs: 1500,       // jeder Versandaufruf bekommt mindestens so viel
+};
+/* Frist für einen Versandaufruf. t0: Start des exportierten Handlers (vor der
+   Idempotenz-Hülle). Meldet Netlify die Restzeit (context.getRemainingTimeInMillis),
+   gilt die knappere der beiden Rechnungen; fehlt sie, zählt nur t0. */
+function versandFrist(t0, context, jetzt = Date.now()) {
+  let rest = VERSAND_ZEIT.limitMs - (jetzt - t0);
+  try {
+    if (context && typeof context.getRemainingTimeInMillis === 'function') {
+      const r = Number(context.getRemainingTimeInMillis());
+      if (Number.isFinite(r)) rest = Math.min(rest, Math.max(0, r));
+    }
+  } catch (e) { /* ohne Angabe von Netlify: nur t0 */ }
+  return Math.max(VERSAND_ZEIT.minMs, rest - VERSAND_ZEIT.reserveMs);
+}
+// Startzeit je Anfrage, gesetzt im exportierten Handler (Dateiende)
+const HANDLER_START = new WeakMap();
 
 /* Speisekarte: nur für die Anzeige, welches Menü aufs Haus geht. Fehlt sie,
    steht im Ticket eben nur „Menü aufs Haus“ ohne Namen. */
@@ -1423,7 +1449,9 @@ async function firmaSchonAngenommen(order, type) {
 }
 
 // Idempotenz-Hülle siehe Dateiende (lib/idempotenz.js)
-const mailHandler = async (event) => {
+const mailHandler = async (event, context) => {
+  // Start des exportierten Handlers für die Versandfrist (W1); ohne Hülle jetzt
+  const t0 = (event && typeof event === 'object' && HANDLER_START.get(event)) || Date.now();
   // Grundschutz: Anfragen je Absender und Größe begrenzen (lib/bremse.js)
   const bremseHalt = await schutz(event, { name: 'mail', max: 20, maxKB: 96 });
   if (bremseHalt) return bremseHalt;
@@ -1853,15 +1881,22 @@ const mailHandler = async (event) => {
         const customerMail = buildOrderConfirmationEmail(order);
         const ownerMail = buildOwnerNotificationEmail(order, siteUrl);
 
-        // Je Aufruf höchstens VERSAND_FRIST_MS, alle drei gleichzeitig (Minor 3)
-        await Promise.all([
+        // Je Aufruf eine Frist aus der Restzeit (W1), alle drei gleichzeitig.
+        // allSettled: Scheitert ein Kanal oder läuft seine Frist ab, laufen die
+        // anderen trotzdem zu Ende, bevor die Function antwortet. Die Antwort
+        // bleibt wie bisher: Scheitert eine der beiden Mails, gibt es 502.
+        // Telegram wirft nie (Fehler schluckt sendTelegram).
+        const frist = versandFrist(t0, context);
+        const versand = await Promise.allSettled([
           // Kunde und Inhaber bekommen dieselben Rechnungsdateien
           sendViaBreve(apiKey, senderEmail, senderName,
-            { email: order.email, name: order.name }, customerMail.subject, customerMail.html, anhaenge, VERSAND_FRIST_MS),
+            { email: order.email, name: order.name }, customerMail.subject, customerMail.html, anhaenge, frist),
           sendViaBreve(apiKey, senderEmail, senderName,
-            { email: ownerEmail, name: 'Grilln Chill' }, ownerMail.subject, ownerMail.html, anhaenge, VERSAND_FRIST_MS),
-          sendTelegram(order, VERSAND_FRIST_MS),
+            { email: ownerEmail, name: 'Grilln Chill' }, ownerMail.subject, ownerMail.html, anhaenge, frist),
+          sendTelegram(order, frist),
         ]);
+        const gescheitert = versand.find((v) => v.status === 'rejected');
+        if (gescheitert) throw gescheitert.reason;
 
         // S1/S4: Treue-/Umsatz-/Referral-Gutschrift nur für verifizierte Bestellungen.
         //  - INTERNAL_HOOK_SECRET NICHT gesetzt  -> Schutz inaktiv, altes Verhalten (nichts bricht beim Deploy).
@@ -1944,8 +1979,15 @@ const mailHandler = async (event) => {
 // Bestellbestätigung, Benachrichtigung und Catering-Anfrage nur einmal, auch
 // wenn der Browser dieselbe Anfrage zweimal schickt (Idempotency-Key)
 const { mitIdempotenz } = require('./lib/idempotenz');
-exports.handler = mitIdempotenz(mailHandler, {
+const mitHuelle = mitIdempotenz(mailHandler, {
   bereich: 'mail',
   // Das Turnstile-Token ist je Versuch neu und gehört nicht zum Inhalt
   fingerabdruck: (body) => { const o = JSON.parse(body || '{}'); delete o.turnstileToken; return JSON.stringify(o); },
 });
+// Startzeit vor der Idempotenz-Hülle festhalten: Auch ihre Speicherzugriffe
+// zählen zur Laufzeit der Function (Versandfrist, W1)
+exports.handler = async (event, context) => {
+  if (event && typeof event === 'object') HANDLER_START.set(event, Date.now());
+  return mitHuelle(event, context);
+};
+exports.VERSAND_ZEIT = VERSAND_ZEIT;   // nur für Tests (werkzeug/geld-sperre-test.js)
