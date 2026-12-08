@@ -1147,6 +1147,45 @@ function bestellung(datum, o) {
   ergE = (await bisArtikel(stN, attR())).r;
   await pruefe('Artikel-Liste: nach dem Aussetzer macht die nächste Etappe weiter', () => js(ergE.zustand.produkte.namen) === js(REF.namen) && ergE.zustand.produkte.fertig === true);
 
+  /* Dritte Nachbesserung: scheitert jeder Einzelabruf (Störung bei SumUp), wird nichts
+     übersprungen. Ablauf wie die Browser-Schleife in admin-wrapped.js (markeVon, Halt
+     nach drei Schritten ohne Fortschritt), Start mit fertigem Zählen. */
+  const markeWie = (su) => su.anzahl + '|' + su.bis + '|' + (su.artikel ? su.artikel.zahlungen : '');
+  const wieBrowser = async (st, holen, max) => {
+    let letzt = markeWie(sj.fuerAntwort(JSON.parse(st.roh(KEY)), { sk: SK })), gleich = 0, schritte = 0, halt = false, e = null;
+    const hs = [];
+    while (schritte < (max || 30)) {
+      schritte++;
+      e = await lauf(st, holen);
+      hs.push(e.zustand.produkte && e.zustand.produkte.haengt ? e.zustand.produkte.haengt.n : null);
+      const su = sj.fuerAntwort(e.zustand, { sk: SK, pause: e.pause === true });
+      const nochOffen = su.zustand === 'laeuft' || (su.zustand === 'fertig' && su.artikel.zustand === 'laeuft');
+      if (!nochOffen) break;
+      const m = markeWie(su);
+      gleich = m === letzt ? gleich + 1 : 0;
+      letzt = m;
+      if (gleich >= 3) { halt = true; break; }
+    }
+    return { e, schritte, halt, hs };
+  };
+  {
+    const stS = await nurArtikelNeu();
+    const suS = attR({ einzel: async () => antwortVon(500, {}) });
+    const w = await wieBrowser(stS, suS);
+    const pS = w.e.zustand.produkte || {};
+    await pruefe('Alle Einzelabrufe 500: wie die Browser-Schleife Halt nach drei Schritten ohne Fortschritt, nichts übersprungen, fehlend 0', () =>
+      [w.halt && w.schritte === 3 && pS.fehlend === 0 && pS.zahlungen === 0 && w.e.zustand.fehler === null, JSON.stringify({ halt: w.halt, schritte: w.schritte, zahlungen: pS.zahlungen, fehlend: pS.fehlend })]);
+    await pruefe('Alle Einzelabrufe 500: haengt.n steigt nicht über haengtMax (1, 2, 3, bleibt 3)', async () => {
+      const e4 = await lauf(stS, suS);
+      const n4 = e4.zustand.produkte.haengt && e4.zustand.produkte.haengt.n;
+      return [w.hs.join() === '1,2,3' && n4 === sj.GRENZEN.haengtMax && e4.zustand.produkte.fehlend === 0, w.hs.join() + ' dann ' + n4];
+    });
+    const eS = (await bisArtikel(stS, attR())).r;
+    await pruefe('Alle Einzelabrufe 500: antwortet SumUp wieder, laufen die Artikel normal zu Ende (gleiche Zählung, fehlend 0)', () =>
+      [artZustand(eS.zustand) === 'fertig' && js(eS.zustand.produkte.namen) === js(REF.namen) && eS.zustand.produkte.fehlend === 0 && eS.zustand.produkte.zahlungen === REF.zahlungen,
+        JSON.stringify(eS.zustand.produkte).slice(0, 200)]);
+  }
+
   // Nichts Neues: kein zweiter Listenabruf, wenn die Artikel das Zählen eingeholt haben
   suE = attR();
   await lauf(stRef, suE);

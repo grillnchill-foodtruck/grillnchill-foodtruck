@@ -53,7 +53,13 @@
  *                        transaction_code) als erste offene in GRENZEN.haengtMax
  *                        (3) Etappen hintereinander, zählt sie als fehlend;
  *                        die Ergebnisse dahinter aus derselben Welle zählen
- *                        mit, dann endet die Etappe.
+ *                        mit, dann endet die Etappe. Übersprungen wird nur,
+ *                        wenn in derselben Etappe ein anderer Einzelabruf
+ *                        geantwortet hat (ok oder 404). Scheitert alles (eine
+ *                        Störung bei SumUp), bleibt die Zahlung stehen,
+ *                        haengt.n steigt nicht über haengtMax, und die
+ *                        Browser-Schleife hält nach drei Schritten ohne
+ *                        Fortschritt an.
  *   401/403              Fehler nicht_erlaubt, gespeichert (wie beim Zählen)
  *   429                  Etappe endet sofort; gespeichert wird der Stand
  *                        davor, die Rückgabe trägt pause: true (nie im Speicher)
@@ -265,13 +271,14 @@ function zustandVon(z) {
 
 /* ---------------- Ein Einzelabruf ---------------- */
 
-/** { art: 'ok', liste } | { art: 'fehlend' | 'verboten' | 'pause' | 'fehler' } */
+/** { art: 'ok', liste } | { art: 'fehlend', antwort? } | { art: 'verboten' | 'pause' | 'fehler' }
+    antwort: SumUp hat geantwortet (404), die Zahlung fehlt dort wirklich */
 async function einzeln(o, e, fristMs) {
   if (!e.id) return { art: 'fehlend' };
   try {
     const { res, daten } = await sj.mitFrist(o.holen, sj.einzelUrl(o.merchant, e.id), o.apiKey, fristMs);
     if (!res) return { art: 'fehler' };
-    if (res.status === 404) return { art: 'fehlend' };
+    if (res.status === 404) return { art: 'fehlend', antwort: true };
     if (res.status === 401 || res.status === 403) return { art: 'verboten' };
     if (res.status === 429) return { art: 'pause' };
     if (!res.ok || !daten || typeof daten !== 'object') return { art: 'fehler' };
@@ -353,6 +360,9 @@ async function etappe(c) {
   const lauf = { vorige: -Infinity };
   let url = sj.listeUrl(o.merchant, P.bis ? Date.parse(P.bis) : fenster.von, ende - 1);
   let seiten = 0;
+  // Hat in dieser Etappe irgendein Einzelabruf geantwortet (ok oder 404)? Nur dann darf
+  // eine hängende Zahlung übersprungen werden.
+  let antwort = false;
   while (url && seiten < G.seitenMax) {
     const fristMs = frist();
     if (!fristMs) break;
@@ -418,6 +428,7 @@ async function etappe(c) {
       let j = i;
       for (; j < reihe.length && welle.length < G.artikelParallel; j++) if (reihe[j].truck) welle.push(reihe[j]);
       const erg = await Promise.all(welle.map((e) => einzeln(o, e, fristW)));
+      if (erg.some((r) => r.art === 'ok' || r.antwort)) antwort = true;
       let w = 0, uebersprungen = false;
       for (let x = i; x < j && !stopp; x++) {
         const e = reihe[x];
@@ -426,9 +437,11 @@ async function etappe(c) {
         if (r.art === 'ok') { zaehlen(P, r.liste, sk, G); ruecken(e); continue; }
         if (r.art === 'fehlend') { P.zahlungen++; P.fehlend++; ruecken(e); continue; }
         if (r.art === 'verboten' || r.art === 'pause') { stopp = r.art; break; }
-        // Netz, Zeitablauf, 5xx: die erste offene Zahlung scheitert
-        const n = P.haengt && P.haengt.code === e.code ? P.haengt.n + 1 : 1;
-        if (n >= G.haengtMax) {
+        // Netz, Zeitablauf, 5xx: die erste offene Zahlung scheitert. Übersprungen wird sie
+        // nur, wenn in dieser Etappe ein anderer Einzelabruf geantwortet hat; scheitert
+        // alles, ist SumUp gestört und nicht diese eine Zahlung (n bleibt bei haengtMax)
+        const n = Math.min(P.haengt && P.haengt.code === e.code ? P.haengt.n + 1 : 1, G.haengtMax);
+        if (n >= G.haengtMax && antwort) {
           console.error('sumup-artikel: eine Zahlung scheitert zum ' + n + '. Mal, sie zählt als fehlend');
           P.zahlungen++;
           P.fehlend++;
@@ -437,8 +450,7 @@ async function etappe(c) {
           uebersprungen = true;
           continue;
         }
-        P.haengt = { code: e.code, n };
-        geaendert = true;
+        if (!P.haengt || P.haengt.code !== e.code || P.haengt.n !== n) { P.haengt = { code: e.code, n }; geaendert = true; }
         stopp = 'fehler';
       }
       if (!stopp && uebersprungen) stopp = 'fehler';

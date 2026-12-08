@@ -96,7 +96,8 @@
  * artikelParallel: Einzelabrufe je Welle im Artikel-Durchgang (6)
  * artikelNamenMax: höchstens so viele verschiedene Katalognamen in produkte
  * haengtMax: so oft darf dieselbe Zahlung als erste offene scheitern, dann
- *   zählt sie als fehlend. Gekoppelt an die Browser-Schleife in
+ *   zählt sie als fehlend (nur, wenn in der Etappe ein anderer Einzelabruf
+ *   geantwortet hat; sonst bleibt n bei haengtMax). Gekoppelt an die Browser-Schleife in
  *   admin-wrapped.js (sumupLos): Die hält beim dritten Schritt ohne
  *   Fortschritt an („dreimal nichts dazu“) und wartet nach einem Schritt ohne
  *   Fortschritt 2 s. Ohne Fortschritt bleiben höchstens haengtMax - 1
