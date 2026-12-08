@@ -830,9 +830,13 @@ function bestellung(datum, o) {
   const FREI = 'Ohne Zwiebeln für Max';
 
   /* ---- Katalogname und Zuordnung (rein) ---- */
-  await pruefe('Katalogname: Nummer mit Trenner (-, U+2013, U+2014, Punkt, Doppelpunkt) oder Name aus der Speisekarte', () =>
-    [NAME.classic, NAME.crispy, NAME.kubis, '01. Classic Burger', '1: Pommes', '205 - Artikel', NAME.kola, 'Pommes', 'Süßkartoffelpommes', 'Cheeseburger (Veggie/Vegan)']
-      .every((x) => sa.istKatalogname(x, SK)));
+  await pruefe('Katalogname: Nummer, Strich (-, U+2013, U+2014), dann ein Buchstabe, oder ein Name, den zuordnen der Speisekarte zuordnet', () =>
+    [NAME.classic, NAME.crispy, NAME.kubis, NAME.pommes, '01\u2014Classic Burger', '205 - Artikel', '12 - Äpfel', NAME.kola, 'Pommes', 'Süßkartoffelpommes', 'Cheeseburger (Veggie/Vegan)',
+      NAME.nug6, NAME.nug9, '01. Classic Burger', '1: Pommes'].every((x) => sa.istKatalogname(x, SK)));
+  await pruefe('Katalogname: Punkt und Doppelpunkt sind kein Trenner, nach dem Strich muss ein Buchstabe folgen (Freitext mit Namen)', () => {
+    const nein = ['12:30 Abholung Lisa', '1. Runde Paul', '2: Lisa', '12 - 5 Euro', '3 - (Max)', '12. Classic Burger für Paul'];
+    return [nein.every((x) => !sa.istKatalogname(x, SK)), nein.filter((x) => sa.istKatalogname(x, SK)).join(' | ')];
+  });
   await pruefe('Katalogname: Individueller Betrag, frei getippter Text, Nummer ohne Trenner, vier Ziffern, Trenner ohne Name nicht', () =>
     [NAME.betrag, FREI, '2 Burger für Max', '1234 - Test', '12 -', '12 - ', 'Tisch 4: Max', ''].every((x) => !sa.istKatalogname(x, SK)));
   await pruefe('Zuordnung: alle gesehenen Namen', () => {
@@ -951,6 +955,13 @@ function bestellung(datum, o) {
       JSON.stringify(REF).slice(0, 300) + ' details ' + suRef.details.length]);
   await pruefe('Artikel: Katalognamen mit Stück, Individueller Betrag und freier Text nur unter andere', () =>
     [js(REF.namen) === js(erwN) && REF.andere === erwAndere && !(NAME.betrag in REF.namen) && !(FREI in REF.namen), JSON.stringify(REF.namen) + ' andere ' + REF.andere]);
+  await pruefe('Freitext wie „12:30 Abholung Lisa“ und „1. Runde Paul“ zählt nur unter andere, kein Name im Speicher', async () => {
+    const t = zahlung('2026-03-03T10:00:00Z', 'POS');
+    const stK = await ohneProbe(speicher());
+    const eK = await lauf(stK, sumupAttrappe([t], { produkte: () => [{ name: '12:30 Abholung Lisa', quantity: 1 }, { name: '1. Runde Paul', quantity: 2 }, { name: NAME.classic, quantity: 1 }] }));
+    const pK = eK.zustand.produkte || {};
+    return [js(pK.namen) === js({ [NAME.classic]: 1 }) && pK.andere === 3 && !/Lisa|Paul/.test(stK.roh(KEY)), JSON.stringify(pK.namen) + ' andere ' + pK.andere];
+  });
   await pruefe('Artikel: mitArtikeln, ohneArtikel, fehlend', () => REF.mitArtikeln === erwMit && REF.ohneArtikel === truckIds.length - erwMit && REF.fehlend === 0 && REF.haengt === null);
   await pruefe('Artikel: ECOM, Gutschein, Pass, Catering, REFUND und FAILED ohne Einzelabruf', () => !suRef.details.some((id) => ohneEinzel.includes(id)));
   await pruefe('Artikel: liest dieselbe Liste wie das Zählen (aufsteigend, gleiches Ende, ab Jahresanfang)', () => {

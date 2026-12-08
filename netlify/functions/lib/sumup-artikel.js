@@ -30,12 +30,15 @@
  *     namen: { Katalogname: Stück }, andere (Stück aller übrigen Artikel),
  *     haengt: { code, n } | null,   Schutz gegen eine Zahlung, die immer scheitert
  *     fertig, offen }
- * Katalogname: der Name nach artikelName() beginnt mit einer Nummer und einem
- * Trenner (Bindestrich, Halbgeviertstrich U+2013, Geviertstrich U+2014,
- * Punkt, Doppelpunkt) oder entspricht normalisiert einem Namen aus
- * speisekarte.js MENU. Alles andere (Individueller Betrag, frei getippte
- * Texte, die Namen oder Notizen enthalten können) zählt nur als Stück unter
- * andere. Höchstens GRENZEN.artikelNamenMax (200) verschiedene Namen, darüber
+ * Katalogname: der Name nach artikelName() beginnt mit einer Nummer (bis
+ * drei Ziffern), einem Strich (Bindestrich, Halbgeviertstrich U+2013,
+ * Geviertstrich U+2014) und dann einem Buchstaben, oder zuordnen ordnet ihn
+ * der Speisekarte zu (MENU oder ALIAS, Nummer vorn weg, so auch
+ * „09 \u2014 6er Nuggets“). Punkt und Doppelpunkt sind kein Trenner:
+ * „12:30 Abholung Lisa“ oder „1. Runde Paul“ sind Freitext mit möglichen
+ * Personendaten. Alles andere (Individueller Betrag,
+ * frei getippte Texte, die Namen oder Notizen enthalten können) zählt nur
+ * als Stück unter andere. Höchstens GRENZEN.artikelNamenMax (200) verschiedene Namen, darüber
  * hinaus andere. Keine IDs, keine Beträge, keine Beschreibungen. Ein
  * transaction_code steht nur in amRand und in haengt.code (die eine Zahlung,
  * die gerade scheitert).
@@ -116,7 +119,9 @@ const bw = require('./burger-wrapped');
 let SK = null;
 try { SK = require('../../../speisekarte.js'); } catch (e) { SK = null; }
 
-const KATALOG = /^\d{1,3}\s*[-\u2013\u2014.:]\s*\S/;
+// Katalogname: Nummer, Strich (Bindestrich, U+2013, U+2014), dann ein Buchstabe. Punkt und
+// Doppelpunkt zählen nicht: „12:30 Abholung Lisa“ oder „1. Runde Paul“ sind Freitext.
+const KATALOG = /^\d{1,3}\s*[-\u2013\u2014]\s*\p{L}/u;
 const NUMMER = /^\d{1,3}\s*[-\u2013\u2014.:]\s*/;
 const UNBEKANNT_MAX = 10;   // so viele nicht zugeordnete Namen in der Antwort
 /* 4xx, die kein Aussetzer sind (400, 405, 410, 422 ...): vermutlich eine geänderte
@@ -173,11 +178,13 @@ function verzeichnis(sk) {
   return v;
 }
 
-/** Name aus dem SumUp-Katalog? Sonst zählt er nur als Stück unter andere. */
+/** Name aus dem SumUp-Katalog? Sonst zählt er nur als Stück unter andere.
+    Nummer, Strich und Buchstabe (KATALOG) oder ein Name, den zuordnen der
+    Speisekarte zuordnet (idVon, auch „09 \u2014 6er Nuggets“ über ALIAS). */
 function istKatalogname(name, sk) {
   const n = sj.artikelName(name);
   if (!n) return false;
-  return KATALOG.test(n) || verzeichnis(sk).name.has(norm(n));
+  return KATALOG.test(n) || idVon(n, verzeichnis(sk)) !== null;
 }
 
 /** id der Speisekarte (oder extra-double) für einen Kassennamen, sonst null */
