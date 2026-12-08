@@ -36,7 +36,7 @@ vm.runInNewContext(lies('ereignisse.js'), {
 const zerlegen = fenster.gncEreignisse.zerlegen;
 
 const SEITEN = fs.readdirSync(W).filter((f) => f.endsWith('.html')).concat(fs.existsSync(path.join(W, 'tr/index.html')) ? ['tr/index.html'] : []);
-const SKRIPTE = ['i18n.js', 'speisekarte.js', 'burger-jahr.js', 'admin-anmeldung.js', 'ereignisse.js'];
+const SKRIPTE = ['i18n.js', 'speisekarte.js', 'burger-jahr.js', 'admin-anmeldung.js', 'ereignisse.js', 'admin-wrapped.js'];
 const EIGENE = { 'index.html': ['i18n.js', 'speisekarte.js', 'burger-jahr.js'], 'tr/index.html': ['i18n.js', 'speisekarte.js', 'burger-jahr.js'], 'firmen.html': ['i18n.js', 'speisekarte.js'],
   // Unterseiten seit 13.11.2026 mehrsprachig: Sprachwahl im Kopf ruft toggleLangDd aus i18n.js
   'halal.html': ['i18n.js'], 'catering.html': ['i18n.js'], 'liefergebiet.html': ['i18n.js', 'speisekarte.js'],

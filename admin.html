@@ -15,6 +15,9 @@
 <style>
   /* Selbst gehostete Schrift (DSGVO-sauber, wie auf der Hauptseite – kein Google-Roundtrip) */
   @font-face{font-family:'Bowlby One';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/bowlby-one-latin-400-normal.woff2')format('woff2')}
+  /* Inter nur für die Bilder des Burger Wrapped (Canvas), lädt erst beim Zeichnen */
+  @font-face{font-family:'Inter';font-style:normal;font-weight:500;font-display:swap;src:url('/fonts/inter-latin-500-normal.woff2')format('woff2')}
+  @font-face{font-family:'Inter';font-style:normal;font-weight:700;font-display:swap;src:url('/fonts/inter-latin-700-normal.woff2')format('woff2')}
   :root{
     --bg:#0C0B09; --card:#17140F; --card2:#1D1913; --border:#2E2820; --border-hi:#4A3E30;
     --cream:#F5E9D0; --dim:#A2957D; --faint:#8B7E68;
@@ -874,6 +877,121 @@
   /* Meldungen bleiben über dem offenen Blatt sichtbar */
   body:has(#vbOv:not([hidden])) .toast{z-index:11001}
   </style>
+  <style>
+  /* ================= BURGER WRAPPED (Reiter Zahlen, nur Admins) =================
+     Karte, Truck-Zahlen, Story-Ansicht und Export. Die Bilder zeichnet
+     admin-wrapped.js auf Canvas; hier steht nur der Rahmen drumherum. */
+  .wr-karte{background:radial-gradient(130% 150% at 100% 0%,rgba(232,90,36,.17),rgba(232,90,36,0) 58%),var(--card);border-color:var(--border-hi)}
+  .wr-karte h2{font-family:'Bowlby One',cursive;font-weight:400;font-size:1.3rem;line-height:1.2;letter-spacing:-.01em;margin:0 0 .3rem}
+  .wr-karte .hint{font-size:.86rem;color:var(--dim)}
+  .wr-knoepfe{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:1rem}
+  .wr-knoepfe .btn{width:auto;flex:1 1 150px;min-height:48px;padding:.75rem 1.1rem}
+  .wr-knoepfe .btn-ghost{flex:1 1 190px;min-height:48px;color:var(--cream);border-color:var(--border-hi);font-size:.88rem;transition:transform .1s,border-color .15s}
+  .wr-knoepfe .btn-ghost:active{transform:scale(.97)}
+  .wr-knoepfe .btn-ghost[aria-expanded="true"]{border-color:var(--ember-hi);color:var(--ember-hi)}
+  @media (hover:hover) and (pointer:fine){ .wr-knoepfe .btn-ghost:hover{border-color:var(--ember-hi)} }
+  .wr-basis{font-size:.76rem;line-height:1.45;color:var(--faint);margin:.75rem 0 0}
+  .wr-basis:empty{display:none}
+  .wr-basis.wr-fehler{color:var(--amber)}
+  .wr-form{margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)}
+  .wr-form[hidden]{display:none}
+  .wr-felder{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:.75rem;margin-bottom:.95rem}
+  .wr-felder .field{margin:0}
+  .wr-form input{font-variant-numeric:tabular-nums}
+  .wr-form input[aria-invalid="true"]{border-color:var(--red)}
+  .wr-feldfehler{color:var(--red);font-size:.78rem;font-weight:700;line-height:1.4;margin:.3rem 0 0}
+  .wr-feldfehler:empty{display:none}
+  .wr-form .hint{margin:.2rem 0 .3rem}
+  .wr-stand{font-size:.74rem;color:var(--faint);margin:0 0 .9rem}
+  .wr-stand:empty{display:none}
+
+  /* Story: dunkle Ebene, Bild 9:16 so groß wie möglich */
+  .wr-story{position:fixed;inset:0;z-index:11500;display:flex;flex-direction:column;background:#050403;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overscroll-behavior:contain;animation:cfFade .18s ease-out}
+  .wr-story[hidden]{display:none}
+  .wr-buehne{flex:1;min-height:0;width:100%;display:grid;place-items:center;padding:8px 8px 0;container-type:size}
+  .wr-rahmen{position:relative;width:min(100cqw,calc(100cqh * 9 / 16));aspect-ratio:9/16;border-radius:14px;overflow:hidden;
+    background:#0C0B09;box-shadow:0 24px 70px rgba(0,0,0,.65);transition:transform .16s cubic-bezier(.23,1,.32,1)}
+  @supports not (width:1cqw){ .wr-rahmen{width:min(calc(100vw - 16px),calc((100dvh - 96px) * 9 / 16))} }
+  .wr-rahmen.gedrueckt{transform:scale(.985)}
+  .wr-rahmen::before{content:'';position:absolute;left:0;right:0;top:0;height:76px;z-index:2;pointer-events:none;
+    background:linear-gradient(rgba(5,4,3,.42),rgba(5,4,3,0))}
+  .wr-bild{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;transition:opacity .22s ease}
+  .wr-bild.vorne{opacity:1}
+  .wr-bild.sofort{transition:none}
+  .wr-fortschritt{position:absolute;left:10px;right:10px;top:10px;z-index:3;display:flex;gap:4px;pointer-events:none}
+  .wr-fortschritt span{flex:1;height:3px;border-radius:2px;background:rgba(245,233,208,.3);overflow:hidden}
+  .wr-fortschritt i{display:block;height:100%;background:#F5E9D0;transform-origin:left center;transform:scaleX(0)}
+  .wr-zone{position:absolute;top:0;bottom:0;z-index:2;margin:0;padding:0;border:0;background:none;cursor:pointer;
+    -webkit-tap-highlight-color:transparent;touch-action:manipulation}
+  .wr-zone.links{left:0;width:32%}
+  .wr-zone.rechts{right:0;width:68%}
+  .wr-zone:focus{outline:none}
+  .wr-zone:focus-visible{outline:2px solid var(--ember-hi);outline-offset:-6px;border-radius:14px}
+  .wr-zu{position:absolute;top:18px;right:6px;z-index:4;width:44px;height:44px;border:0;border-radius:50%;
+    background:rgba(12,11,9,.4);color:#F5E9D0;display:grid;place-items:center;cursor:pointer;transition:transform .1s}
+  .wr-zu:active{transform:scale(.92)}
+  .wr-zu svg{width:20px;height:20px}
+  .wr-zu:focus-visible{outline:2px solid var(--ember-hi);outline-offset:2px}
+  .wr-pausiert{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;padding:.5rem 1rem;border-radius:999px;
+    background:rgba(12,11,9,.72);color:#F5E9D0;font-weight:700;font-size:.85rem;pointer-events:none}
+  .wr-pausiert[hidden],.wr-warte[hidden]{display:none}
+  .wr-warte{position:absolute;inset:0;z-index:3;display:grid;place-items:center;pointer-events:none}
+  .wr-warte span{width:28px;height:28px;border-radius:50%;border:3px solid rgba(245,233,208,.85);border-right-color:transparent;animation:gncSpin .8s linear infinite}
+  .wr-unten{flex:none;display:flex;justify-content:center;padding:12px 16px 14px}
+  .wr-unten .btn{width:auto;min-width:210px;min-height:48px;padding:.75rem 1.6rem;border-radius:999px}
+
+  /* Export: Blatt im Muster von bf-ov/bf-sheet, über der Story */
+  .wr-export-ov{z-index:11600}
+  .wr-export{max-width:1000px}
+  .wr-export:focus{outline:none}
+  .wr-formate{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:4px;background:var(--card);border:1px solid var(--border);border-radius:12px}
+  .wr-formate button{min-height:44px;padding:.35rem .3rem;border:0;border-radius:9px;background:none;color:var(--dim);font:inherit;font-size:.82rem;font-weight:700;line-height:1.2;cursor:pointer;transition:background .15s,color .15s,transform .1s}
+  .wr-formate button[aria-pressed="true"]{background:var(--ember-solid);color:#fff}
+  .wr-formate button:active{transform:scale(.97)}
+  .wr-formate button:focus-visible{outline:2px solid var(--ember-hi);outline-offset:1px}
+  @media (max-width:430px){ .wr-formate{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  .wr-auswahl{font-size:.78rem;color:var(--dim);margin:.85rem 0 .6rem;font-variant-numeric:tabular-nums}
+  .wr-raster{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--wr-min,100px),1fr));gap:.6rem}
+  .wr-raster[data-format="post"],.wr-raster[data-format="quadrat"]{--wr-min:118px}
+  .wr-raster[data-format="breit"]{--wr-min:200px}
+  .wr-kachel{position:relative}
+  .wr-vorschau{display:block;width:100%;margin:0;padding:0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#0C0B09;cursor:zoom-in;transition:transform .1s,opacity .15s}
+  .wr-vorschau:active{transform:scale(.97)}
+  .wr-vorschau:focus-visible{outline:2px solid var(--ember-hi);outline-offset:2px}
+  .wr-vorschau canvas{display:block;width:100%;height:100%}
+  .wr-kachel.aus .wr-vorschau{opacity:.35}
+  .wr-haken{position:absolute;top:0;right:0;width:44px;height:44px;margin:0;display:grid;place-items:center;cursor:pointer}
+  .wr-haken::before{content:'';position:absolute;width:30px;height:30px;border-radius:8px;background:rgba(12,11,9,.6)}
+  .wr-haken input{position:relative;width:20px;height:20px;margin:0;accent-color:var(--ember-solid);cursor:pointer}
+  .wr-tipp{flex:1 1 100%;margin:0;font-size:.76rem;line-height:1.4;color:var(--dim)}
+  .wr-export .bf-fuss .btn-ghost{flex:1 1 160px;min-height:48px;color:var(--cream);border-color:var(--border-hi);font-size:.9rem}
+  .wr-export .bf-fuss .btn{margin-left:0}
+
+  /* Große Vorschau einer Folie */
+  .wr-gross{position:fixed;inset:0;z-index:11700;display:flex;flex-direction:column;background:rgba(5,4,3,.95);
+    padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 10px);animation:cfFade .16s ease-out}
+  .wr-gross[hidden]{display:none}
+  .wr-gross-kopf{display:flex;align-items:center;justify-content:space-between;gap:.7rem;width:100%;max-width:1000px;margin:0 auto 8px}
+  .wr-gross-kopf h2{margin:0;font-size:.88rem;font-weight:700;color:var(--cream);font-variant-numeric:tabular-nums}
+  .wr-gross-bild{flex:1;min-height:0;display:grid;place-items:center;container-type:size}
+  .wr-gross-bild canvas{display:block;height:auto;border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+  .wr-gross-fuss{display:flex;justify-content:center;padding-top:10px}
+  .wr-gross-wahl{display:inline-flex;align-items:center;gap:.6rem;min-height:44px;margin:0;padding:0 1.1rem;border:1px solid var(--border-hi);border-radius:999px;font-weight:700;font-size:.88rem;cursor:pointer}
+  .wr-gross-wahl input{width:20px;height:20px;margin:0;accent-color:var(--ember-solid)}
+
+  /* Meldungen bleiben über Story, Export und Vorschau sichtbar */
+  body:has(#wrStory:not([hidden])) .toast,body:has(#wrExportOv:not([hidden])) .toast{z-index:12100}
+  @media (min-width:1024px){ #pane-stats>#wrCard{grid-column:1/-1} }
+  @media (prefers-reduced-motion:reduce){
+    .wr-story,.wr-gross{animation:none}
+    .wr-rahmen,.wr-rahmen.gedrueckt{transition:none;transform:none}
+    .wr-bild{transition:opacity .12s linear}
+    .wr-knoepfe .btn-ghost:active,.wr-formate button:active,.wr-vorschau:active,.wr-zu:active{transform:none}
+    .wr-warte span{animation-duration:1.6s}
+  }
+  </style>
 <script src="/unterschrift.js"></script>
 <script src="/ereignisse.js"></script>
 </head>
@@ -1541,6 +1659,34 @@
       </div>
     </section>
     <section class="tabpane hidden" id="pane-stats" role="tabpanel">
+      <div class="card wr-karte hidden" id="wrCard" role="region" aria-labelledby="wrTitel">
+        <h2 id="wrTitel">Burger Wrapped</h2>
+        <p class="hint">Dein Jahr aus Sicht des Trucks, fertig zum Posten.</p>
+        <div class="wr-knoepfe">
+          <button type="button" class="btn" id="wrAnsehen">Ansehen</button>
+          <button type="button" class="btn-ghost" id="wrEintragen" aria-expanded="false" aria-controls="wrForm">Truck-Zahlen eintragen</button>
+        </div>
+        <p class="wr-basis" id="wrBasis" aria-live="polite"></p>
+        <form class="wr-form" id="wrForm" hidden novalidate>
+          <div class="wr-felder">
+          <div class="field"><label for="wrF_burger">Burger gesamt</label><input type="text" id="wrF_burger" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_burger_fehler"><p class="wr-feldfehler" id="wrF_burger_fehler" aria-live="polite"></p></div>
+          <div class="field"><label for="wrF_pommes">Portionen Pommes</label><input type="text" id="wrF_pommes" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_pommes_fehler"><p class="wr-feldfehler" id="wrF_pommes_fehler" aria-live="polite"></p></div>
+          <div class="field"><label for="wrF_tage">Tage auf der Straße</label><input type="text" id="wrF_tage" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_tage_fehler"><p class="wr-feldfehler" id="wrF_tage_fehler" aria-live="polite"></p></div>
+          <div class="field"><label for="wrF_events">Events und Caterings</label><input type="text" id="wrF_events" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_events_fehler"><p class="wr-feldfehler" id="wrF_events_fehler" aria-live="polite"></p></div>
+          <div class="field"><label for="wrF_km">Gefahrene Kilometer</label><input type="text" id="wrF_km" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_km_fehler"><p class="wr-feldfehler" id="wrF_km_fehler" aria-live="polite"></p></div>
+          <div class="field"><label for="wrF_orte">Verschiedene Standorte</label><input type="text" id="wrF_orte" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_orte_fehler"><p class="wr-feldfehler" id="wrF_orte_fehler" aria-live="polite"></p></div>
+          </div>
+          <div class="field">
+            <label for="wrF_highlight">Highlight des Jahres (kurz)</label>
+            <input type="text" id="wrF_highlight" maxlength="60" autocomplete="off" enterkeyhint="done" aria-describedby="wrHighlightZaehler wrF_highlight_fehler">
+            <div class="counter" id="wrHighlightZaehler" aria-hidden="true">0/60</div>
+            <p class="wr-feldfehler" id="wrF_highlight_fehler" aria-live="polite"></p>
+          </div>
+          <p class="hint">Aus deiner Kasse oder dem SumUp-Bericht. Leere Felder ergeben keine Folie.</p>
+          <p class="wr-stand" id="wrFormStand"></p>
+          <button type="submit" class="btn" id="wrSpeichern">Speichern</button>
+        </form>
+      </div>
       <div class="card" id="revCard">
         <h2>Umsatzübersicht</h2>
         <p class="hint" style="margin-bottom:.7rem;">Brutto-Umsatz abgeschlossener Vorgänge (Rückerstattungen nicht abgezogen).</p>
@@ -1684,6 +1830,59 @@
   </div>
 </div>
 
+<!-- ================= BURGER WRAPPED: Story, Export, große Vorschau (admin-wrapped.js) ================= -->
+<div class="wr-story" id="wrStory" role="dialog" aria-modal="true" aria-label="Burger Wrapped" hidden>
+  <div class="wr-buehne">
+    <div class="wr-rahmen" id="wrRahmen">
+      <canvas class="wr-bild" id="wrBildA" role="img" aria-hidden="true"></canvas>
+      <canvas class="wr-bild" id="wrBildB" role="img" aria-hidden="true"></canvas>
+      <div class="wr-fortschritt" id="wrFortschritt" aria-hidden="true"></div>
+      <button type="button" class="wr-zone links" id="wrZurueck" aria-label="Vorherige Folie"></button>
+      <button type="button" class="wr-zone rechts" id="wrWeiter" aria-label="Nächste Folie"></button>
+      <button type="button" class="wr-zu" id="wrStoryZu" aria-label="Schließen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      <div class="wr-pausiert" id="wrPausiert" hidden>Pausiert</div>
+      <div class="wr-warte" id="wrWarte" hidden><span></span></div>
+    </div>
+  </div>
+  <div class="wr-unten">
+    <button type="button" class="btn" id="wrExportieren">Exportieren</button>
+  </div>
+  <p class="sr-only" id="wrStand" aria-live="polite"></p>
+</div>
+<div class="bf-ov wr-export-ov" id="wrExportOv" hidden>
+  <div class="bf-sheet wr-export" id="wrExportSheet" role="dialog" aria-modal="true" aria-labelledby="wrExportTitel" tabindex="-1">
+    <div class="bf-kopf">
+      <h2 id="wrExportTitel">Exportieren</h2>
+      <button type="button" class="icon-btn" id="wrExportZu" aria-label="Schließen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+    </div>
+    <div class="bf-inhalt">
+      <div class="wr-formate" id="wrFormate" role="group" aria-label="Format">
+        <button type="button" data-wr-format="story" aria-pressed="true">Story 9:16</button>
+        <button type="button" data-wr-format="post" aria-pressed="false">Post 4:5</button>
+        <button type="button" data-wr-format="quadrat" aria-pressed="false">Quadrat 1:1</button>
+        <button type="button" data-wr-format="breit" aria-pressed="false">Breit 16:9</button>
+      </div>
+      <p class="wr-auswahl" id="wrAuswahl" aria-live="polite"></p>
+      <div class="wr-raster" id="wrRaster"></div>
+    </div>
+    <div class="bf-fuss">
+      <p class="wr-tipp">Story für Instagram-Storys, Post 4:5 für den Feed.</p>
+      <button type="button" class="btn" id="wrTeilen" hidden>Teilen</button>
+      <button type="button" class="btn" id="wrLadenBtn">Bilder laden</button>
+    </div>
+  </div>
+</div>
+<div class="wr-gross" id="wrGross" role="dialog" aria-modal="true" aria-labelledby="wrGrossTitel" hidden>
+  <div class="wr-gross-kopf">
+    <h2 id="wrGrossTitel"></h2>
+    <button type="button" class="icon-btn" id="wrGrossZu" aria-label="Vorschau schließen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </div>
+  <div class="wr-gross-bild" id="wrGrossBild"></div>
+  <div class="wr-gross-fuss">
+    <label class="wr-gross-wahl"><input type="checkbox" id="wrGrossHaken"> Für den Export ausgewählt</label>
+  </div>
+</div>
+
 <script src="/admin-anmeldung.js"></script>
 <script src="/app-leiste.js"></script>
 <script>
@@ -1698,7 +1897,7 @@ const appLeiste = window.GNCAppLeiste ? GNCAppLeiste.start({
   modus: 'team',
   selected: ADMIN_TAB_LEISTE[new URLSearchParams(location.search).get('tab') || 'today'] || '',
   zurueck: ['appZurueck', 'appZurueckLogin', 'menuKundenApp'],
-  verdeckt: '.savebar.show, #adminMenu.offen, .confirm-ov, .ang-ov, .bf-ov:not([hidden])',
+  verdeckt: '.savebar.show, #adminMenu.offen, .confirm-ov, .ang-ov, .bf-ov:not([hidden]), .wr-story:not([hidden])',
   // Heute, Bestellungen und Mehr bleiben auf dieser Seite. Vor der Anmeldung merkt sich
   // der Admin den Tab und springt nach dem Login dorthin (showPanel).
   lokal: function (id) {
@@ -2059,6 +2258,7 @@ function resetPanelState(){
   try{ devReset(); }catch(e){}
   try{ bfZuruecksetzen(); }catch(e){}   // Neue Bestellung, Feedback, Wartezeit-Vorschau
   try{ vbSchliessen(); }catch(e){}        // Blatt „Code bearbeiten“
+  try{ GNCWrapped.reset(); }catch(e){}    // Burger Wrapped: Daten, Story, Export
   try{ vbLeeren(); }catch(e){}
 }
 function showLogin(){
@@ -2173,6 +2373,8 @@ function applyRole(){
   if(b) b.textContent = currentName ? ('Angemeldet: '+currentName+(staff?' · Mitarbeiter':(currentRole==='superadmin'?' · Superadmin':' · Admin'))) : "Grill'n Chill · Bielefeld";
   // Catering-Angebote nur für Admins: Liste nach dem Rollenwechsel neu zeichnen
   if(cateringLoaded) renderCatering();
+  // Burger Wrapped: Karte nur für admin und superadmin
+  if(window.GNCWrapped) GNCWrapped.rolle();
   // Nach Anmeldung oder geprüfter gemerkter Sitzung: wer vom Office kam, geht zurück ins Office
   if(currentPw) officeRuecksprung();
 }
@@ -2220,6 +2422,7 @@ document.querySelectorAll('.tab').forEach(tab=>{
     });
     if(tab.dataset.tab!=='scan') stopScan();
     if(tab.dataset.tab==='stats' && !statsLoaded) loadStats();
+    if(tab.dataset.tab==='stats' && window.GNCWrapped) GNCWrapped.laden();   // Burger Wrapped
     if(tab.dataset.tab==='stats' && !revLoaded){ renderRevControls(); loadRevenue(); }
     if(tab.dataset.tab==='orders' && !ordersLoaded) loadOrders();
     if(tab.dataset.tab==='catering' && !cateringLoaded) loadCatering();
@@ -6704,5 +6907,6 @@ function bfZuruecksetzen() {
   GP = null; gpSeq++; gpBusy = false; $('gpOut').innerHTML = '';
 }
 </script>
+<script src="/admin-wrapped.js"></script>
 </body>
 </html>
