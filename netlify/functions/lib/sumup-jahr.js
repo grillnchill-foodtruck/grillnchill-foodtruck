@@ -64,7 +64,7 @@ const GRENZEN = {
   seite: 100,          // limit je Seite
   seitenMax: 60,       // Sicherung gegen endlose Links
   leerMax: 3,          // Seiten ohne Neues, die über das Zeitbudget hinaus noch geholt werden ...
-  leerZugabeMs: 1500,  // ... aber nur in dieser Zugabe
+  leerZugabeMs: 500,   // ... aber nur in dieser Zugabe (zeitMs + leerZugabeMs + abrufMs <= 9 s)
   probe: 20,           // Einzelabrufe beim ersten Abgleich
   probeParallel: 4,
   namenMax: 15,

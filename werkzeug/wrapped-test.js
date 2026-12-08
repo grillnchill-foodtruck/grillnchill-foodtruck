@@ -566,6 +566,12 @@ function bestellung(datum, o) {
   erg = await lauf(st, su, { start: 0, uhr: () => 5000, budgetMs: 1000 });
   ok('Zeitbudget schon verbraucht: kein Abruf, Stand unverändert', zaehlwerte(erg.zustand) === REFERENZ);
 
+  // Schlimmster Fall einer Etappe: letzte Seite beginnt am Ende der Zugabe und
+  // braucht die volle Frist; dazu Speichern. Muss unter dem 10-s-Limit bleiben.
+  ok('Etappe bleibt im Function-Limit: Budget + Zugabe + Frist je Abruf höchstens 9 s',
+    sj.GRENZEN.zeitMs + sj.GRENZEN.leerZugabeMs + sj.GRENZEN.abrufMs <= 9000,
+    String(sj.GRENZEN.zeitMs + sj.GRENZEN.leerZugabeMs + sj.GRENZEN.abrufMs));
+
   // Eine Seite ohne Neues: kurze Zugabe über das Budget, aber nie endlos
   st = speicher();
   await lauf(st, sumupAttrappe([A[0]]));
@@ -573,7 +579,7 @@ function bestellung(datum, o) {
   uhrSu = 0;
   const klebt = async () => { klebrig++; uhrSu += 1000; return antwortVon(200, { items: [A[0]], links: [{ rel: 'next', href: 'limit=1&oldest_ref=x' }] }); };
   erg = await lauf(st, klebt, { uhr: () => uhrSu, start: 0, budgetMs: 1000 });
-  ok('Seite ohne Neues: höchstens 1,5 s Zugabe, dann Schluss, nichts doppelt', klebrig === 3 && erg.zustand.anzahl.POS === 1 && sj.zustandVon(erg.zustand) === 'laeuft', klebrig + ' Abrufe');
+  ok('Seite ohne Neues: eine Seite in der Zugabe von 0,5 s, dann Schluss, nichts doppelt', klebrig === 2 && erg.zustand.anzahl.POS === 1 && sj.zustandVon(erg.zustand) === 'laeuft', klebrig + ' Abrufe');
 
   // etag: zwei gleichzeitige Abgleiche zählen nicht doppelt
   st = speicher();

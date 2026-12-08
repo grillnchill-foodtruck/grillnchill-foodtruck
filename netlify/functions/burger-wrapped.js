@@ -5,7 +5,7 @@
  *
  *   GET  ?jahr=2026                  -> Daten und Folien
  *   POST { jahr, eingaben: {...} }   -> Kubis Truck-Zahlen speichern, Antwort wie GET
- *   POST { jahr, sumup: 'weiter' }   -> eine Etappe SumUp-Abgleich (höchstens ~6 s)
+ *   POST { jahr, sumup: 'weiter' }   -> eine Etappe SumUp-Abgleich (Budget 5,5 s, nie über 9 s)
  *                                       -> { ok, jahr, sumup }
  *
  *   -> { ok, jahr, stand,
