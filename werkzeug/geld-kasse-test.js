@@ -33,6 +33,11 @@
  *   17   F9 Erstattung im Dashboard (transactions[])
  *   18   F7/F9 im Abgleich
  *   19   F1 Sperren ol:<ref> aufräumen
+ *   Gesamtprüfung:
+ *   20   Minor 1: erstattet nur, wenn eine Transaktion einen bekannten
+ *        Statuswert trägt
+ *   21   Minor 2: SumUp 404 beim Status-GET gilt als geschlossen;
+ *        Vorversuche älter als 48 h werden nicht mehr gefragt
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -904,6 +909,132 @@ const gutscheinKauf = (sup) => ({
       !da('o:' + refS) && da('ol:' + refS) && lauf.ok === true && lauf.errors === 0, JSON.stringify(lauf));
     lauf = body(await abgleich.handler({}));
     ok('[19] … nächster Lauf räumt die nun verwaiste Sperre ab', !da('ol:' + refS), JSON.stringify(lauf));
+  }
+
+  /* 20) Gesamtprüfung Minor 1: Erstattung nur mit bekanntem Statuswert ---- */
+  console.log('\n[20] Erstattung nur, wenn eine Transaktion einen bekannten Status trägt (Gesamtprüfung Minor 1)');
+  {
+    const erst = async (tx) => {
+      SUMUP.set('ck-tx20', { status: 'PAID', ref: 'GNC-1765999100000', transactions: tx });
+      return lib.sumupCheckout('ck-tx20', { apiKey: API });
+    };
+    let s = await erst([{ id: 't1' }]);
+    ok('[20] Transaktion ohne status und simple_status → nicht erstattet', s && s.status === 'PAID' && s.erstattet === false, JSON.stringify(s));
+    s = await erst([{ id: 't1', status: null, simple_status: '' }, 'kaputt', null]);
+    ok('[20] leere Felder, kaputte Einträge → nicht erstattet', s && s.erstattet === false, JSON.stringify(s));
+    s = await erst([{ id: 't1', status: 'PENDING' }]);
+    ok('[20] nur unbekannter Wert (PENDING) → nicht erstattet', s && s.erstattet === false, JSON.stringify(s));
+    s = await erst([{ id: 't1', status: 'cancelled' }]);
+    ok('[20] CANCELLED (klein) ohne erfolgreiche → erstattet wie bisher', s && s.erstattet === true, JSON.stringify(s));
+    s = await erst([{ id: 't1', simple_status: 'Failed' }]);
+    ok('[20] FAILED (gemischt) ohne erfolgreiche → erstattet wie bisher', s && s.erstattet === true, JSON.stringify(s));
+    s = await erst([{ id: 't1' }, { id: 't2', simple_status: 'REFUNDED' }]);
+    ok('[20] REFUNDED neben einer Transaktion ohne Felder → erstattet', s && s.erstattet === true, JSON.stringify(s));
+
+    // Ablösung: PAID mit Transaktionen ohne Statusfelder ist bezahlt, nicht erstattet
+    const { ref, ck } = alteKasse('PAID');
+    SUMUP.get(ck).transactions = [{ id: 't20' }];
+    const vorher = rec(ref);
+    aufrufe.length = 0;
+    const r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[20] Ablösung: PAID, Transaktion ohne Status → 409 vorheriger_bezahlt, keine neue Kasse, Datensatz unverändert',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && zaehle('POST') === 0 && gleich(rec(ref), vorher),
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(rec(ref)));
+  }
+
+  /* 21) Gesamtprüfung Minor 2: 404 und Vorversuche älter als 48 h ---------- */
+  console.log('\n[21] SumUp kennt die alte Kasse nicht (404) oder der Vorversuch ist älter als 48 h (Gesamtprüfung Minor 2)');
+  {
+    // a) pending, SumUp antwortet 404
+    let { ref, ck } = alteKasse('PENDING');
+    SUMUP.delete(ck);
+    aufrufe.length = 0;
+    let r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[21] pending, Status-GET 404: neue Kasse (200), kein DELETE',
+      r.statusCode === 200 && zaehle('GET', ck) === 1 && zaehle('DELETE') === 0 && zaehle('POST') === 1, r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+    ok('[21] … alter Datensatz cancelled (superseded), payStatus NOT_FOUND',
+      rec(ref).status === 'cancelled' && rec(ref).cancelReason === 'superseded' && rec(ref).payStatus === 'NOT_FOUND', JSON.stringify(rec(ref)));
+
+    // cancelOnly mit 404: storniert
+    ({ ref, ck } = alteKasse('PENDING'));
+    SUMUP.delete(ck);
+    r = await kasse.handler(ev({ cancelOnly: true, supersedes: { reference: ref, checkoutId: ck } }));
+    ok('[21] cancelOnly, Status-GET 404: cancelled: true, unklar: false',
+      r.statusCode === 200 && body(r).cancelled === true && body(r).unklar === false && rec(ref).status === 'cancelled', r.body);
+
+    // b) cancelled ohne sumupDeaktiviert, SumUp 404: weiter wie EXPIRED, Datensatz bleibt
+    ({ ref, ck } = alteKasse('PENDING', { rec: { status: 'cancelled', cancelledAt: iso(Date.now() - 60000), cancelReason: 'superseded', sumupDeaktiviert: false } }));
+    SUMUP.delete(ck);
+    let vorher = rec(ref);
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[21] cancelled, Status-GET 404: neue Kasse, Datensatz unverändert',
+      r.statusCode === 200 && zaehle('POST') === 1 && gleich(rec(ref), vorher), r.statusCode + ' ' + r.body);
+
+    // c) Gutschein und Pass: 404 sperrt den Kauf nicht
+    ({ ref, ck } = alteKasse('PENDING', { praefix: 'GNC-GC-', rec: { kind: 'giftcard', gift: { amount: 30 }, order: undefined, status: 'abandoned', abandonedAt: iso(Date.now() - 60000) } }));
+    SUMUP.delete(ck);
+    aufrufe.length = 0;
+    r = await gutschein.handler(ev(gutscheinKauf({ reference: ref, checkoutId: ck })));
+    ok('[21] Gutschein abandoned, Status-GET 404: neue Kasse statt 503', r.statusCode === 200 && zaehle('POST') === 1, r.statusCode + ' ' + r.body);
+    ({ ref, ck } = alteKasse('PENDING', { praefix: 'GNC-BP-', rec: { kind: 'burgerpass', bp: { email: PASS_MAIL }, order: undefined } }));
+    SUMUP.delete(ck);
+    aufrufe.length = 0;
+    r = await pass.handler(ev({ action: 'kaufen', email: PASS_MAIL, token: PASS_TOKEN, supersedes: { reference: ref, checkoutId: ck } }));
+    ok('[21] Pass pending, Status-GET 404: neue Kasse statt 503', r.statusCode === 200 && zaehle('POST') === 1 && rec(ref).status === 'cancelled', r.statusCode + ' ' + r.body);
+
+    // DELETE scheitert, erneute Abfrage 404: geschlossen
+    ({ ref, ck } = alteKasse('PENDING'));
+    SUMUP.get(ck).deleteFehler = true;
+    beimAbfragen = null;
+    const ckZweit = ck;
+    let geloescht = false;
+    const altFetch = global.fetch;
+    global.fetch = async (url, opts = {}) => {
+      const res = await altFetch(url, opts);
+      if (!geloescht && String(opts.method || 'GET').toUpperCase() === 'DELETE' && String(url).endsWith('/' + ckZweit)) { geloescht = true; SUMUP.delete(ckZweit); }
+      return res;
+    };
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    global.fetch = altFetch;
+    ok('[21] DELETE scheitert, erneute Abfrage 404: neue Kasse, Datensatz cancelled mit payStatus NOT_FOUND',
+      r.statusCode === 200 && zaehle('GET', ck) === 2 && rec(ref).status === 'cancelled' && rec(ref).payStatus === 'NOT_FOUND',
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(rec(ref)));
+
+    // SumUp antwortet 500: weiter unklar (kein Freifahrtschein)
+    ({ ref, ck } = alteKasse('PENDING'));
+    verzoegerung = null;
+    const altFetch2 = global.fetch;
+    global.fetch = async (url, opts = {}) => (String(url).endsWith('/checkouts/' + ck) ? antwort(500, { message: 'kaputt' }) : altFetch2(url, opts));
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    global.fetch = altFetch2;
+    ok('[21] Status-GET 500: weiter 503 vorheriger_unklar, Datensatz pending', r.statusCode === 503 && rec(ref).status === 'pending', r.statusCode + ' ' + r.body);
+
+    // d) Vorversuch älter als 48 h: nicht mehr fragen
+    const alt49 = iso(Date.now() - 49 * STUNDE);
+    ({ ref, ck } = alteKasse('PAID', { rec: { createdAt: alt49 } }));
+    vorher = rec(ref);
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[21] pending, 49 h alt: kein GET, neue Kasse, Datensatz unverändert (räumt der Abgleich ab)',
+      r.statusCode === 200 && zaehle('GET', ck) === 0 && zaehle('POST') === 1 && gleich(rec(ref), vorher), r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+    ({ ref, ck } = alteKasse('PAID', { praefix: 'GNC-BP-', rec: { kind: 'burgerpass', bp: { email: PASS_MAIL }, order: undefined, createdAt: iso(Date.now() - 5 * 24 * STUNDE), status: 'cancelled', cancelledAt: iso(Date.now() - 4 * 24 * STUNDE), sumupDeaktiviert: false } }));
+    aufrufe.length = 0;
+    r = await pass.handler(ev({ action: 'kaufen', email: PASS_MAIL, token: PASS_TOKEN, supersedes: { reference: ref, checkoutId: ck } }));
+    ok('[21] Pass cancelled, 5 Tage alt: kein GET, neue Kasse', r.statusCode === 200 && zaehle('GET', ck) === 0 && zaehle('POST') === 1, r.statusCode + ' ' + r.body);
+
+    // e) 47 h: wird noch gefragt
+    ({ ref, ck } = alteKasse('PAID', { rec: { createdAt: iso(Date.now() - 47 * STUNDE) } }));
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[21] pending, 47 h alt: SumUp gefragt, PAID → 409, keine neue Kasse',
+      r.statusCode === 409 && zaehle('GET', ck) === 1 && zaehle('POST') === 0, r.statusCode + ' ' + r.body);
+    // ohne oder mit kaputtem createdAt: im Zweifel fragen
+    ({ ref, ck } = alteKasse('PAID', { rec: { createdAt: 'kaputt' } }));
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[21] createdAt kaputt: SumUp gefragt (im Zweifel nicht ablösen), PAID → 409', r.statusCode === 409 && zaehle('GET', ck) === 1, r.statusCode + ' ' + r.body);
   }
 
   console.log(`\n${n - fehler} von ${n} grün`);

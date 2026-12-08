@@ -15,6 +15,10 @@
  *     nicht sicher deaktiviert         kann noch bezahlbar oder bezahlt sein
  *   sonst (refunded, deaktiviert,    → nichts
  *     endgültig geklärt)
+ *   älter als 48 h (createdAt)       → nichts, ohne SumUp zu fragen
+ *                                      (Gesamtprüfung Minor 2: den Datensatz
+ *                                      klärt orders-reconcile.js; sonst
+ *                                      sperrte ein Altversuch den Kauf)
  *
  * SumUp fragen:
  *   PAID              → bezahlt, nichts ablösen, der Aufrufer legt keine
@@ -24,7 +28,10 @@
  *                       Scheitert das DELETE, noch einmal fragen: PAID →
  *                       bezahlt, FAILED/EXPIRED → stornieren, sonst unklar.
  *   EXPIRED           → stornieren
- *   keine Antwort     → nichts ändern, Stand unklar
+ *   404 (unbekannt)   → wie EXPIRED (Gesamtprüfung Minor 2): SumUp kennt die
+ *                       Kasse nicht mehr, sie ist nicht bezahlbar
+ *   keine Antwort     → nichts ändern, Stand unklar (auch 5xx und andere
+ *                       Nicht-2xx außer 404)
  *
  * Hat SumUp bestätigt, dass die alte Kasse nicht mehr bezahlbar ist, und
  * scheitert danach nur das Speichern, geht die Zahlung trotzdem weiter
@@ -41,6 +48,9 @@
 
 const SUMUP_API_BASE = 'https://api.sumup.com/v0.1';
 const FRIST_MS = 4000;   // Vorgabe für einzelne Abfragen ohne Budget (orders-reconcile.js)
+// Vorversuche, die älter sind, fragt die Ablösung nicht mehr nach (Minor 2).
+// orders-reconcile.js gibt offene Vorgänge nach derselben Zeit auf.
+const VORVERSUCH_MAX_MS = 48 * 3600000;
 
 /* Zeitbudget. Nur Tests verkleinern diese Werte (werkzeug/geld-kasse-test.js). */
 const ZEIT = {
@@ -86,21 +96,29 @@ async function sumupAbruf(pfad, { apiKey, methode = 'GET', fristMs = FRIST_MS })
    Transaktion mit status oder simple_status REFUNDED, oder es gibt
    Transaktionen, aber keine erfolgreiche. PAID_OUT (ausgezahlt) zählt als
    erfolgreich, damit eine echte Zahlung nie als erstattet gilt.
+   Die Rückfallregel „keine erfolgreiche“ gilt nur, wenn mindestens eine
+   Transaktion einen bekannten Statuswert trägt (Gesamtprüfung Minor 1).
+   Fehlen die Felder ganz oder stehen dort nur unbekannte Werte, ist das kein
+   Beleg für eine Erstattung: dann zählt PAID.
    Feldnamen und Werte sind aus der SumUp-Doku abgeleitet und in der Sandbox
    zu bestätigen. */
 const ERFOLGREICH = new Set(['SUCCESSFUL', 'PAID', 'PAID_OUT']);
+const BEKANNT = new Set(['REFUNDED', 'CANCELLED', 'FAILED', ...ERFOLGREICH]);
 function erstattetAus(transaktionen) {
   if (!Array.isArray(transaktionen) || !transaktionen.length) return false;
   const werte = (t) => (t && typeof t === 'object' ? [t.status, t.simple_status] : []).map((w) => String(w || '').toUpperCase());
   if (transaktionen.some((t) => werte(t).includes('REFUNDED'))) return true;
+  if (!transaktionen.some((t) => werte(t).some((w) => BEKANNT.has(w)))) return false;
   return !transaktionen.some((t) => werte(t).some((w) => ERFOLGREICH.has(w)));
 }
 
 // Fragt SumUp nach einem Checkout. Liefert { status, referenz, erstattet } oder null (Netz, Zeitlimit, kein 2xx).
+// 404: status 'NOT_FOUND' (SumUp kennt die Kasse nicht, Gesamtprüfung Minor 2).
 async function sumupCheckout(checkoutId, { apiKey, fristMs = FRIST_MS } = {}) {
   if (!apiKey || !checkoutId) return null;
   try {
     const r = await sumupAbruf('/checkouts/' + encodeURIComponent(checkoutId), { apiKey, fristMs });
+    if (r.status === 404) return { status: 'NOT_FOUND', referenz: '', erstattet: false };
     if (!r.ok || !r.daten || !r.daten.status) return null;
     return {
       status: String(r.daten.status).toUpperCase(),
@@ -159,7 +177,7 @@ function bezahltAuswerten(co, reference) {
 
 /* Klärt bei SumUp, ob die alte Kasse noch bezahlbar ist, und deaktiviert sie,
    falls nötig. Liefert { art: 'bezahlt' | 'unklar' | 'geschlossen', felder,
-   abgelaufen } (abgelaufen: SumUp meldete gleich EXPIRED, nichts getan). */
+   abgelaufen } (abgelaufen: SumUp meldete gleich EXPIRED oder 404, nichts getan). */
 async function sumupKlaeren(checkoutId, reference, { apiKey, zeit, rest }) {
   const frist = (max) => Math.min(max, rest());
   if (frist(zeit.getMs) <= 0) return { art: 'unklar' };
@@ -167,6 +185,8 @@ async function sumupKlaeren(checkoutId, reference, { apiKey, zeit, rest }) {
   if (!co) return { art: 'unklar' };
   if (co.status === 'PAID') return bezahltAuswerten(co, reference);
   if (co.status === 'EXPIRED') return { art: 'geschlossen', felder: { payStatus: 'EXPIRED' }, abgelaufen: true };
+  // SumUp kennt die Kasse nicht (mehr): nicht bezahlbar, wie EXPIRED
+  if (co.status === 'NOT_FOUND') return { art: 'geschlossen', felder: { payStatus: 'NOT_FOUND' }, abgelaufen: true };
   if (co.status !== 'PENDING' && co.status !== 'FAILED') {
     console.error('Kasse ablösen: unbekannter SumUp-Status', reference, co.status);
     return { art: 'unklar' };
@@ -188,7 +208,7 @@ async function sumupKlaeren(checkoutId, reference, { apiKey, zeit, rest }) {
   const nach = await sumupCheckout(checkoutId, { apiKey, fristMs: frist(zeit.getMs) });
   if (!nach) return { art: 'unklar' };
   if (nach.status === 'PAID') return bezahltAuswerten(nach, reference);
-  if (nach.status === 'FAILED' || nach.status === 'EXPIRED') {
+  if (nach.status === 'FAILED' || nach.status === 'EXPIRED' || nach.status === 'NOT_FOUND') {
     return { art: 'geschlossen', felder: { payStatus: nach.status, sumupDeaktiviert: false } };
   }
   // PENDING: die alte Kasse ist womöglich noch bezahlbar, keine zweite anlegen
@@ -206,7 +226,7 @@ async function sumupKlaeren(checkoutId, reference, { apiKey, zeit, rest }) {
 //   { ergebnis: 'unklar' }             SumUp nicht erreichbar, Stand offen, Zeitbudget aufgebraucht oder
 //                                      Datensatz nicht lesbar bzw. inzwischen geändert; Datensatz bleibt
 //   { ergebnis: 'nichts' }             nichts abzulösen (falsche ID, ungültige Referenz, refunded, bei SumUp
-//                                      schon deaktiviert oder abgelaufen)
+//                                      schon deaktiviert, abgelaufen oder unbekannt, älter als 48 h)
 async function kasseAbloesen(store, sup, optionen = {}) {
   const { apiKey, muster, grund } = optionen;
   const zeit = {
@@ -241,6 +261,10 @@ async function kasseAbloesen(store, sup, optionen = {}) {
   const nachfragen = (alt.status === 'cancelled' || alt.status === 'abandoned')
     && alt.sumupDeaktiviert !== true && alt.endgueltig !== true;
   if (!offen && !nachfragen) return { ergebnis: 'nichts' };
+  // Vorversuch älter als 48 h: nicht mehr bei SumUp fragen, als geschlossen
+  // werten (Minor 2). Ohne lesbares createdAt im Zweifel fragen.
+  const alterMs = Date.now() - new Date(alt.createdAt).getTime();
+  if (Number.isFinite(alterMs) && alterMs > VORVERSUCH_MAX_MS) return { ergebnis: 'nichts' };
 
   const lage = await sumupKlaeren(sup.checkoutId, reference, { apiKey, zeit, rest });
   if (lage.art === 'bezahlt') return { ergebnis: 'bezahlt', reference };
@@ -265,4 +289,4 @@ async function kasseAbloesen(store, sup, optionen = {}) {
   return { ergebnis: 'storniert' };
 }
 
-module.exports = { kasseAbloesen, sumupCheckout, sumupDeaktivieren, datensatzAendern, anlegeFrist, abrufMitFrist, ZEIT };
+module.exports = { kasseAbloesen, sumupCheckout, sumupDeaktivieren, datensatzAendern, anlegeFrist, abrufMitFrist, ZEIT, VORVERSUCH_MAX_MS };
