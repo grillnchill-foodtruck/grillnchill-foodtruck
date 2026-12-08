@@ -7,8 +7,11 @@
    Daten: netlify/functions/burger-wrapped.js (nur admin und superadmin).
    Die Folien samt Texten kommen fertig vom Server; hier wird nur
    gezeichnet. Der SumUp-Abgleich läuft in Etappen: „Mit SumUp
-   abgleichen“ ruft POST { sumup: 'weiter' } so lange, bis der Stand
-   nicht mehr „laeuft“; danach werden die Folien neu geladen.
+   abgleichen“ ruft POST { sumup: 'weiter' } so lange, bis weder das
+   Zählen noch der Artikel-Durchgang (sumup.artikel) „laeuft“; danach
+   werden die Folien neu geladen. pause: true (SumUp bremst) wartet 15 s,
+   höchstens fünfmal hintereinander; nicht_erreichbar wird bis zu dreimal
+   nach 5 s neu versucht.
    Jede Folie entsteht mit EINER Funktion (zeichne) auf einem
    Canvas, für jedes Format. Story-Ansicht, Vorschau-Raster, große
    Vorschau, Teilen und PNG-Download zeigen genau diese Bilder.
@@ -155,7 +158,13 @@
      SUMUP-ABGLEICH: Zeile in der Karte, Etappen bis fertig
      ------------------------------------------------------------------ */
   var MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
-  var SU = { aktiv: false, auto: false, hinweis: null, gleich: 0, letzt: null, nachladen: false };
+  var SU = { aktiv: false, auto: false, hinweis: null, gleich: 0, letzt: null, nachladen: false, pausen: 0, nochmal: 0, warten: null };
+  var SU_PAUSE_MS = 15000;     // pause: true (SumUp antwortet 429): so lange warten
+  var SU_PAUSEN_MAX = 5;       // höchstens so viele Pausen hintereinander, dann anhalten
+  var SU_NOCHMAL_MS = 5000;    // fehler nicht_erreichbar: Abstand bis zum nächsten Versuch
+  var SU_NOCHMAL_MAX = 3;      // höchstens so viele Versuche hintereinander
+  var SU_BREMST = 'SumUp bremst gerade. Später noch mal.';
+  var MIN_SUMUP = 100;         // wie MIN_SUMUP in lib/burger-wrapped.js: ab so vielen Burgern gelten die SumUp-Artikel
   var SU_TEXT = {
     nicht_erlaubt: 'SumUp erlaubt das Lesen der Zahlungen mit dem hinterlegten Schlüssel nicht.',
     nicht_erreichbar: 'SumUp gerade nicht erreichbar. Später noch mal.',
@@ -185,16 +194,30 @@
     try { return new Date(t).toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' }); } catch (e) { return ''; }
   }
 
+  /* Burger und Pommes: ein leeres Feld nimmt die Zahl aus SumUp, sobald die
+     Artikel fertig sind (Folien in lib/burger-wrapped.js, ab MIN_SUMUP Burgern) */
+  function platzhalter(s) {
+    var a = s && s.artikel;
+    var gilt = !!(a && a.fertig === true && a.burger >= MIN_SUMUP);
+    var pommes = gilt && a.pommes > 0;
+    var b = $('wrF_burger'), p = $('wrF_pommes'), h = $('wrSumupHinweis');
+    if (b) b.placeholder = gilt ? 'aus SumUp: ' + zahlFmt(a.burger) : '';
+    if (p) p.placeholder = pommes ? 'aus SumUp: ' + zahlFmt(a.pommes) : '';
+    if (h) h.textContent = !gilt ? '' : (pommes ? 'Burger und Pommes leer lassen, dann gilt die Zahl aus SumUp.' : 'Burger leer lassen, dann gilt die Zahl aus SumUp.');
+  }
+
   function sumupZeile() {
     var box = $('wrSumup');
     if (!box) return;
     var s = D && D.sumup;
     box.hidden = !s;
+    platzhalter(s);
     if (!s) return;
-    var t, fehler = false, probe = '';
+    var t, fehler = false, probe = '', artikel = '', unbekannt = '';
+    var a = s.artikel || null;
     var eingelesen = s.anzahl ? zahlFmt(s.anzahl) + ' Zahlungen eingelesen' + (s.bis ? ', bis ' + tagMonat(s.bis) : '') : 'SumUp wird gelesen';
     if (SU.hinweis) { t = SU.hinweis; fehler = true; }
-    else if (SU.aktiv) t = eingelesen;
+    else if (SU.aktiv && s.zustand !== 'fertig') t = eingelesen + (SU.warten === 'nochmal' ? '. SumUp antwortet gerade nicht, gleich neuer Versuch.' : '');
     else if (s.zustand === 'fehler') { t = SU_TEXT[s.fehler] || SU_TEXT.nicht_erreichbar; fehler = true; }
     else if (s.zustand === 'laeuft') t = eingelesen + '. Noch nicht fertig.';
     else if (s.zustand === 'fertig') {
@@ -207,27 +230,42 @@
           : 'nein');
       }
     } else t = 'Noch nicht mit SumUp abgeglichen.';
+    // Artikel-Durchgang (Teil E): Fortschritt, dann Burger und Pommes; die Probe hat sich damit erledigt
+    if (a && a.zustand === 'fertig') {
+      artikel = 'Aus SumUp: ' + zahlFmt(a.burger) + ' Burger, ' + zahlFmt(a.pommes) + ' Pommes';
+      probe = '';
+    } else if (a && a.zustand === 'laeuft') {
+      artikel = 'Artikel: ' + zahlFmt(a.zahlungen) + ' von ' + zahlFmt(a.truck) + ' Zahlungen geprüft'
+        + (SU.warten === 'pause' ? '. SumUp bremst, gleich geht es weiter.' : '');
+    }
+    if (a && a.unbekannt && a.unbekannt.length) unbekannt = 'Nicht zugeordnet: ' + a.unbekannt.join(', ');
     $('wrSumupStand').textContent = t;
     $('wrSumupStand').classList.toggle('wr-fehler', fehler);
     $('wrSumupProbe').textContent = probe;
+    if ($('wrSumupArtikel')) $('wrSumupArtikel').textContent = artikel;
+    if ($('wrSumupUnbekannt')) $('wrSumupUnbekannt').textContent = unbekannt;
     if (SU.aktiv) box.setAttribute('aria-busy', 'true'); else box.removeAttribute('aria-busy');
     busy($('wrSumupBtn'), SU.aktiv);
   }
 
-  /* Eine Etappe nach der anderen, bis der Stand nicht mehr „laeuft“.
-     Schließen oder Abmelden bricht harmlos ab, der Stand bleibt. */
+  /* Eine Etappe nach der anderen, solange Zählen oder Artikel-Durchgang
+     „laeuft“. Schließen oder Abmelden bricht harmlos ab, der Stand bleibt. */
   function sumupLos() {
     if (SU.aktiv || !D || !D.sumup || !admin()) return;
     var meine = seq, jahr = D.jahr;
-    SU.aktiv = true; SU.hinweis = null; SU.gleich = 0; SU.letzt = null;
+    SU.aktiv = true; SU.hinweis = null; SU.gleich = 0; SU.letzt = null; SU.pausen = 0; SU.nochmal = 0; SU.warten = null;
     sumupZeile();
     ansage('SumUp-Abgleich gestartet.');
+    var spaeter = function (ms) {
+      setTimeout(function () { if (meine === seq && SU.aktiv) schritt(); }, ms);
+    };
     var ende = function (hinweis) {
-      SU.aktiv = false; SU.hinweis = hinweis || null; sumupZeile();
+      SU.aktiv = false; SU.warten = null; SU.hinweis = hinweis || null; sumupZeile();
       var s = D && D.sumup;
       ansage(hinweis || (s && s.zustand === 'fehler' ? (SU_TEXT[s.fehler] || SU_TEXT.nicht_erreichbar) : 'SumUp-Abgleich beendet.'));
     };
     var schritt = function () {
+      SU.warten = null;
       fetch(API, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-gnc-sitzung': sitzung() },
@@ -239,19 +277,41 @@
           if (meine !== seq) return;
           if (!res.ok || !d || !d.ok || !d.sumup) { ende(SU_HTTP[res.status] || SU_SONST); return; }
           SU.hinweis = null;   // erfolgreiche Etappe: alter Hinweis weg
-          if (D && D.jahr === jahr) D.sumup = d.sumup;
-          if (d.sumup.zustand !== 'laeuft') {
-            ende();
-            if (d.sumup.zustand === 'fertig') { if (S.offen) SU.nachladen = true; else laden(true); }
+          var su = d.sumup, a = su.artikel || null;
+          if (D && D.jahr === jahr) D.sumup = su;
+          // SumUp nicht erreichbar (beim Zählen gespeichert): bis zu dreimal nach 5 s neu versuchen
+          var weg = su.zustand === 'fehler' && su.fehler === 'nicht_erreichbar';
+          if (weg && SU.nochmal < SU_NOCHMAL_MAX) {
+            SU.nochmal++;
+            SU.warten = 'nochmal';
+            sumupZeile();
+            spaeter(SU_NOCHMAL_MS);
             return;
           }
-          // Kommt dreimal nichts dazu, lieber anhalten als endlos fragen
-          var marke = d.sumup.anzahl + '|' + d.sumup.bis;
+          if (!weg) SU.nochmal = 0;   // ein erfolgreicher Schritt setzt den Zähler zurück
+          // SumUp bremst (429 im Artikel-Durchgang, Stand davor gespeichert): 15 s warten
+          if (su.pause === true) {
+            if (SU.pausen >= SU_PAUSEN_MAX) { ende(SU_BREMST); return; }
+            SU.pausen++;
+            SU.warten = 'pause';
+            sumupZeile();
+            spaeter(SU_PAUSE_MS);
+            return;
+          }
+          SU.pausen = 0;
+          var nochOffen = su.zustand === 'laeuft' || (su.zustand === 'fertig' && a && a.zustand === 'laeuft');
+          if (!nochOffen) {
+            ende();
+            if (su.zustand === 'fertig') { if (S.offen) SU.nachladen = true; else laden(true); }
+            return;
+          }
+          // Kommt dreimal nichts dazu (auch bei den Artikeln), lieber anhalten als endlos fragen
+          var marke = su.anzahl + '|' + su.bis + '|' + (a ? a.zahlungen : '');
           SU.gleich = marke === SU.letzt ? SU.gleich + 1 : 0;
           SU.letzt = marke;
           if (SU.gleich >= 3) { ende(SU_TEXT.nicht_erreichbar); return; }
           sumupZeile();
-          setTimeout(function () { if (meine === seq && SU.aktiv) schritt(); }, 250);
+          spaeter(250);
         });
       }).catch(function () {
         if (meine === seq) ende('Keine Verbindung. Der Stand bleibt, bitte später noch mal.');
@@ -1360,8 +1420,9 @@
     X.dateien = {};
     RES.bild = {};
     formGeaendert = false;
-    SU.aktiv = false; SU.auto = false; SU.hinweis = null; SU.nachladen = false;
+    SU.aktiv = false; SU.auto = false; SU.hinweis = null; SU.nachladen = false; SU.pausen = 0; SU.nochmal = 0; SU.warten = null;
     busy($('wrSumupBtn'), false);
+    platzhalter(null);
     if ($('wrSumup')) $('wrSumup').hidden = true;
     karte(false);
     if ($('wrTitel')) $('wrTitel').textContent = 'Burger Wrapped';

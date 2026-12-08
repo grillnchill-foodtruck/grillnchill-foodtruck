@@ -914,6 +914,8 @@
   .wr-feldfehler{color:var(--red);font-size:.78rem;font-weight:700;line-height:1.4;margin:.3rem 0 0}
   .wr-feldfehler:empty{display:none}
   .wr-form .hint{margin:.2rem 0 .3rem}
+  .wr-form .wr-sumup-hinweis{margin:0 0 .75rem}
+  .wr-sumup-hinweis:empty{display:none}
   .wr-stand{font-size:.74rem;color:var(--faint);margin:0 0 .9rem}
   .wr-stand:empty{display:none}
 
@@ -1682,15 +1684,18 @@
         <div class="wr-sumup" id="wrSumup" hidden>
           <div class="wr-sumup-text">
             <p id="wrSumupStand"></p>
+            <p class="wr-sumup-probe" id="wrSumupArtikel"></p>
             <p class="wr-sumup-probe" id="wrSumupProbe"></p>
+            <p class="wr-sumup-probe" id="wrSumupUnbekannt"></p>
             <p class="sr-only" id="wrSumupAnsage" aria-live="polite"></p>
           </div>
           <button type="button" class="btn-ghost" id="wrSumupBtn">Mit SumUp abgleichen</button>
         </div>
         <form class="wr-form" id="wrForm" hidden novalidate>
+          <p class="hint wr-sumup-hinweis" id="wrSumupHinweis"></p>
           <div class="wr-felder">
-          <div class="field"><label for="wrF_burger">Burger gesamt</label><input type="text" id="wrF_burger" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_burger_fehler"><p class="wr-feldfehler" id="wrF_burger_fehler" aria-live="polite"></p></div>
-          <div class="field"><label for="wrF_pommes">Portionen Pommes</label><input type="text" id="wrF_pommes" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_pommes_fehler"><p class="wr-feldfehler" id="wrF_pommes_fehler" aria-live="polite"></p></div>
+          <div class="field"><label for="wrF_burger">Burger gesamt</label><input type="text" id="wrF_burger" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_burger_fehler wrSumupHinweis"><p class="wr-feldfehler" id="wrF_burger_fehler" aria-live="polite"></p></div>
+          <div class="field"><label for="wrF_pommes">Portionen Pommes</label><input type="text" id="wrF_pommes" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_pommes_fehler wrSumupHinweis"><p class="wr-feldfehler" id="wrF_pommes_fehler" aria-live="polite"></p></div>
           <div class="field"><label for="wrF_tage">Tage auf der Straße</label><input type="text" id="wrF_tage" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_tage_fehler"><p class="wr-feldfehler" id="wrF_tage_fehler" aria-live="polite"></p></div>
           <div class="field"><label for="wrF_events">Events und Caterings</label><input type="text" id="wrF_events" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_events_fehler"><p class="wr-feldfehler" id="wrF_events_fehler" aria-live="polite"></p></div>
           <div class="field"><label for="wrF_km">Gefahrene Kilometer</label><input type="text" id="wrF_km" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_km_fehler"><p class="wr-feldfehler" id="wrF_km_fehler" aria-live="polite"></p></div>
