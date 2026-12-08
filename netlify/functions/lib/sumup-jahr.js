@@ -82,7 +82,8 @@
  * Bringt das Zählen neue Zahlungen, setzt es produkte.offen in seinem
  * eigenen Speichern: Die Artikel gelten dann als „laeuft“, auch wenn in der
  * Etappe keine Zeit mehr für sie bleibt.
- * 429 von SumUp beendet die Etappe mit pause: true (nur in der Rückgabe).
+ * 429 von SumUp beendet die Etappe mit pause: true (nur in der Rückgabe),
+ * beim Zählen wie im Artikel-Durchgang; gespeichert bleibt der Stand davor.
  *
  * GRENZEN (o.grenzen überschreibt einzelne Werte, nur für Tests)
  * -------
@@ -481,6 +482,12 @@ async function weiter(o) {
     if (res.status === 401 || res.status === 403) {
       console.error('sumup-jahr: SumUp verweigert das Lesen (' + res.status + ')');
       return fehler('nicht_erlaubt');
+    }
+    if (res.status === 429) {
+      // wie im Artikel-Durchgang: Pause, kein gespeicherter Fehler; der Stand der
+      // Seiten davor ist schon gespeichert
+      console.error('sumup-jahr: SumUp bremst (429)');
+      return { zustand: z, pause: true };
     }
     if (!res.ok) {
       console.error('sumup-jahr: SumUp antwortet ' + res.status);

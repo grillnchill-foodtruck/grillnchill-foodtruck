@@ -220,7 +220,8 @@
     var a = s.artikel || null;
     var eingelesen = s.anzahl ? zahlFmt(s.anzahl) + ' Zahlungen eingelesen' + (s.bis ? ', bis ' + tagMonat(s.bis) : '') : 'SumUp wird gelesen';
     if (SU.hinweis) { t = SU.hinweis; fehler = true; }
-    else if (SU.aktiv && s.zustand !== 'fertig') t = eingelesen + (SU.warten === 'nochmal' ? '. SumUp antwortet gerade nicht, gleich neuer Versuch.' : '');
+    else if (SU.aktiv && s.zustand !== 'fertig') t = eingelesen + (SU.warten === 'nochmal' ? '. SumUp antwortet gerade nicht, gleich neuer Versuch.'
+      : SU.warten === 'pause' ? '. SumUp bremst, gleich geht es weiter.' : '');
     else if (s.zustand === 'fehler') { t = SU_TEXT[s.fehler] || SU_TEXT.nicht_erreichbar; fehler = true; }
     else if (s.zustand === 'laeuft') t = eingelesen + '. Noch nicht fertig.';
     else if (s.zustand === 'fertig') {

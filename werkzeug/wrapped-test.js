@@ -672,12 +672,25 @@ function bestellung(datum, o) {
   ok('etag: Fortsetzung gleichzeitig zählt einfach', zaehlwerte(JSON.parse(st.roh(KEY))) === REFERENZ);
 
   // Fehler
-  for (const [status, code] of [[401, 'nicht_erlaubt'], [403, 'nicht_erlaubt'], [500, 'nicht_erreichbar'], [429, 'nicht_erreichbar']]) {
+  for (const [status, code] of [[401, 'nicht_erlaubt'], [403, 'nicht_erlaubt'], [500, 'nicht_erreichbar']]) {
     st = speicher();
     erg = await lauf(st, sumupAttrappe(A, { status }));
     ok('SumUp ' + status + ' -> fehler ' + code + ', gespeichert, nichts gezählt', erg.zustand.fehler === code && sj.zustandVon(erg.zustand) === 'fehler' && sj.fuerAntwort(erg.zustand).fehler === code
       && JSON.parse(st.roh(KEY)).fehler === code && JSON.stringify(erg.zustand.anzahl) === '{"POS":0,"CASH":0,"ECOM":0,"sonst":0}');
   }
+  // Dritte Nachbesserung: 429 beim Zählen ist eine Pause wie im Artikel-Durchgang, kein gespeicherter Fehler
+  st = speicher();
+  erg = await lauf(st, sumupAttrappe(A, { status: 429 }));
+  ok('Zählen: SumUp 429 auf der ersten Seite -> pause, kein gespeicherter Fehler, nichts gezählt', erg.pause === true && erg.zustand.fehler === null
+    && (st.roh(KEY) == null || JSON.parse(st.roh(KEY)).fehler === null) && JSON.stringify(erg.zustand.anzahl) === '{"POS":0,"CASH":0,"ECOM":0,"sonst":0}'
+    && sj.fuerAntwort(erg.zustand, { pause: true }).pause === true && sj.fuerAntwort(erg.zustand).fehler === null, JSON.stringify([erg.pause, erg.zustand.fehler, st.roh(KEY) && JSON.parse(st.roh(KEY)).fehler]));
+  st = speicher();
+  erg = await lauf(st, sumupAttrappe(A, { liste: async (nr) => (nr === 2 ? antwortVon(429, {}) : null) }));
+  const nach429 = JSON.parse(st.roh(KEY) || 'null');
+  ok('Zählen: SumUp 429 auf der zweiten Seite -> pause, Stand nach der ersten Seite gespeichert, pause nicht im Speicher', erg.pause === true && erg.zustand.fehler === null
+    && nach429 && nach429.fehler === null && nach429.anzahl.POS + nach429.anzahl.CASH + nach429.anzahl.ECOM > 0 && !/pause/.test(st.roh(KEY)), JSON.stringify([erg.pause, erg.zustand.fehler, nach429 && nach429.anzahl]));
+  for (let i = 0; i < 10 && sj.zustandVon((erg = await lauf(st, sumupAttrappe(A))).zustand) === 'laeuft'; i++);
+  ok('Zählen: nach der Pause gleiche Zählung wie ohne', zaehlwerte(erg.zustand) === REFERENZ && erg.zustand.fehler === null);
   erg = await lauf(speicher(), sumupAttrappe(A, { wirft: true }));
   ok('SumUp nicht erreichbar (Netzfehler) -> nicht_erreichbar', erg.zustand.fehler === 'nicht_erreichbar');
   su = sumupAttrappe(A);
