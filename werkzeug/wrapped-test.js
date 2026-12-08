@@ -1297,6 +1297,17 @@ function bestellung(datum, o) {
     return [!ids(d99).split(',').includes('burger') && !ids(d99).split(',').includes('pommes') && n99.quelle === 'aus euren Online-Bestellungen' && f('beilage', bw.folien(d99)).quelle === 'aus euren Online-Bestellungen'
       && f('burger', bw.folien(d100)).gross === '100' && f('nummer1', bw.folien(d100)).quelle === 'aus meiner Kasse', ids(d99) + ' / ' + ids(d100)];
   });
+  await pruefe('Antwort: artikel.gilt genau dann, wenn die Folien die SumUp-Zahlen nehmen (fertig, ab 100 Burgern)', () => {
+    const mit = (namen, fertig) => sj.fuerAntwort({ v: 1, jahr: 2026, anzahl: { POS: 150, CASH: 0, ECOM: 0, sonst: 0 }, fertig: true,
+      produkte: Object.assign(sa.leerProdukte(), { fertig, zahlungen: 150, namen }) }, { sk: SK }).artikel;
+    const folieKasse = (namen, fertig) => f('burger', bw.folien(mitKasse((d) => { d.eingaben.burger = null; }, namen, fertig)));
+    const faelle = [[{ [NAME.classic]: 100 }, true], [{ [NAME.classic]: 99 }, true], [{ [NAME.classic]: 150 }, false]];
+    const g = faelle.map(([n, fe]) => mit(n, fe).gilt);
+    const fo = faelle.map(([n, fe]) => !!folieKasse(n, fe));
+    return [g.join() === 'true,false,false' && fo.join() === g.join() && sj.fuerAntwort(null).artikel.gilt === false
+      && typeof bw.kasseGilt === 'function' && bw.kasseGilt({ fertig: true, burger: 100 }) === true && bw.kasseGilt({ fertig: true, burger: 99 }) === false && bw.kasseGilt(null) === false,
+      JSON.stringify([g, fo])];
+  });
   await pruefe('SumUp-Artikel nicht fertig: alles wie bisher', () => {
     const a = bw.folien(mitKasse(null, JAHRESNAMEN, false));
     const b = bw.folien(mitSu());
@@ -1391,7 +1402,7 @@ function bestellung(datum, o) {
   await pruefe('Function: Etappe mit Artikeln -> artikel fertig, Burger, Pommes, nicht Zugeordnetes, ohne Codes', () => {
     const a = r.d.sumup && r.d.sumup.artikel;
     return [r.s === 200 && a && a.zustand === 'fertig' && a.zahlungen === truckD.length && a.truck === truckD.length && a.burger === truckD.length && a.pommes === truckD.length
-      && a.unbekannt.join() === 'Neuer Burger' && !/TC\d|tx-id|amRand|namen|haengt/.test(r.roh) && !('pause' in r.d.sumup), r.roh.slice(0, 400)];
+      && a.unbekannt.join() === 'Neuer Burger' && a.gilt === true && !/TC\d|tx-id|amRand|namen|haengt/.test(r.roh) && !('pause' in r.d.sumup), r.roh.slice(0, 400)];
   });
   ip++;
   r = await get(tokenAdmin, { jahr: '2026' });

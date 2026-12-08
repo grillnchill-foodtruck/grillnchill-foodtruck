@@ -272,6 +272,13 @@ function kassenArtikel(aus, sk) {
   return { fertig: aus.fertig === true, burger: s.burger, burgerTop: s.burgerTop, beilagen: s.beilagen, dipTop: s.dipTop, doppelt: s.doppelt };
 }
 
+/** Nehmen die Folien die Artikel aus SumUp? Durchgang fertig und mindestens
+    MIN_SUMUP Burger. Dieselbe Regel liefert lib/sumup-artikel.js dem
+    Admin-Tool als artikel.gilt (Platzhalter für Burger und Pommes). */
+function kasseGilt(k) {
+  return !!(k && k.fertig === true && (Number(k.burger) || 0) >= MIN_SUMUP);
+}
+
 /* ---------------- Folien ---------------- */
 
 /**
@@ -291,7 +298,7 @@ function folien(d) {
   const s0 = d && d.sumup;
   const su = s0 && s0.fertig === true && (Number(s0.gesamt) || 0) >= MIN_SUMUP ? s0 : null;
   const k0 = d && d.artikel;
-  const ka = k0 && k0.fertig === true && (Number(k0.burger) || 0) >= MIN_SUMUP ? k0 : null;   // Artikel aus SumUp
+  const ka = kasseGilt(k0) ? k0 : null;   // Artikel aus SumUp
   const out = [];
   const eingabe = (f) => {
     const n = Number(e[f]);
@@ -416,5 +423,5 @@ module.exports = {
   zahl, prozent, komma, tagMonat,
   standardJahr, erlaubteJahre, jahrAus,
   pruefeEingaben, eingabenFuerAntwort,
-  kennzahlen, kassenArtikel, folien,
+  kennzahlen, kassenArtikel, kasseGilt, folien,
 };

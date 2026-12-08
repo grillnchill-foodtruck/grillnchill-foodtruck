@@ -91,7 +91,12 @@
  * artikelParallel: Einzelabrufe je Welle im Artikel-Durchgang (6)
  * artikelNamenMax: höchstens so viele verschiedene Katalognamen in produkte
  * haengtMax: so oft darf dieselbe Zahlung als erste offene scheitern, dann
- *   zählt sie als fehlend
+ *   zählt sie als fehlend. Gekoppelt an die Browser-Schleife in
+ *   admin-wrapped.js (sumupLos): Die hält beim dritten Schritt ohne
+ *   Fortschritt an („dreimal nichts dazu“) und wartet nach einem Schritt ohne
+ *   Fortschritt 2 s. Ohne Fortschritt bleiben höchstens haengtMax - 1
+ *   Schritte, haengtMax darf also nicht über 3 steigen, sonst hält die
+ *   Schleife an, bevor die Zahlung als fehlend zählt.
  * ----------------------------------------------------------------------------
  */
 
@@ -113,7 +118,7 @@ const GRENZEN = {
   amRandMax: 500,
   artikelParallel: 6,  // Artikel-Durchgang: Einzelabrufe je Welle
   artikelNamenMax: 200,
-  haengtMax: 3,
+  haengtMax: 3,        // höchstens 3: gekoppelt an „dreimal nichts dazu“ in admin-wrapped.js
   speichernMs: 600,    // Artikel-Durchgang: Abrufe enden so früh vor etappeMs, dass Speichern und Lesen passen
 };
 const ARTEN = ['POS', 'CASH', 'ECOM'];

@@ -163,8 +163,9 @@
   var SU_PAUSEN_MAX = 5;       // höchstens so viele Pausen hintereinander, dann anhalten
   var SU_NOCHMAL_MS = 5000;    // fehler nicht_erreichbar: Abstand bis zum nächsten Versuch
   var SU_NOCHMAL_MAX = 3;      // höchstens so viele Versuche hintereinander
+  var SU_WEITER_MS = 250;      // nächster Schritt nach einem mit Fortschritt
+  var SU_STILL_MS = 2000;      // nächster Schritt nach einem ohne Fortschritt (kurze Aussetzer bei SumUp)
   var SU_BREMST = 'SumUp bremst gerade. Später noch mal.';
-  var MIN_SUMUP = 100;         // wie MIN_SUMUP in lib/burger-wrapped.js: ab so vielen Burgern gelten die SumUp-Artikel
   var SU_TEXT = {
     nicht_erlaubt: 'SumUp erlaubt das Lesen der Zahlungen mit dem hinterlegten Schlüssel nicht.',
     nicht_erreichbar: 'SumUp gerade nicht erreichbar. Später noch mal.',
@@ -195,10 +196,11 @@
   }
 
   /* Burger und Pommes: ein leeres Feld nimmt die Zahl aus SumUp, sobald die
-     Artikel fertig sind (Folien in lib/burger-wrapped.js, ab MIN_SUMUP Burgern) */
+     Folien sie nehmen. Das sagt der Server mit artikel.gilt (kasseGilt in
+     lib/burger-wrapped.js); hier wird nichts nachgerechnet. */
   function platzhalter(s) {
     var a = s && s.artikel;
-    var gilt = !!(a && a.fertig === true && a.burger >= MIN_SUMUP);
+    var gilt = !!(a && a.gilt === true);
     var pommes = gilt && a.pommes > 0;
     var b = $('wrF_burger'), p = $('wrF_pommes'), h = $('wrSumupHinweis');
     if (b) b.placeholder = gilt ? 'aus SumUp: ' + zahlFmt(a.burger) : '';
@@ -305,13 +307,20 @@
             if (su.zustand === 'fertig') { if (S.offen) SU.nachladen = true; else laden(true); }
             return;
           }
-          // Kommt dreimal nichts dazu (auch bei den Artikeln), lieber anhalten als endlos fragen
+          // Kommt dreimal nichts dazu (auch bei den Artikeln), lieber anhalten als endlos fragen.
+          // Gekoppelt an GRENZEN.haengtMax (3) in lib/sumup-jahr.js: Eine Zahlung, die immer
+          // scheitert, zählt dort in der dritten Etappe als fehlend; bis dahin gibt es höchstens
+          // zwei Schritte ohne Fortschritt, hier hält erst der dritte an. Steigt haengtMax über 3,
+          // hält diese Schleife an, bevor die Zahlung übersprungen wird.
+          // Nach einem Schritt ohne Fortschritt 2 s warten statt 250 ms: So zählt eine Zahlung
+          // nicht schon nach 1 bis 2 s Aussetzer bei SumUp als fehlend.
           var marke = su.anzahl + '|' + su.bis + '|' + (a ? a.zahlungen : '');
-          SU.gleich = marke === SU.letzt ? SU.gleich + 1 : 0;
+          var still = marke === SU.letzt;
+          SU.gleich = still ? SU.gleich + 1 : 0;
           SU.letzt = marke;
           if (SU.gleich >= 3) { ende(SU_TEXT.nicht_erreichbar); return; }
           sumupZeile();
-          spaeter(250);
+          spaeter(still ? SU_STILL_MS : SU_WEITER_MS);
         });
       }).catch(function () {
         if (meine === seq) ende('Keine Verbindung. Der Stand bleibt, bitte später noch mal.');

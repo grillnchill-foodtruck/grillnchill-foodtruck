@@ -98,6 +98,7 @@
  */
 
 const sj = require('./sumup-jahr');
+const bw = require('./burger-wrapped');
 
 let SK = null;
 try { SK = require('../../../speisekarte.js'); } catch (e) { SK = null; }
@@ -457,17 +458,21 @@ async function etappe(c) {
 const truckVon = (z) => { const a = z && z.anzahl; return a ? (a.POS || 0) + (a.CASH || 0) + (a.sonst || 0) : 0; };
 
 /** Für den Browser: Fortschritt, Ziel, Burger und Pommes, höchstens 10 nicht
-    zugeordnete Namen. Keine Codes, keine IDs. z: normalisierter Zustand */
+    zugeordnete Namen. gilt: die Folien nehmen die SumUp-Zahlen (dieselbe
+    Regel wie in lib/burger-wrapped.js, kasseGilt), das Admin-Tool zeigt dann
+    die Platzhalter. Keine Codes, keine IDs. z: normalisierter Zustand */
 function fuerAntwort(z, sk) {
   const p = z && z.produkte;
-  if (!p) return { zustand: 'nie', fertig: false, zahlungen: 0, truck: truckVon(z), burger: 0, pommes: 0, unbekannt: [] };
+  if (!p) return { zustand: 'nie', fertig: false, gilt: false, zahlungen: 0, truck: truckVon(z), burger: 0, pommes: 0, unbekannt: [] };
   const zu = zuordnen(p.namen, sk);
+  const burger = Object.keys(zu.burger).reduce((s, id) => s + zu.burger[id], 0);
   return {
     zustand: zustandVon(z),
     fertig: p.fertig,
+    gilt: bw.kasseGilt({ fertig: p.fertig, burger }),
     zahlungen: p.zahlungen,
     truck: truckVon(z),
-    burger: Object.keys(zu.burger).reduce((s, id) => s + zu.burger[id], 0),
+    burger,
     pommes: zu.pommes + zu.spommes,
     unbekannt: zu.unbekannt.slice(0, UNBEKANNT_MAX),
   };
