@@ -18,9 +18,9 @@
  * BURGER IM MENÜ
  * --------------
  * Eine Menü-Zeile im Warenkorb trägt den Burger als menuId. tageswerte.js
- * zählt sie deshalb unter haupt[<burger>] und unter artikel[<burger>] mit.
- * Für ältere, aus einer Sicherung nachgetragene Tage fehlt womöglich eines
- * der beiden Felder; je Tag zählt daher der größere der beiden Werte.
+ * zerlegt das Menü und zählt den Burger, die Beilage und den Dip je unter
+ * artikel[<id>] mit. Burger, Beilagen, Dips und das doppelte Patty kommen
+ * deshalb alle aus artikel; haupt (nur Hauptartikel je Zeile) bleibt außen vor.
  *
  * DOPPELTES PATTY
  * ---------------
@@ -100,11 +100,13 @@ function jahrAus(wunsch, heute) {
 /* ---------------- Kubis Zahlen ---------------- */
 
 /**
- * Eingaben prüfen. Unbekannte Felder fallen weg.
+ * Eingaben prüfen. Unbekannte Felder fallen weg, ein leeres Objekt leert alles.
  * @returns {{ok: true, eingaben: object} | {ok: false, feld: string, error: string}}
  */
 function pruefeEingaben(roh) {
-  const q = roh && typeof roh === 'object' && !Array.isArray(roh) ? roh : {};
+  // Kein einfaches Objekt: ablehnen statt alle Felder zu leeren
+  if (!roh || typeof roh !== 'object' || Array.isArray(roh)) return { ok: false, error: 'bad_eingaben' };
+  const q = roh;
   const e = {};
   for (const f of FELDER) {
     const v = q[f];
@@ -165,18 +167,16 @@ function kennzahlen(tage, sk) {
     bestellungen += o;
     liefer += Math.max(0, Number(t.delivery) || 0);
     if (/^\d{4}-\d{2}-\d{2}$/.test(t.date || '')) wtag[new Date(t.date + 'T12:00:00Z').getUTCDay()] += o;
-    const h = t.haupt && typeof t.haupt === 'object' ? t.haupt : {};
+    // Alles aus artikel: dort stecken auch Burger, Beilagen und Dips der Menüs
     const a = t.artikel && typeof t.artikel === 'object' ? t.artikel : {};
-    // Menü-Burger stehen in beiden Feldern; je Tag zählt der größere Wert
     for (const id of burgerIds) {
-      const n = Math.max(Number(h[id]) || 0, stk(a[id]));
+      const n = stk(a[id]);
       if (n > 0) burger[id] = (burger[id] || 0) + n;
     }
-    // Beilagen und Dips aus artikel: dort stecken auch die aus den Menüs
-    pommes += Math.max(stk(a.pommes), Number(h.pommes) || 0);
-    spommes += Math.max(stk(a.spommes), Number(h.spommes) || 0);
+    pommes += stk(a.pommes);
+    spommes += stk(a.spommes);
     for (const id of dipIds) {
-      const n = Math.max(stk(a[id]), Number(h[id]) || 0);
+      const n = stk(a[id]);
       if (n > 0) dips[id] = (dips[id] || 0) + n;
     }
     extra += stk(a[EXTRA_DOUBLE]);

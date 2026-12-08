@@ -23,12 +23,13 @@ const W = path.join(__dirname, '..');
 const F = path.join(W, 'netlify', 'functions');
 const daten = new Map();
 const lesen = [];
+const kaputt = new Set();   // Stores, deren list() scheitert
 const store = (name) => ({
   async get(k, o) { lesen.push(name + '|' + k); const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
   async setJSON(k, v) { daten.set(name + '|' + k, JSON.stringify(v)); },
   async set(k, v) { daten.set(name + '|' + k, String(v)); },
   async delete(k) { daten.delete(name + '|' + k); },
-  async list({ prefix } = {}) { return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).sort().map((k) => ({ key: k.slice(name.length + 1) })) }; },
+  async list({ prefix } = {}) { if (kaputt.has(name)) throw new Error('list kaputt'); return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).sort().map((k) => ({ key: k.slice(name.length + 1) })) }; },
 });
 const orig = Module._resolveFilename;
 Module._resolveFilename = function (r, ...a) { if (r === '@netlify/blobs') return '@netlify/blobs'; return orig.call(this, r, ...a); };
@@ -122,7 +123,8 @@ function bestellung(datum, o) {
   ok('Eingaben: < und > abgelehnt', bw.pruefeEingaben({ highlight: '<b>Fest</b>' }).error === 'bad_text' && bw.pruefeEingaben({ highlight: 'a > b' }).feld === 'highlight');
   ok('Eingaben: Steuerzeichen und Richtungszeichen entfernt', bw.pruefeEingaben({ highlight: 'Fest\u0007ival\u202Eneu' }).eingaben.highlight === 'Fest ivalneu');
   ok('Eingaben: Highlight kein Text -> abgelehnt, nur Leerzeichen -> leer', bw.pruefeEingaben({ highlight: 42 }).error === 'bad_text' && bw.pruefeEingaben({ highlight: '   ' }).eingaben.highlight === null);
-  ok('Eingaben ohne Objekt: alles leer', (() => { const r = bw.pruefeEingaben('quatsch'); return r.ok && bw.FELDER.every((f) => r.eingaben[f] === null) && r.eingaben.highlight === null; })());
+  ok('Eingaben ohne einfaches Objekt: abgelehnt (nichts wird geleert)', ['quatsch', undefined, null, [], 42, true].every((v) => { const r = bw.pruefeEingaben(v); return !r.ok && r.error === 'bad_eingaben'; }));
+  ok('Eingaben: leeres Objekt ist erlaubt (alle Felder leer)', (() => { const r = bw.pruefeEingaben({}); return r.ok && bw.FELDER.every((f) => r.eingaben[f] === null) && r.eingaben.highlight === null; })());
 
   /* ---- 4. Kennzahlen aus festen Tageswerten -------------------------------- */
   const tage = [
@@ -130,14 +132,14 @@ function bestellung(datum, o) {
     { date: '2026-10-16', orders: 3, delivery: 1, pickup: 2, revenue: 50,
       haupt: { classic: 2, kubis: 1, pommes: 1 },
       artikel: { classic: [2, 20], kubis: [1, 11], pommes: [3, 9], spommes: [1, 5], 'dip-mango': [2, 1], 'dip-mayo': [1, 0.5], 'extra-double': [1, 2.5] } },
-    // Montag aus der Sicherung: nur haupt, kein artikel
-    { date: '2026-10-19', orders: 2, delivery: 0, pickup: 2, revenue: 18, haupt: { cheese: 2 } },
-    // Samstag: nur artikel
-    { date: '2026-10-17', orders: 1, delivery: 1, pickup: 0, revenue: 9, artikel: { crispy: [1, 9], 'dip-mango': [1, 0.5] } },
+    // Montag: tag:v1 schreibt immer beide Felder
+    { date: '2026-10-19', orders: 2, delivery: 0, pickup: 2, revenue: 18, haupt: { cheese: 2 }, artikel: { cheese: [2, 18] } },
+    // Samstag: haupt weicht ab; gezählt wird nur artikel (wie Doppelt und Beilagen)
+    { date: '2026-10-17', orders: 1, delivery: 1, pickup: 0, revenue: 9, haupt: { crispy: 4, pommes: 7, 'dip-mayo': 9 }, artikel: { crispy: [1, 9], 'dip-mango': [1, 0.5] } },
   ];
   const k = bw.kennzahlen(tage, SK);
   ok('Kennzahlen: 6 Bestellungen', k.basis.bestellungen === 6);
-  ok('Kennzahlen: Burger je Tag aus haupt oder artikel (6 Stück)', k.shop.burger === 6, JSON.stringify(k.shop));
+  ok('Kennzahlen: Burger nur aus artikel, Menü-Burger mitgezählt (6 Stück)', k.shop.burger === 6 && k.shop.burgerTop.find((b) => b.id === 'crispy').stueck === 1, JSON.stringify(k.shop));
   ok('Kennzahlen: Top 3 mit Name, Bild, Stück, Anteil', k.shop.burgerTop.length === 3
     && k.shop.burgerTop[0].id === 'classic' && k.shop.burgerTop[0].name === 'Classic Burger' && k.shop.burgerTop[0].bild === '/produktbilder/classic.webp'
     && k.shop.burgerTop[0].stueck === 2 && nah(k.shop.burgerTop[0].anteil, 2 / 6)
@@ -241,7 +243,7 @@ function bestellung(datum, o) {
       haupt: { classic: 2 }, artikel: { classic: [2, 16], pommes: [1, 4], 'dip-ket': [1, 0.5] }, ohne: 0 }));
     erwartet.orders += 2; erwartet.liefer += 1; erwartet.classic += 2; erwartet.pommes += 1; erwartet.wtag[wtag(d)] += 2;
   }
-  daten.set('cockpit|tag:v1:2025-12-30', JSON.stringify({ v: 1, date: '2025-12-30', at: uhr, final: true, orders: 50, delivery: 50, haupt: { sucuk: 50 } }));
+  daten.set('cockpit|tag:v1:2025-12-30', JSON.stringify({ v: 1, date: '2025-12-30', at: uhr, final: true, orders: 50, delivery: 50, haupt: { sucuk: 50 }, artikel: { sucuk: [50, 450] } }));
   for (const d of tw.tageVonBis('2026-09-10', '2026-12-07')) {
     const w = wtag(d);
     if (w === 0) continue;   // Sonntag Ruhetag
@@ -328,6 +330,13 @@ function bestellung(datum, o) {
   const neueAudit = [...daten.keys()].filter((x) => x.startsWith('audit|')).map((x) => JSON.parse(daten.get(x)));
   ok('Protokoll-Eintrag im Store audit', neueAudit.length === vorAudit + 1 && neueAudit.some((a) => a.action === 'Burger Wrapped' && a.name === 'Admin Test' && /2026/.test(a.detail)));
   ip++;
+  const vorOhne = daten.get('cockpit|wrapped:eingaben:2026');
+  r = await post(wrapped, { jahr: 2026 }, null, { 'x-gnc-sitzung': tokenAdmin });
+  ok('POST ohne eingaben -> 400, gespeicherte Zahlen bleiben', r.s === 400 && r.d.error === 'bad_eingaben' && daten.get('cockpit|wrapped:eingaben:2026') === vorOhne, r.s + ' ' + r.roh.slice(0, 120));
+  ip++;
+  r = await post(wrapped, { jahr: 2026, eingaben: 'alles weg' }, null, { 'x-gnc-sitzung': tokenAdmin });
+  ok('POST mit eingaben als Text -> 400, gespeicherte Zahlen bleiben', r.s === 400 && daten.get('cockpit|wrapped:eingaben:2026') === vorOhne);
+  ip++;
   r = await post(wrapped, { jahr: 2026, eingaben: { burger: 6480, km: 10000000 } }, null, { 'x-gnc-sitzung': tokenAdmin });
   ok('Zu große Zahl -> 400 mit Feld, alter Stand bleibt', r.s === 400 && r.d.feld === 'km' && JSON.parse(daten.get('cockpit|wrapped:eingaben:2026')).km === 9860);
   ip++;
@@ -368,6 +377,17 @@ function bestellung(datum, o) {
   for (const x of [...daten.keys()]) if (x.startsWith('cockpit|tag:v1:2025-')) daten.delete(x);
   ok('Erster Tag ohne Tageswerte: aus o:GNC-<ms> (30.12.2025)', (await wrapped._intern.ersterTag(2025)) === '2025-12-30');
   ok('Erster Tag 2026: 25.08. (Tageswert früher als erste Bestellung)', (await wrapped._intern.ersterTag(2026)) === '2026-08-25');
+
+  /* ---- 10. Listenfehler: Shop-Teil meldet Fehler, Truck-Folien bleiben ---- */
+  daten.set('cockpit|wrapped:eingaben:2026', JSON.stringify({ burger: 6480, tage: 142 }));
+  for (const name of ['orders', 'cockpit']) {
+    kaputt.add(name);
+    ip++;
+    r = await get(tokenAdmin, { jahr: '2026' });
+    kaputt.delete(name);
+    ok('Liste ' + name + ' scheitert: basis.fehler, kein späterer Starttag, Truck-Folien bleiben', r.s === 200 && r.d.basis && r.d.basis.fehler === true && r.d.basis.ab === null
+      && r.d.folien.map((x) => x.id).join() === 'start,burger,tage,google,ende', r.s + ' ' + JSON.stringify(r.d.basis) + ' ' + (r.d.folien || []).map((x) => x.id).join());
+  }
 
   console.log('\n' + (n - fehler) + ' von ' + n + ' grün');
   process.exit(fehler ? 1 : 0);

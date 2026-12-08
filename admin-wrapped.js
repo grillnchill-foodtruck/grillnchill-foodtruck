@@ -106,7 +106,11 @@
     laeuft = fetch(API, { cache: 'no-store', headers: { 'x-gnc-sitzung': sitzung() } }).then(function (res) {
       if (meine !== seq) return null;
       if (res.status === 403) { karte(false); return null; }
-      if (typeof window.sperreGemeldet === 'function' && window.sperreGemeldet(res)) return null;
+      if (res.status === 429) {
+        basisZeile('Zu viele Anfragen. Gleich noch mal.', true);
+        if (typeof window.sperreGemeldet === 'function') window.sperreGemeldet(res);
+        return null;
+      }
       return res.json().catch(function () { return null; }).then(function (d) {
         if (meine !== seq) return null;
         if (!res.ok || !d || !d.ok) {
@@ -910,6 +914,10 @@
 
   function formatSetzen(id) {
     X.fmt = FMT[id] ? id : 'story';
+    // Vorbereitete Teilen-Dateien nur für das gewählte Format behalten
+    var behalten = X.dateien[X.fmt];
+    X.dateien = {};
+    if (behalten) X.dateien[X.fmt] = behalten;
     var knoepfe = $('wrFormate').querySelectorAll('[data-wr-format]');
     for (var i = 0; i < knoepfe.length; i++) knoepfe[i].setAttribute('aria-pressed', knoepfe[i].getAttribute('data-wr-format') === X.fmt ? 'true' : 'false');
     rasterBauen();
@@ -1221,6 +1229,7 @@
     // Für Prüfungen: eine Folie als Canvas (Format story, post, quadrat, breit)
     leinwand: function (i, fmtId, breite) { return vorbereiten().then(function () { return leinwand(i, fmtId, breite); }); },
     daten: function () { return D; },
+    dateiFormate: function () { return Object.keys(X.dateien); },
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', verbinden);

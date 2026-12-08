@@ -96,25 +96,24 @@ async function auditLog(who, action, detail) {
 /**
  * Erster Tag mit Stückzahlen im Jahr: frühester Tageswert tag:v1:<jahr>-…
  * im Store 'cockpit' oder früheste Bestellung o:GNC-<ms> im Store 'orders'.
+ * Scheitert eine der beiden Listen, wirft die Funktion: sonst ergäbe die
+ * andere Liste still einen späteren Starttag. sammle() meldet dann
+ * basis.fehler, die Truck-Folien bleiben.
  */
 async function ersterTag(jahr) {
   const tage = [];
-  try {
-    const { blobs } = await store('cockpit').list({ prefix: 'tag:v1:' + jahr + '-' });
-    for (const b of blobs) {
-      const d = String(b.key).slice('tag:v1:'.length);
-      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) tage.push(d);
-    }
-  } catch (e) { console.error('burger-wrapped: cockpit-Liste', e.message); }
-  try {
-    const { blobs } = await store('orders').list({ prefix: 'o:GNC-' });
-    for (const b of blobs) {
-      const ms = tw.keyZeit(b.key);
-      if (!ms) continue;
-      const d = tw.berlinDate(ms);
-      if (d.slice(0, 4) === String(jahr)) tage.push(d);
-    }
-  } catch (e) { console.error('burger-wrapped: orders-Liste', e.message); }
+  const cockpit = await store('cockpit').list({ prefix: 'tag:v1:' + jahr + '-' });
+  for (const b of cockpit.blobs) {
+    const d = String(b.key).slice('tag:v1:'.length);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d)) tage.push(d);
+  }
+  const orders = await store('orders').list({ prefix: 'o:GNC-' });
+  for (const b of orders.blobs) {
+    const ms = tw.keyZeit(b.key);
+    if (!ms) continue;
+    const d = tw.berlinDate(ms);
+    if (d.slice(0, 4) === String(jahr)) tage.push(d);
+  }
   tage.sort();
   return tage[0] || null;
 }
@@ -193,6 +192,7 @@ exports.handler = async (event) => {
 
   try {
     if (event.httpMethod === 'POST') {
+      // Ohne eingaben-Objekt nichts schreiben (sonst wären alle Felder leer)
       const r = bw.pruefeEingaben(body.eingaben);
       if (!r.ok) return json(400, { error: r.error, feld: r.feld });
       const neu = { ...r.eingaben, geaendertVon: who.name, geaendertAm: new Date(jetzt).toISOString() };
