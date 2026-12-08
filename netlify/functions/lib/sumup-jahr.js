@@ -13,8 +13,8 @@
  * types[]=PAYMENT; die Logik prüft beides noch einmal selbst).
  *   Truck  = alle Zahlarten außer ECOM (Terminal POS, bar erfasst CASH, Rest)
  *   Gesamt = Truck + ECOM
- * Gutschein- und Pass-Käufe zählen nie (Beschreibung aus giftcard-checkout.js
- * und burger-pass.js). Online bestellt und bar oder am Terminal bezahlt landet
+ * Gutschein- und Pass-Käufe sowie Catering-Anzahlungen zählen nie (Beschreibung
+ * aus giftcard-checkout.js, burger-pass.js und catering-angebot.js). Online bestellt und bar oder am Terminal bezahlt landet
  * als CASH oder POS, online bezahlt als ECOM: jede Bestellung zählt einmal.
  * Tag, Stunde und Wochentag in Europe/Berlin; das Jahr läuft vom 1.1. 00:00
  * bis 31.12. 24:00 Berliner Zeit.
@@ -60,7 +60,9 @@ const tw = require('./tageswerte');
 const API = 'https://api.sumup.com/v2.1/merchants/';
 const GRENZEN = {
   zeitMs: 5500,        // danach keine neue Seite mehr beginnen (Function-Limit 10 s)
-  abrufMs: 3000,       // Frist je Abruf bei SumUp
+  etappeMs: 8500,      // feste Obergrenze für die ganze Etappe ab Handlerstart, inklusive Speichern
+  abrufMs: 3000,       // Frist je Abruf bei SumUp (höchstens; sonst die Restzeit der Etappe)
+  abrufMinMs: 800,     // weniger Restzeit: keinen neuen Abruf beginnen
   seite: 100,          // limit je Seite
   seitenMax: 60,       // Sicherung gegen endlose Links
   leerMax: 3,          // Seiten ohne Neues, die über das Zeitbudget hinaus noch geholt werden ...
@@ -88,13 +90,19 @@ function jahresFenster(jahr) {
   return { von: tw.berlinMitternacht(jahr + '-01-01'), bis: tw.berlinMitternacht((Number(jahr) + 1) + '-01-01') };
 }
 
-/* ---------------- Gutscheine und Pässe ---------------- */
+/* ---------------- Gutscheine, Pässe und Catering-Anzahlungen ---------------- */
 
-/** giftcard-checkout.js: „Grilln Chill Geschenkgutschein 50 EUR[ - Name]“
-    burger-pass.js:       „Grilln Chill <Passname> <n> Menues[ - Name]“ */
+/** giftcard-checkout.js:  „Grilln Chill Geschenkgutschein 50 EUR[ - Name]“
+    burger-pass.js:        „Grilln Chill <Passname> <n> Menues[ - Name]“
+    catering-angebot.js:   „Grilln Chill Catering-Anzahlung <Nummer>“ (ECOM, um Zeile 659).
+    Ein Catering ist ein Event, die Events trägt Kubi selbst ein; Anzahlung
+    plus spätere Zahlung würden sonst doppelt als Bestellung zählen.
+    Passname ohne Längengrenze: der Name ist frei wählbar und kann über 40 Zeichen haben. */
 function istGutscheinOderPass(text) {
   const t = String(text == null ? '' : text).trim();
-  return /^Grilln Chill Geschenkgutschein\b/.test(t) || /^Grilln Chill .{1,40} \d{1,3} Menues(?: - |$)/.test(t);
+  return /^Grilln Chill Geschenkgutschein\b/.test(t)
+    || /^Grilln Chill Catering-Anzahlung\b/.test(t)
+    || /^Grilln Chill .+? \d+ Menues(?: - |$)/.test(t);
 }
 
 /* ---------------- Zustand ---------------- */
@@ -151,17 +159,24 @@ function zustandVon(z) {
 
 /**
  * Eine Seite in z einrechnen. kandidaten sammelt Truck-Zahlungen für die
- * Probe (nur im Arbeitsspeicher). Rückgabe: ob die Seite etwas Neues brachte.
+ * Probe (nur im Arbeitsspeicher). Rückgabe: { neu, ende } = ob die Seite
+ * etwas Neues brachte und ob die Liste (aufsteigend) das Jahr verlassen hat.
  */
 function zaehleSeite(z, items, fenster, kandidaten) {
-  let neu = false;
+  let neu = false, ende = false;
   for (const t of Array.isArray(items) ? items : []) {
     if (!t || typeof t !== 'object') continue;
     if (t.status !== 'SUCCESSFUL') continue;
     if (t.type != null && t.type !== 'PAYMENT') continue;
     const ms = Date.parse(t.timestamp);
-    if (!Number.isFinite(ms) || ms < fenster.von || ms >= fenster.bis) continue;
+    if (!Number.isFinite(ms)) continue;
+    if (ms >= fenster.bis) { ende = true; break; }          // aufsteigend: ab hier nur noch Folgejahr
+    if (ms < fenster.von) continue;
     const code = typeof t.transaction_code === 'string' ? t.transaction_code.slice(0, 40) : '';
+    // amRand: nur Zahlungen mit transaction_code stehen dort. Fehlt der Code am
+    // Rand, kann sie ein Fortsetzen ab bis doppelt zählen; stehen mehr als
+    // amRandMax (500) Zahlungen in derselben Millisekunde, fehlen die übrigen
+    // am Rand (beides praktisch ausgeschlossen, hier bewusst hingenommen).
     const bisMs = z.bis ? Date.parse(z.bis) : -Infinity;
     if (ms < bisMs) continue;                                         // schon gezählt
     if (ms === bisMs && code && z.amRand.indexOf(code) !== -1) continue;   // Rand: schon gezählt
@@ -185,17 +200,23 @@ function zaehleSeite(z, items, fenster, kandidaten) {
       if (fach >= 0 && fach < GRENZEN.probe && !p.faecher[fach] && !kandidaten.some((k) => k.fach === fach)) kandidaten.push({ fach, id: t.id });
     }
   }
-  return neu;
+  return { neu, ende };
 }
 
 /* ---------------- SumUp abrufen ---------------- */
 
+/** Abruf samt Lesen des Körpers unter einer Frist: der Timer wird erst nach
+    res.json() gelöscht. Rückgabe { res, daten }; daten null, wenn kein JSON
+    (oder bei Abbruch). Netzfehler und Abbruch vor der Antwort werfen. */
 async function mitFrist(holen, url, apiKey, ms) {
   const ac = typeof AbortController === 'function' ? new AbortController() : null;
   const t = ac ? setTimeout(() => ac.abort(), ms) : null;
   if (t && t.unref) t.unref();
   try {
-    return await holen(url, { headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' }, signal: ac ? ac.signal : undefined });
+    const res = await holen(url, { headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' }, signal: ac ? ac.signal : undefined });
+    let daten = null;
+    if (res && res.ok) { try { daten = await res.json(); } catch (e) { daten = null; } }
+    return { res, daten };
   } finally {
     if (t) clearTimeout(t);
   }
@@ -225,7 +246,7 @@ function folgeUrl(merchant, links) {
 const NAME_MAX = 40;
 function artikelName(n) {
   return String(n == null ? '' : n)
-    .replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁠-⁩﻿]/g, ' ')
+    .replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, ' ')
     .replace(/<[^>]*>?/g, ' ')
     .replace(/[<>]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -234,12 +255,11 @@ function artikelName(n) {
 }
 
 /** Einzelabruf: Liste der Artikel [{ name, stueck }] oder null, wenn er scheitert */
-async function artikelVon(o, id) {
+async function artikelVon(o, id, fristMs) {
   try {
     const url = API + encodeURIComponent(o.merchant) + '/transactions?id=' + encodeURIComponent(id);
-    const res = await mitFrist(o.holen, url, o.apiKey, GRENZEN.abrufMs);
+    const { res, daten: d } = await mitFrist(o.holen, url, o.apiKey, fristMs);
     if (!res || !res.ok) return null;
-    const d = await res.json();
     const p = d && Array.isArray(d.products) ? d.products : [];
     return p.map((x) => ({ name: artikelName(x && x.name), stueck: Math.max(1, Math.min(999, Math.round(Number(x && x.quantity) || 1))) })).filter((x) => x.name);
   } catch (e) {
@@ -247,12 +267,13 @@ async function artikelVon(o, id) {
   }
 }
 
-async function probeHolen(z, kandidaten, o, zeitUebrig) {
+async function probeHolen(z, kandidaten, o, zeitUebrig, frist) {
   const p = z.probe;
   for (let i = 0; i < kandidaten.length; i += GRENZEN.probeParallel) {
-    if (!zeitUebrig()) return;
+    const fristMs = frist();
+    if (!zeitUebrig() || !fristMs) return;
     const welle = kandidaten.slice(i, i + GRENZEN.probeParallel);
-    const erg = await Promise.all(welle.map((k) => artikelVon(o, k.id)));
+    const erg = await Promise.all(welle.map((k) => artikelVon(o, k.id, fristMs)));
     welle.forEach((k, j) => {
       p.faecher[k.fach] = 1;
       const liste = erg[j];
@@ -307,6 +328,14 @@ async function weiter(o) {
   const jetzt = o.jetzt != null ? o.jetzt : Date.now();
   const key = KEY(o.jahr);
   const zeitUebrig = () => uhr() - start < budget;
+  // Frist für den nächsten Abruf: Restzeit der Etappe (feste Obergrenze ab
+  // Handlerstart), höchstens abrufMs; 0, wenn es für einen sinnvollen Abruf
+  // nicht mehr reicht. Darin steckt auch das Lesen des Körpers.
+  const grenze = o.grenzeMs != null ? o.grenzeMs : GRENZEN.etappeMs;
+  const frist = () => {
+    const rest = grenze - (uhr() - start);
+    return rest < GRENZEN.abrufMinMs ? 0 : Math.min(GRENZEN.abrufMs, rest);
+  };
   // Brachte eine Seite nichts Neues (alles am Rand schon gezählt), darf die
   // Etappe kurz überziehen, damit sie nie auf derselben Seite stehen bleibt
   const zugabe = () => uhr() - start < budget + GRENZEN.leerZugabeMs;
@@ -339,11 +368,13 @@ async function weiter(o) {
   let seiten = 0, leer = 0, zuletztNeu = true;
   while (url && seiten < GRENZEN.seitenMax) {
     if (!zeitUebrig() && (zuletztNeu || leer >= GRENZEN.leerMax || !zugabe())) break;
+    const fristMs = frist();
+    if (!fristMs) break;
     if (!zuletztNeu) leer++;
     seiten++;
     let res, daten;
     try {
-      res = await mitFrist(o.holen, url, o.apiKey, GRENZEN.abrufMs);
+      ({ res, daten } = await mitFrist(o.holen, url, o.apiKey, fristMs));
     } catch (e) {
       console.error('sumup-jahr: SumUp nicht erreichbar');
       return fehler('nicht_erreichbar');
@@ -356,7 +387,6 @@ async function weiter(o) {
       console.error('sumup-jahr: SumUp antwortet ' + res.status);
       return fehler('nicht_erreichbar');
     }
-    try { daten = await res.json(); } catch (e) { daten = null; }
     if (!daten || typeof daten !== 'object') {
       console.error('sumup-jahr: Antwort ohne JSON');
       return fehler('nicht_erreichbar');
@@ -364,9 +394,10 @@ async function weiter(o) {
 
     const k = JSON.parse(JSON.stringify(z));
     const kandidaten = [];
-    zuletztNeu = zaehleSeite(k, daten.items, fenster, k.probe && !k.fertig ? kandidaten : null);
-    if (kandidaten.length) await probeHolen(k, kandidaten, o, zeitUebrig);
-    const naechste = folgeUrl(o.merchant, daten.links);
+    const sz = zaehleSeite(k, daten.items, fenster, k.probe && !k.fertig ? kandidaten : null);
+    zuletztNeu = sz.neu;
+    if (kandidaten.length) await probeHolen(k, kandidaten, o, zeitUebrig, frist);
+    const naechste = sz.ende ? null : folgeUrl(o.merchant, daten.links);   // Jahresende erreicht: fertig
     k.offen = !!naechste;
     if (!naechste) k.fertig = true;
     k.fehler = null;

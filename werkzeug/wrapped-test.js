@@ -31,10 +31,11 @@ const F = path.join(W, 'netlify', 'functions');
 const daten = new Map();
 const lesen = [];
 const kaputt = new Set();   // Stores, deren list() scheitert
+const kaputtKey = new Set();   // Schlüssel (store|key), deren get() scheitert
 const etags = new Map();
 let etagNr = 0;
 const store = (name) => ({
-  async get(k, o) { lesen.push(name + '|' + k); const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
+  async get(k, o) { lesen.push(name + '|' + k); if (kaputtKey.has(name + '|' + k)) throw new Error('get kaputt'); const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
   async getWithMetadata(k) {
     lesen.push(name + '|' + k);
     const v = daten.get(name + '|' + k);
@@ -510,7 +511,14 @@ function bestellung(datum, o) {
   ];
   ok('Gutschein und Pass erkannt, Bestellung und Catering nicht', sj.istGutscheinOderPass('Grilln Chill Geschenkgutschein 50 EUR') && sj.istGutscheinOderPass('Grilln Chill Geschenkgutschein 25 EUR - Ayşe')
     && sj.istGutscheinOderPass('Grilln Chill Burger-Pass 4 Menues') && sj.istGutscheinOderPass('Grilln Chill Burger-Pass 4 Menues - Max Muster') && sj.istGutscheinOderPass('Grilln Chill Mein Pass 10 Menues')
-    && !sj.istGutscheinOderPass('Grilln Chill Bestellung') && !sj.istGutscheinOderPass('Classic Burger, Pommes') && !sj.istGutscheinOderPass('Grilln Chill Catering-Anzahlung A-1') && !sj.istGutscheinOderPass(null));
+    && !sj.istGutscheinOderPass('Grilln Chill Bestellung') && !sj.istGutscheinOderPass('Classic Burger, Pommes') && !sj.istGutscheinOderPass(null));
+  ok('K1 Catering-Anzahlung wird ausgenommen (wie Gutscheine), Bestellung und Catering-Wort sonst nicht',
+    sj.istGutscheinOderPass('Grilln Chill Catering-Anzahlung A-1') && sj.istGutscheinOderPass('Grilln Chill Catering-Anzahlung 2026-0042') && sj.istGutscheinOderPass('  Grilln Chill Catering-Anzahlung A-1')
+    && !sj.istGutscheinOderPass('Grilln Chill Catering-Anzahlungen') && !sj.istGutscheinOderPass('Catering-Anzahlung A-1') && !sj.istGutscheinOderPass('Grilln Chill Catering'));
+  ok('Pass-Muster 4: Passname über 40 Zeichen, mit und ohne Namen; Ähnliches bleibt Bestellung',
+    sj.istGutscheinOderPass('Grilln Chill Burger-Pass Sommer Spezial Edition Extra Lang Name Limitiert 10 Menues')
+    && sj.istGutscheinOderPass('Grilln Chill Burger-Pass Sommer Spezial Edition Extra Lang Name Limitiert 10 Menues - Max Muster')
+    && !sj.istGutscheinOderPass('Grilln Chill 10 Menues') && !sj.istGutscheinOderPass('Grilln Chill Bestellung 10 Menues extra') && !sj.istGutscheinOderPass('Grilln Chill Burger-Pass 4 Menuesx'));
 
   let st = speicher();
   let su = sumupAttrappe(A);
@@ -536,6 +544,16 @@ function bestellung(datum, o) {
   ok('SumUp öffentlich: nur Zählwerte und Zustand', oeff.zustand === 'fertig' && oeff.anzahl === 8 && oeff.bis === '2026-08-21' && oeff.bar === 29 && oeff.fehler === null
     && !/TC0|tx-id|@|47\.11|amRand|stunden|tage/.test(JSON.stringify(oeff)), JSON.stringify(oeff));
   ok('SumUp öffentlich: ohne Zustand „nie“', sj.fuerAntwort(null).zustand === 'nie' && sj.fuerAntwort(null).anzahl === 0);
+
+  // K1: Catering-Anzahlung zählt nie, steht aber am Rand (kein Doppelzählen beim Fortsetzen)
+  const K1 = [
+    zahlung('2026-09-01T10:00:00Z', 'POS'),
+    zahlung('2026-09-02T10:00:00Z', 'ECOM', { text: 'Grilln Chill Catering-Anzahlung 2026-0042' }),
+  ];
+  z = (await lauf(speicher(), sumupAttrappe(K1))).zustand;
+  ok('K1: Catering-Anzahlung zählt nicht (ECOM 0, Tag und Woche ohne sie), bis und amRand tragen sie',
+    z.anzahl.ECOM === 0 && z.anzahl.POS === 1 && z.tage['2026-09-02'] === undefined && z.wochentage.reduce((a, b) => a + b, 0) === 1
+    && z.bis === '2026-09-02T10:00:00.000Z' && z.amRand.length === 1, JSON.stringify(z));
 
   // Ein späterer Abgleich holt nur das Neue, ab bis
   const vorher = su.aufrufe.length;
@@ -563,8 +581,28 @@ function bestellung(datum, o) {
   ok('Fortsetzen über oldest_time = bis: Rand mit gleicher Sekunde nicht doppelt', su.aufrufe.some((u, i) => i > 0 && new URL(u).searchParams.get('oldest_time') === '2026-08-14T10:20:00.000Z') && etappen[0] === 4, etappen.join());
   ok('Fortsetzen: nach ' + (etappen.length + 1) + ' Etappen gleiche Zählung wie in einem Lauf', zaehlwerte(erg.zustand) === REFERENZ && erg.zustand.fertig === true, zaehlwerte(erg.zustand));
   ok('Zeitbudget: kein echtes Warten', ECHT() - t0su < 1500, (ECHT() - t0su) + ' ms');
+  const abrufeVorher = su.aufrufe.length;
   erg = await lauf(st, su, { start: 0, uhr: () => 5000, budgetMs: 1000 });
-  ok('Zeitbudget schon verbraucht: kein Abruf, Stand unverändert', zaehlwerte(erg.zustand) === REFERENZ);
+  ok('Zeitbudget schon verbraucht: kein Abruf, Stand unverändert', su.aufrufe.length === abrufeVorher && zaehlwerte(erg.zustand) === REFERENZ, (su.aufrufe.length - abrufeVorher) + ' Abrufe');
+
+  // Zeitrahmen der ganzen Etappe: Frist je Abruf aus der Restzeit, auch das Lesen des Körpers
+  ok('Etappe hat eine feste Obergrenze unter dem Function-Limit', typeof sj.GRENZEN.etappeMs === 'number' && sj.GRENZEN.etappeMs <= 8500 && sj.GRENZEN.etappeMs > sj.GRENZEN.zeitMs, String(sj.GRENZEN.etappeMs));
+  st = speicher();
+  const langsamerKoerper = async (url, opt) => ({ ok: true, status: 200, json: () => new Promise((fertig, ab) => {
+    const t = setTimeout(() => fertig({ items: [], links: [] }), 2500);
+    opt.signal.addEventListener('abort', () => { clearTimeout(t); ab(new Error('abgebrochen')); });
+  }) });
+  const tKoerper = ECHT();
+  erg = await lauf(st, langsamerKoerper, { uhr: ECHT, grenzeMs: 1000 });
+  const dauerKoerper = ECHT() - tKoerper;
+  ok('Zeitrahmen: langsamer Körper wird nach der Restzeit (1 s) abgebrochen, nicht nach 3 s', dauerKoerper < 1500 && erg.zustand.fehler === 'nicht_erreichbar', dauerKoerper + ' ms ' + erg.zustand.fehler);
+  su = sumupAttrappe(A);
+  erg = await lauf(speicher(), su, { uhr: () => 7800, start: 0, budgetMs: 99999, grenzeMs: 8500 });
+  ok('Zeitrahmen: unter 0,8 s Restzeit keine neue Seite', su.aufrufe.length === 0 && erg.zustand.anzahl.POS === 0, su.aufrufe.length + ' Abrufe');
+  su = sumupAttrappe(A);
+  erg = await lauf(speicher(), su, { uhr: () => 7600, start: 0, budgetMs: 99999, grenzeMs: 8500 });
+  ok('Zeitrahmen: ab 0,8 s Restzeit wird noch abgerufen', su.aufrufe.length >= 1, su.aufrufe.length + ' Abrufe');
+
 
   // Schlimmster Fall einer Etappe: letzte Seite beginnt am Ende der Zugabe und
   // braucht die volle Frist; dazu Speichern. Muss unter dem 10-s-Limit bleiben.
@@ -630,6 +668,18 @@ function bestellung(datum, o) {
   z = (await sj.weiter({ jahr: 2025, store: speicher(), holen: su, merchant: 'MTEST', apiKey: SCHLUESSEL, jetzt: JETZT })).zustand;
   ok('Berlin 2025: nur 31.12.2025 23:59, Mittwoch 23 Uhr; Fenster bis 31.12. 24:00', JSON.stringify(z.tage) === '{"2025-12-31":[1,1]}' && z.stunden[23] === 1 && z.wochentage[3] === 1 && z.fertig === true
     && new URL(su.aufrufe[0]).searchParams.get('oldest_time') === '2024-12-31T23:00:00.000Z' && new URL(su.aufrufe[0]).searchParams.get('newest_time') === '2025-12-31T22:59:59.999Z', su.aufrufe[0]);
+
+  // 2: Am Jahresende aufhören (aufsteigend: erste Zahlung ab 1.1. beendet die Etappe)
+  const E = [
+    zahlung('2025-12-30T11:00:00Z', 'POS'),
+    zahlung('2025-12-31T22:59:59Z', 'POS'),
+    zahlung('2026-01-02T11:00:00Z', 'POS'),
+    zahlung('2026-01-03T11:00:00Z', 'POS'),
+  ];
+  su = sumupAttrappe(E, { ohneZeitfilter: true, seite: 1 });
+  z = (await sj.weiter({ jahr: 2025, store: speicher(), holen: su, merchant: 'MTEST', apiKey: SCHLUESSEL, jetzt: JETZT })).zustand;
+  ok('Jahresende: Seitenwechsel über den 31.12. endet beim ersten Treffer im Folgejahr, fertig', su.aufrufe.filter((u) => u.includes('/history')).length === 3 && z.fertig === true && z.offen === false
+    && z.anzahl.POS === 2 && sj.zustandVon(z) === 'fertig', su.aufrufe.length + ' ' + JSON.stringify(z.anzahl));
 
   // Artikel-Probe: höchstens 20 Einzelabrufe, über das Jahr verteilt, höchstens 15 Namen
   const C = [];
@@ -741,6 +791,18 @@ function bestellung(datum, o) {
   ip++;
   r = await get(tokenAdmin, { jahr: '2026' });
   ok('GET: Kubis tage haben Vorrang vor SumUp', f('tage', r.d.folien).gross === '142' && !f('tage', r.d.folien).quelle);
+
+  // 8: Lesefehler beim GET wird nicht verschluckt
+  kaputtKey.add('cockpit|' + KEY);
+  ip++;
+  r = await get(tokenAdmin, { jahr: '2026' });
+  ok('GET: SumUp-Stand nicht lesbar -> sumup.fehler "lesen", Zustand fehler, Rest läuft', r.s === 200 && r.d.sumup && r.d.sumup.fehler === 'lesen' && r.d.sumup.zustand === 'fehler' && r.d.sumup.aktualisiert === null
+    && Array.isArray(r.d.folien) && r.d.folien.length > 0, r.roh.slice(0, 200));
+  ok('GET: bei Lesefehler keine SumUp-Folien', !r.d.folien.some((x) => ['bestellungen', 'bestertag', 'stunde', 'bar'].includes(x.id)));
+  kaputtKey.delete('cockpit|' + KEY);
+  ip++;
+  r = await get(tokenAdmin, { jahr: '2026' });
+  ok('GET: wieder lesbar -> kein Lesefehler', r.d.sumup && r.d.sumup.fehler === null && r.d.sumup.zustand === 'fertig');
 
   global.fetch = sumupAttrappe(D, { status: 401 });
   daten.delete('cockpit|' + KEY);

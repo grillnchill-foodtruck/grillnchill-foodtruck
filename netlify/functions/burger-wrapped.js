@@ -160,8 +160,9 @@ async function sammle(jahr, jetzt) {
   const eingaben = bw.eingabenFuerAntwort(roh);
 
   // SumUp: nur der gespeicherte Stand, hier kein Abgleich
-  let su = null;
-  try { su = await store('cockpit').get(sj.KEY(jahr), { type: 'json' }); } catch (e) { console.error('burger-wrapped: SumUp-Stand', e.message); }
+  // Scheitert das Lesen, sagt die Antwort das ausdrücklich (kein stilles „nie“)
+  let su = null, suLesefehler = false;
+  try { su = await store('cockpit').get(sj.KEY(jahr), { type: 'json' }); } catch (e) { suLesefehler = true; console.error('burger-wrapped: SumUp-Stand', e.message); }
 
   return {
     ok: true,
@@ -171,7 +172,7 @@ async function sammle(jahr, jetzt) {
     shop,
     google: g,
     eingaben,
-    sumup: sj.fuerAntwort(su),
+    sumup: suLesefehler ? Object.assign(sj.fuerAntwort(null), { zustand: 'fehler', fehler: 'lesen' }) : sj.fuerAntwort(su),
     folien: bw.folien({ jahr, basis, shop, google: g, eingaben, sumup: sj.auswertung(su) }),
   };
 }
