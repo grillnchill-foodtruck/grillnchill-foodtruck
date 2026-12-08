@@ -50,7 +50,9 @@
  * Der Zeiger rückt nur über den lückenlosen Anfang erfolgreicher Abrufe vor,
  * in der Reihenfolge der Liste; Zahlungen ohne Einzelabruf reicht er durch.
  *   404                  fehlend, es geht weiter
- *   Netz, Zeitablauf, 5xx und andere Antworten: die Etappe endet dort, ohne
+ *   Netz, Zeitablauf, 5xx und andere Antworten: einmal sofort wiederholt,
+ *                        wenn die Frist noch GRENZEN.nochmalMinMs (1 s) hergibt.
+ *                        Scheitert auch das, endet die Etappe dort, ohne
  *                        gespeicherten Fehler; die nächste Etappe macht dort
  *                        weiter. Scheitert dieselbe Zahlung (gleicher
  *                        transaction_code) als erste offene in GRENZEN.haengtMax
@@ -447,6 +449,15 @@ async function etappe(c) {
       let j = i;
       for (; j < reihe.length && welle.length < G.artikelParallel; j++) if (reihe[j].truck) welle.push(reihe[j]);
       const erg = await Promise.all(welle.map((e) => einzeln(o, e, fristW)));
+      // Vorübergehend gescheitert (Netz, Zeitablauf, 5xx): einmal sofort wiederholen,
+      // wenn die Frist noch mindestens nochmalMinMs hergibt
+      const nochmal = [];
+      erg.forEach((r, x) => { if (r.art === 'fehler') nochmal.push(x); });
+      const fristN = nochmal.length ? frist() : 0;
+      if (fristN >= G.nochmalMinMs) {
+        const zweite = await Promise.all(nochmal.map((x) => einzeln(o, welle[x], fristN)));
+        nochmal.forEach((x, y) => { erg[x] = zweite[y]; });
+      }
       if (erg.some((r) => r.art === 'ok' || r.antwort)) antwort = true;
       let w = 0, uebersprungen = false;
       for (let x = i; x < j && !stopp; x++) {

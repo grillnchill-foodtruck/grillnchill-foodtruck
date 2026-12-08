@@ -1037,18 +1037,26 @@ function bestellung(datum, o) {
   P = ergE.zustand.produkte || {};
   await pruefe('404 beim Einzelabruf: zählt als fehlend, der Rest läuft weiter', () => [P.fehlend === 1 && P.zahlungen === truckIds.length && P.fertig === true && P.mitArtikeln + P.ohneArtikel === truckIds.length - 1 && ergE.zustand.fehler === null, JSON.stringify(P).slice(0, 200)]);
 
-  // 5xx einmal -> Etappe endet, nächste macht weiter
-  let einmal = true;
+  // 5xx oder Netz einmal -> sofort einmal wiederholt, die Etappe läuft weiter (dritte Nachbesserung)
+  await pruefe('GRENZEN.nochmalMinMs: wiederholt wird nur mit mindestens 1 s Frist', () => sj.GRENZEN.nochmalMinMs === 1000);
+  for (const [name, einmalFehler] of [['5xx', () => antwortVon(503, {})], ['Netzfehler', () => { throw new Error('Netz weg'); }]]) {
+    let einmal = true;
+    stE = await ohneProbe(speicher());
+    suE = attR({ einzel: async (t) => { if (t.id === truckIds[9] && einmal) { einmal = false; return einmalFehler(); } return null; } });
+    ergE = await lauf(stE, suE);
+    P = ergE.zustand.produkte || {};
+    await pruefe(name + ' einmal beim Einzelabruf: zweiter Versuch klappt, Etappe läuft weiter bis fertig, gleiche Zählung, nichts fehlend', () =>
+      [ergE.zustand.fehler === null && js(P.namen) === js(REF.namen) && P.zahlungen === REF.zahlungen && P.fehlend === 0 && P.haengt === null && P.fertig === true
+        && suE.details.filter((id) => id === truckIds[9]).length === 2 && suE.details.length === truckIds.length + 1, JSON.stringify(P).slice(0, 250) + ' details ' + suE.details.length]);
+  }
+  // Scheitert auch der zweite Versuch, endet die Etappe wie bisher davor (9 geprüft, haengt n 1)
   stE = await ohneProbe(speicher());
-  suE = attR({ einzel: async (t) => { if (t.id === truckIds[9] && einmal) { einmal = false; return antwortVon(503, {}); } return null; } });
+  suE = attR({ einzel: async (t) => (t.id === truckIds[9] ? antwortVon(503, {}) : null) });
   ergE = await lauf(stE, suE);
   P = ergE.zustand.produkte || {};
-  await pruefe('5xx beim Einzelabruf: Etappe endet davor (9 geprüft), kein gespeicherter Fehler, läuft', () =>
-    [ergE.zustand.fehler === null && JSON.parse(stE.roh(KEY)).fehler === null && P.zahlungen === 9 && P.offen === true && P.fertig === false && P.haengt && P.haengt.n === 1 && artZustand(ergE.zustand) === 'laeuft',
-      JSON.stringify(P).slice(0, 250)]);
-  ergE = await lauf(stE, suE);
-  P = ergE.zustand.produkte || {};
-  await pruefe('5xx: nächste Etappe macht weiter, gleiche Zählung, haengt weg', () => [js(P.namen) === js(REF.namen) && P.zahlungen === REF.zahlungen && P.fehlend === 0 && P.haengt === null && P.fertig === true, JSON.stringify(P).slice(0, 250)]);
+  await pruefe('5xx zweimal: Etappe endet davor (9 geprüft), kein gespeicherter Fehler, läuft, zwei Versuche', () =>
+    [ergE.zustand.fehler === null && JSON.parse(stE.roh(KEY)).fehler === null && P.zahlungen === 9 && P.offen === true && P.fertig === false && P.haengt && P.haengt.n === 1 && artZustand(ergE.zustand) === 'laeuft'
+      && suE.details.filter((id) => id === truckIds[9]).length === 2, JSON.stringify(P).slice(0, 250)]);
 
   /* Uhr-Attrappe samt Zeitgebern: ersetzt setTimeout und clearTimeout, solange
      ein Lauf dauert (die Frist je Abruf in mitFrist ist ein Zeitgeber). Kein
@@ -1259,6 +1267,19 @@ function bestellung(datum, o) {
   // Zeitbudget mit Uhr-Attrappe: kein Abruf beginnt nach 7,1 s (Restzeit unter 0,8 s bis 7,9 s,
   // also 0,6 s vor der Grenze von 8,5 s)
   uhrE = 0;
+  // Zeitablauf einmal (Uhr-Attrappe): mit genug Restzeit sofort wiederholt, sonst nicht
+  for (const [grenzeMs, nochmal] of [[4800, true], [4500, false]]) {
+    const Zn = falscheUhr();
+    let versuche = 0;
+    const suN = attR({ vorher: (url, opt) => { if (new URL(url).searchParams.get('id') === truckIds[2] && ++versuche === 1) return Zn.haengt(opt); return null; } });
+    const stN0 = await ohneProbe(speicher());
+    const eN = await Zn.mit(() => lauf(stN0, suN, { uhr: Zn.uhr, start: 0, grenzeMs }));
+    const pN = eN.zustand.produkte || {};
+    await pruefe('Zeitablauf einmal, Grenze ' + grenzeMs + ' ms (Rest nach 3 s Frist ' + (grenzeMs - 600 - 3000) + ' ms): ' + (nochmal ? 'zweiter Versuch, Etappe läuft weiter' : 'kein zweiter Versuch unter 1 s, Etappe endet davor'), () =>
+      [Zn.jetzt === 3000 && (nochmal ? versuche === 2 && pN.zahlungen > 2 && pN.haengt === null : versuche === 1 && pN.zahlungen === 2 && pN.haengt && pN.haengt.n === 1) && eN.zustand.fehler === null,
+        Zn.jetzt + ' ms, Versuche ' + versuche + ', ' + JSON.stringify([pN.zahlungen, pN.haengt])]);
+  }
+
   const starts = [];
   suE = attR({ vorher: async () => { starts.push(uhrE); await null; uhrE += 300; } });
   ergE = await lauf(await ohneProbe(speicher()), suE, { uhr: () => uhrE, start: 0 });
@@ -1404,9 +1425,10 @@ function bestellung(datum, o) {
   });
   await pruefe('Eigene Speisekarte (o.sk): Namen ohne Nummer überstehen das Fortsetzen über zwei Etappen', async () => {
     const st = await ohneProbe(speicher());
-    let einmal = true;
+    // zweimal 503 (auch die sofortige Wiederholung scheitert), damit die erste Etappe dort endet
+    let mal = 0;
     const su = attR({ produkte: () => [{ name: 'Halloumi Spezial', quantity: 1 }],
-      einzel: async (t) => { if (t.id === truckIds[9] && einmal) { einmal = false; return antwortVon(503, {}); } return null; } });
+      einzel: async (t) => { if (t.id === truckIds[9] && mal < 2) { mal++; return antwortVon(503, {}); } return null; } });
     const e1 = await lauf(st, su, { sk: KARTE_H });
     const e2 = await lauf(st, su, { sk: KARTE_H });
     const p = e2.zustand.produkte;
