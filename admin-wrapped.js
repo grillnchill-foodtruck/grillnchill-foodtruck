@@ -85,6 +85,7 @@
   var laeuft = null;     // laufende Anfrage
   var seq = 0;           // Antworten einer alten Anmeldung verwerfen
   var stand = 0;         // zählt jede neue Antwort (Bilder neu zeichnen)
+  var folge = 0;         // Reihenfolge von Laden und Speichern: ältere Ladeantworten verwerfen
 
   function datum(ymd) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd || '');
@@ -103,18 +104,19 @@
     if (!admin() || !$('wrCard')) return Promise.resolve(null);
     if (laeuft && !neu) return laeuft;
     if (D && !neu) return Promise.resolve(D);
-    var meine = ++seq;
+    var meineSitzung = seq, meineFolge = ++folge;
+    var gilt = function () { return meineSitzung === seq && meineFolge === folge; };
     if (!D) basisZeile('Zahlen werden geladen.');
     $('wrCard').setAttribute('aria-busy', 'true');
-    laeuft = fetch(API, { cache: 'no-store', headers: { 'x-gnc-sitzung': sitzung() } }).then(function (res) {
-      if (meine !== seq) return null;
+    var p = fetch(API, { cache: 'no-store', headers: { 'x-gnc-sitzung': sitzung() } }).then(function (res) {
+      if (!gilt()) return null;
       if (res.status === 403) { karte(false); return null; }
       if (res.status === 429) {
         basisZeile('Zu viele Anfragen. Gleich noch mal.', true);   // kein Sperr-Toast: der spräche von Fehlversuchen
         return null;
       }
       return res.json().catch(function () { return null; }).then(function (d) {
-        if (meine !== seq) return null;
+        if (!gilt()) return null;
         if (!res.ok || !d || !d.ok) {
           basisZeile(res.status === 401 ? 'Bitte neu anmelden.' : 'Die Zahlen ließen sich gerade nicht laden.', true);
           return null;
@@ -123,13 +125,15 @@
         return d;
       });
     }).catch(function () {
-      if (meine === seq) basisZeile('Keine Verbindung. Bitte gleich noch einmal.', true);
+      if (gilt()) basisZeile('Keine Verbindung. Bitte gleich noch einmal.', true);
       return null;
     }).then(function (d) {
-      if (meine === seq) { laeuft = null; $('wrCard').removeAttribute('aria-busy'); }
+      // auch eine verworfene Anfrage räumt hinter sich auf, solange keine neuere läuft
+      if (laeuft === p) { laeuft = null; if ($('wrCard')) $('wrCard').removeAttribute('aria-busy'); }
       return d;
     });
-    return laeuft;
+    laeuft = p;
+    return p;
   }
 
   function uebernehmen(d) {
@@ -347,11 +351,14 @@
     if (Array.from(h).length > 60) { feldFehler('highlight', FEHLERTEXT.too_long); return; }
     eingaben.highlight = h;
 
-    // Eine ältere GET-Antwort darf den gespeicherten Stand nicht überschreiben
-    // und die Erfolgsmeldung nicht verschlucken
-    var meine = ++seq;
+    // Eine ältere Ladeantwort darf den gespeicherten Stand nicht überschreiben:
+    // Speichern rückt die Folge vor, laufende Ladeanfragen gelten damit als alt.
+    // Die Antwort aufs Speichern zählt immer (nur nicht nach dem Abmelden), und
+    // ein laufender SumUp-Abgleich läuft unberührt weiter.
+    var meine = seq;
+    folge++;
     laeuft = null;
-    $('wrCard').removeAttribute('aria-busy');   // das verworfene Nachladen räumt das nicht mehr selbst auf
+    $('wrCard').removeAttribute('aria-busy');
     busy(btn, true);
     fetch(API, {
       method: 'POST',
@@ -360,6 +367,7 @@
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (d) {
         if (meine !== seq) return;
+        if (res.ok && d.ok) folge++;   // jetzt noch laufende Ladeanfragen sind älter als dieser Stand
         if (res.status === 400 && d.feld) { feldFehler(d.feld, FEHLERTEXT[d.error] || 'Bitte prüfen.'); return; }
         if (res.status === 429) { meldung('Zu viele Anfragen. Gleich noch mal.', 'err'); return; }   // kein Sperr-Toast: der spräche von Fehlversuchen
         if (typeof window.sperreGemeldet === 'function' && window.sperreGemeldet(res)) return;
