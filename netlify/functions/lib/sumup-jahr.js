@@ -23,8 +23,12 @@
  * ---------------------------------------------------------
  *   { v: 1, jahr, bis, amRand, anzahl: { POS, CASH, ECOM, sonst },
  *     tage: { 'YYYY-MM-DD': [gesamt, truck] }, stunden: [24, nur Truck],
- *     wochentage: [7, gesamt], produkte: null, probe, fertig, offen,
+ *     wochentage: [7, gesamt], produkte, probe, fertig, offen,
  *     aktualisiert, fehler }
+ * produkte ist null, bis der Artikel-Durchgang (lib/sumup-artikel.js) zum
+ * ersten Mal läuft; Aufbau und Prüfung stehen dort. normal() behält und
+ * prüft produkte. Nur die Artikel neu zählen: produkte im Blob auf null
+ * setzen, alles andere bleibt (v bleibt 1, der Zähl-Stand beginnt nicht neu).
  * Nichts davon ist roh aus SumUp: keine IDs, keine Mails, keine Beträge,
  * keine Beschreibungen. Einzige Ausnahme sind die transaction_code-Werte in
  * amRand (Zahlungen genau zur Zeit bis), damit sie beim Fortsetzen nicht
@@ -59,9 +63,29 @@
  * Nur beim ersten Abgleich eines Jahres: Das Jahr bis zum Start wird in 20
  * gleich lange Fächer geteilt; je Fach wird die erste Truck-Zahlung einzeln
  * abgerufen (höchstens 4 gleichzeitig) und nur festgehalten, ob sie Artikel
- * trägt, dazu höchstens 15 Artikelnamen mit Stückzahl. Ob sich ein voller
- * Artikel-Abgleich lohnt, entscheidet Kubi nach dem Live-Test; produkte
- * bleibt deshalb null.
+ * trägt, dazu höchstens 15 Artikelnamen mit Stückzahl.
+ *
+ * ARTIKEL-DURCHGANG (Teil E, lib/sumup-artikel.js)
+ * ------------------------------------------------
+ * Ist das Zählen in einer Etappe fertig und hat nichts offen (fertig, nicht
+ * offen, kein fehler), holt in derselben Etappe ein zweiter Durchgang für
+ * jede gezählte Truck-Zahlung die Artikel einzeln ab und zählt sie unter
+ * produkte. Ist das Zählen noch offen, kommt er in dieser Etappe nicht dran.
+ * Er nutzt die Hilfen von hier (mitFrist, listeUrl, folgeUrl, lesen,
+ * schreiben, artikelName, istGutscheinOderPass, normal) und die Frist der
+ * Etappe (frist), mit derselben festen Grenze von 8,5 s ab Handlerstart.
+ * 429 von SumUp beendet die Etappe mit pause: true (nur in der Rückgabe).
+ *
+ * GRENZEN (o.grenzen überschreibt einzelne Werte, nur für Tests)
+ * -------
+ * zeitMs, etappeMs, abrufMs, abrufMinMs: Zeitrahmen einer Etappe, siehe oben
+ * seite, seitenMax, leerMax, leerZugabeMs: Seiten der Liste
+ * probe, probeParallel, namenMax: Artikel-Probe beim ersten Abgleich
+ * amRandMax: höchstens so viele Codes am Rand
+ * artikelParallel: Einzelabrufe je Welle im Artikel-Durchgang (6)
+ * artikelNamenMax: höchstens so viele verschiedene Katalognamen in produkte
+ * haengtMax: so oft darf dieselbe Zahlung als erste offene scheitern, dann
+ *   zählt sie als fehlend
  * ----------------------------------------------------------------------------
  */
 
@@ -81,11 +105,20 @@ const GRENZEN = {
   probeParallel: 4,
   namenMax: 15,
   amRandMax: 500,
+  artikelParallel: 6,  // Artikel-Durchgang: Einzelabrufe je Welle
+  artikelNamenMax: 200,
+  haengtMax: 3,
 };
 const ARTEN = ['POS', 'CASH', 'ECOM'];
 const FEHLER = ['nicht_erlaubt', 'nicht_erreichbar', 'nicht_eingerichtet', 'reihenfolge'];
 
 const KEY = (jahr) => 'wrapped:sumup:' + jahr;
+
+/* lib/sumup-artikel.js braucht die Hilfen von hier und wird erst beim ersten
+   Aufruf geladen, damit die gegenseitige Abhängigkeit in jeder Ladereihenfolge
+   aufgeht */
+let artikelModul = null;
+const sa = () => artikelModul || (artikelModul = require('./sumup-artikel'));
 
 /* ---------------- Zeit ---------------- */
 
@@ -152,6 +185,7 @@ function normal(roh, jahr) {
       ende: Number(p.ende) || 0,
     };
   }
+  z.produkte = sa().normalProdukte(roh.produkte);
   z.fertig = roh.fertig === true;
   z.offen = roh.offen === true;
   z.aktualisiert = typeof roh.aktualisiert === 'string' ? roh.aktualisiert : null;
@@ -274,14 +308,21 @@ function artikelName(n) {
     .slice(0, NAME_MAX);
 }
 
+function einzelUrl(merchant, id) {
+  return API + encodeURIComponent(merchant) + '/transactions?id=' + encodeURIComponent(id);
+}
+/** Artikel eines Einzelabrufs: [{ name, stueck }], nur Name und Stück */
+function produktListe(d) {
+  const p = d && Array.isArray(d.products) ? d.products : [];
+  return p.map((x) => ({ name: artikelName(x && x.name), stueck: Math.max(1, Math.min(999, Math.round(Number(x && x.quantity) || 1))) })).filter((x) => x.name);
+}
+
 /** Einzelabruf: Liste der Artikel [{ name, stueck }] oder null, wenn er scheitert */
 async function artikelVon(o, id, fristMs) {
   try {
-    const url = API + encodeURIComponent(o.merchant) + '/transactions?id=' + encodeURIComponent(id);
-    const { res, daten: d } = await mitFrist(o.holen, url, o.apiKey, fristMs);
+    const { res, daten: d } = await mitFrist(o.holen, einzelUrl(o.merchant, id), o.apiKey, fristMs);
     if (!res || !res.ok) return null;
-    const p = d && Array.isArray(d.products) ? d.products : [];
-    return p.map((x) => ({ name: artikelName(x && x.name), stueck: Math.max(1, Math.min(999, Math.round(Number(x && x.quantity) || 1))) })).filter((x) => x.name);
+    return produktListe(d);
   } catch (e) {
     return null;
   }
@@ -339,9 +380,13 @@ async function schreiben(store, key, z, stand) {
  *   jahr, store, holen (fetch), merchant, apiKey,
  *   jetzt    Zeitpunkt „jetzt“ in ms (Ende des Fensters im laufenden Jahr)
  *   uhr      Funktion für das Zeitbudget (Vorgabe Date.now), start (ms), budgetMs
- * @returns {Promise<{ zustand: object, konflikt?: true }>}
+ *   grenzeMs feste Obergrenze der Etappe (Vorgabe GRENZEN.etappeMs)
+ *   grenzen  einzelne GRENZEN überschreiben (Tests)
+ *   sk       speisekarte.js für den Artikel-Durchgang (Vorgabe: die Datei selbst)
+ * @returns {Promise<{ zustand: object, konflikt?: true, pause?: true }>}
  */
 async function weiter(o) {
+  const G = Object.assign({}, GRENZEN, o.grenzen || {});
   const uhr = typeof o.uhr === 'function' ? o.uhr : Date.now;
   const start = o.start != null ? o.start : uhr();
   const budget = o.budgetMs != null ? o.budgetMs : GRENZEN.zeitMs;
@@ -354,7 +399,7 @@ async function weiter(o) {
   const grenze = o.grenzeMs != null ? o.grenzeMs : GRENZEN.etappeMs;
   const frist = () => {
     const rest = grenze - (uhr() - start);
-    return rest < GRENZEN.abrufMinMs ? 0 : Math.min(GRENZEN.abrufMs, rest);
+    return rest < G.abrufMinMs ? 0 : Math.min(G.abrufMs, rest);
   };
   // Brachte eine Seite nichts Neues (alles am Rand schon gezählt), darf die
   // Etappe kurz überziehen, damit sie nie auf derselben Seite stehen bleibt
@@ -435,6 +480,10 @@ async function weiter(o) {
     z = k;
     url = naechste;
   }
+  // Zählen fertig und nichts offen: in derselben Etappe die Artikel
+  if (z.fertig && !z.offen && !z.fehler) {
+    return sa().etappe({ o, G, key, stand, z, fenster, ende, frist, zeitstempel });
+  }
   return { zustand: z };
 }
 
@@ -475,10 +524,13 @@ function barProzent(cash, truck) {
   return Math.min(99, Math.max(1, Math.round(cash / truck * 100)));
 }
 
-/** Für den Browser: nur Zustand und Zählwerte, keine Codes */
-function fuerAntwort(roh) {
+/** Für den Browser: nur Zustand und Zählwerte, keine Codes.
+    o.sk: speisekarte.js für die Zuordnung der Artikel; o.pause: SumUp hat in
+    dieser Etappe mit 429 gebremst (steht nur in der Antwort, nie im Speicher) */
+function fuerAntwort(roh, o) {
+  const mehr = (a) => (o && o.pause ? Object.assign(a, { pause: true }) : a);
   const z = roh && typeof roh === 'object' ? normal(roh, roh.jahr) : null;
-  if (!z) return { zustand: 'nie', fehler: null, anzahl: 0, bis: null, bar: null, probe: null, aktualisiert: null };
+  if (!z) return mehr({ zustand: 'nie', fehler: null, anzahl: 0, bis: null, bar: null, probe: null, aktualisiert: null, artikel: sa().fuerAntwort(null) });
   const a = z.anzahl;
   const truck = a.POS + a.CASH + a.sonst;
   let probe = null;
@@ -490,7 +542,7 @@ function fuerAntwort(roh) {
         .filter((x) => x[0]).sort((x, y) => y[1] - x[1]).slice(0, GRENZEN.namenMax).map((x) => x[0]),
     };
   }
-  return {
+  return mehr({
     zustand: zustandVon(z),
     fehler: z.fehler,
     anzahl: truck + a.ECOM,
@@ -498,11 +550,14 @@ function fuerAntwort(roh) {
     bar: barProzent(a.CASH, truck),
     probe,
     aktualisiert: z.aktualisiert,
-  };
+    artikel: sa().fuerAntwort(z, o && o.sk),
+  });
 }
 
 module.exports = {
   KEY, GRENZEN,
   jahresFenster, istGutscheinOderPass, zustandVon,
   weiter, auswertung, fuerAntwort, barProzent,
+  // gemeinsame Hilfen für lib/sumup-artikel.js
+  normal, mitFrist, listeUrl, folgeUrl, einzelUrl, produktListe, artikelName, lesen, schreiben,
 };

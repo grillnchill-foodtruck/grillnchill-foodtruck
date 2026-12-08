@@ -30,6 +30,18 @@
  * wochentag nehmen dann SumUp als Quelle („aus meiner Kasse“). Kubis
  * Eingabe für tage hat Vorrang.
  *
+ * ARTIKEL AUS SUMUP (Teil E)
+ * -------------------------
+ * lib/sumup-artikel.js zählt die Artikel der Truck-Zahlungen. Ist dieser
+ * Durchgang fertig und kommen mindestens 100 Burger (MIN_SUMUP) zusammen,
+ * gelten die Artikel „aus meiner Kasse“: burger und pommes, wenn Kubi dort
+ * nichts eingetragen hat (seine Zahl hat Vorrang), nummer1 (Top 3),
+ * beilage (Anteil Süßkartoffel; Lieblingsdip aus SumUp, wenn es dort Dips
+ * gibt, sonst aus dem Shop) und doppelt. kassenArtikel() rechnet die
+ * Zuordnung mit derselben Logik wie die Shop-Kennzahlen um (gleiche
+ * Reihenfolge bei Gleichstand, gleiche Doppel-Patty-Regel). Ohne fertige
+ * Artikel bleibt alles wie zuvor.
+ *
  * DOPPELTES PATTY
  * ---------------
  * Gezählt wird der Bestandteil 'extra-double' plus die Burger, die schon
@@ -242,14 +254,33 @@ function kennzahlen(tage, sk) {
   };
 }
 
+/**
+ * Artikel aus SumUp (lib/sumup-artikel.js auswertung) in dieselbe Form wie
+ * die Shop-Kennzahlen bringen: ein künstlicher Tag mit artikel[id] = [Stück].
+ * @returns {{ fertig, burger, burgerTop, beilagen, dipTop, doppelt } | null}
+ */
+function kassenArtikel(aus, sk) {
+  if (!aus || !aus.zuordnung || !sk) return null;
+  const zu = aus.zuordnung;
+  const artikel = {};
+  for (const id of Object.keys(zu.burger || {})) artikel[id] = [Number(zu.burger[id]) || 0];
+  for (const id of Object.keys(zu.dips || {})) artikel[id] = [Number(zu.dips[id]) || 0];
+  artikel.pommes = [Number(zu.pommes) || 0];
+  artikel.spommes = [Number(zu.spommes) || 0];
+  artikel[EXTRA_DOUBLE] = [Number(zu.extraDouble) || 0];
+  const s = kennzahlen([{ artikel }], sk).shop;
+  return { fertig: aus.fertig === true, burger: s.burger, burgerTop: s.burgerTop, beilagen: s.beilagen, dipTop: s.dipTop, doppelt: s.doppelt };
+}
+
 /* ---------------- Folien ---------------- */
 
 /**
  * Liste der Folien in fester Reihenfolge. Eine Folie erscheint nur, wenn ihre
  * Bedingung erfüllt ist. Jede Folie trägt ihre Werte und die fertigen Texte
  * (gross, text, kicker, extra, quelle); gezeichnet wird im Admin-Tool.
- * @param {{jahr, basis, shop, google, eingaben, sumup}} d
+ * @param {{jahr, basis, shop, google, eingaben, sumup, artikel}} d
  *   sumup: Auswertung aus lib/sumup-jahr.js (auswertung) oder null
+ *   artikel: kassenArtikel() aus den SumUp-Artikeln oder null
  */
 function folien(d) {
   const jahr = Number(d && d.jahr);
@@ -259,6 +290,8 @@ function folien(d) {
   const genug = bestellungen >= MIN_BESTELLUNGEN;
   const s0 = d && d.sumup;
   const su = s0 && s0.fertig === true && (Number(s0.gesamt) || 0) >= MIN_SUMUP ? s0 : null;
+  const k0 = d && d.artikel;
+  const ka = k0 && k0.fertig === true && (Number(k0.burger) || 0) >= MIN_SUMUP ? k0 : null;   // Artikel aus SumUp
   const out = [];
   const eingabe = (f) => {
     const n = Number(e[f]);
@@ -270,8 +303,13 @@ function folien(d) {
   if (su) {
     out.push({ id: 'bestellungen', zahl: su.gesamt, gross: zahl(su.gesamt), text: 'Bestellungen habe ich ' + jahr + ' für euch fertig gemacht.', quelle: KASSE });
   }
-  eingabe('burger');
-  eingabe('pommes');
+  // Burger und Pommes: Kubis Eingabe vor SumUp
+  const hatEingabe = (f) => Number.isInteger(Number(e[f])) && Number(e[f]) > 0;
+  if (hatEingabe('burger')) eingabe('burger');
+  else if (ka) out.push({ id: 'burger', zahl: ka.burger, gross: zahl(ka.burger), text: TEXT.burger, quelle: KASSE });
+  const kaPommes = ka ? (Number(ka.beilagen.pommes) || 0) + (Number(ka.beilagen.spommes) || 0) : 0;
+  if (hatEingabe('pommes')) eingabe('pommes');
+  else if (kaPommes > 0) out.push({ id: 'pommes', zahl: kaPommes, gross: zahl(kaPommes), text: TEXT.pommes, quelle: KASSE });
 
   // Tage: Kubis Eingabe vor SumUp (Tage mit mindestens einer Truck-Zahlung)
   const tageEin = Number(e.tage);
@@ -303,8 +341,10 @@ function folien(d) {
   eingabe('km');
   eingabe('orte');
 
-  const top = Array.isArray(shop.burgerTop) ? shop.burgerTop.filter((b) => b && b.stueck > 0) : [];
-  if (genug && top.length) {
+  const topVon = (q) => (Array.isArray(q.burgerTop) ? q.burgerTop.filter((b) => b && b.stueck > 0) : []);
+  const kaTop = ka ? topVon(ka) : [];
+  const top = kaTop.length ? kaTop : (genug ? topVon(shop) : []);
+  if (top.length) {
     const plaetze = top.slice(1).map((b, i) => 'Platz ' + (i + 2) + ': ' + b.name);
     out.push({
       id: 'nummer1',
@@ -312,7 +352,7 @@ function folien(d) {
       kicker: TEXT.nummer1,
       gross: top[0].name,
       text: plaetze.join(' · ') || null,
-      quelle: QUELLE,
+      quelle: kaTop.length ? KASSE : QUELLE,
     });
   }
 
@@ -322,26 +362,32 @@ function folien(d) {
     out.push({ id: 'liefern', anteil: lf, gross: prozent(lf, 1, 99), text: TEXT.liefern, quelle: QUELLE });
   }
 
-  const bl = shop.beilagen || {};
+  // Beilage: SumUp, sobald dort mindestens 10 Portionen stehen; der Dip aus
+  // SumUp, wenn es dort Dips gibt, sonst aus dem Shop
+  const kaBl = kaPommes >= 10 ? ka.beilagen : null;
+  const bl = kaBl || shop.beilagen || {};
   const pommesGesamt = (Number(bl.pommes) || 0) + (Number(bl.spommes) || 0);
   if (pommesGesamt >= 10) {
     const suess = (Number(bl.spommes) || 0) / pommesGesamt;
     const art = suess > 0.5 ? 'suess' : 'klassisch';
     const anteil = art === 'suess' ? suess : 1 - suess;
+    const dip = (kaBl && ka.dipTop) || shop.dipTop;
     out.push({
       id: 'beilage', art, anteil,
       gross: prozent(anteil, null, anteil < 1 ? 99 : 100),
       text: art === 'suess' ? TEXT.beilageSuess : TEXT.beilageKlassisch,
-      extra: shop.dipTop && shop.dipTop.name ? 'Lieblingsdip: ' + shop.dipTop.name : null,
-      quelle: QUELLE,
+      extra: dip && dip.name ? 'Lieblingsdip: ' + dip.name : null,
+      quelle: kaBl ? KASSE : QUELLE,
     });
   }
 
-  const dp = shop.doppelt;
-  if (dp && typeof dp.anteil === 'number' && dp.anteil >= 0.1 && (Number(shop.burger) || 0) >= 20) {
+  // Doppeltes Patty: mit SumUp-Artikeln nur aus SumUp (gleiche Schwellen)
+  const dp = ka ? ka.doppelt : shop.doppelt;
+  const dpBurger = ka ? ka.burger : shop.burger;
+  if (dp && typeof dp.anteil === 'number' && dp.anteil >= 0.1 && (Number(dpBurger) || 0) >= 20) {
     // „Jeder 1.“ hieße „jeder Burger“; ab zwei Dritteln bleibt es bei „jeder 2.“
     const n = Math.max(2, Math.round(1 / dp.anteil));
-    out.push({ id: 'doppelt', anteil: dp.anteil, n, gross: 'Jeder ' + n + '.', text: TEXT.doppelt, quelle: QUELLE });
+    out.push({ id: 'doppelt', anteil: dp.anteil, n, gross: 'Jeder ' + n + '.', text: TEXT.doppelt, quelle: ka ? KASSE : QUELLE });
   }
 
   // Barquote: CASH geteilt durch alle Truck-Zahlungen, nur wenn es Bar und Karte gab
@@ -370,5 +416,5 @@ module.exports = {
   zahl, prozent, komma, tagMonat,
   standardJahr, erlaubteJahre, jahrAus,
   pruefeEingaben, eingabenFuerAntwort,
-  kennzahlen, folien,
+  kennzahlen, kassenArtikel, folien,
 };

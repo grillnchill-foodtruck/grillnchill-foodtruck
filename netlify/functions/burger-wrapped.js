@@ -6,7 +6,8 @@
  *   GET  ?jahr=2026                  -> Daten und Folien
  *   POST { jahr, eingaben: {...} }   -> Kubis Truck-Zahlen speichern, Antwort wie GET
  *   POST { jahr, sumup: 'weiter' }   -> eine Etappe SumUp-Abgleich (harte Grenze 8,5 s ab Handlerstart;
- *                                       nach 5,5 s beginnt keine neue Seite mehr)
+ *                                       nach 5,5 s beginnt keine neue Seite mehr;
+ *                                       danach in derselben Etappe die Artikel)
  *                                       -> { ok, jahr, sumup }
  *
  *   -> { ok, jahr, stand,
@@ -14,7 +15,9 @@
  *        shop:     { burger, burgerTop, wochentag, liefern, beilagen, dipTop, doppelt },
  *        google:   { rating, total } | null,
  *        eingaben: { burger, pommes, tage, events, km, orte, highlight, geaendertAm },
- *        sumup:    { zustand, fehler, anzahl, bis, bar, probe, aktualisiert },
+ *        sumup:    { zustand, fehler, anzahl, bis, bar, probe, aktualisiert,
+ *                    artikel: { zustand, fertig, zahlungen, truck, burger, pommes, unbekannt },
+ *                    pause? },                pause nur nach 429 von SumUp in dieser Etappe
  *        folien:   [ { id, ...werte, gross, text, ... } ] }
  *
  * jahr: laufendes Jahr (Berlin) oder Vorjahr. Ohne jahr gilt vom 1. bis
@@ -37,7 +40,9 @@
  * SumUp: lib/sumup-jahr.js, Zustand unter wrapped:sumup:<jahr>. GET liest nur
  * den gespeicherten Stand; abgeglichen wird nur auf POST { sumup: 'weiter' },
  * der Browser ruft so lange weiter, bis der Stand nicht mehr „laeuft“. Der
- * Schlüssel SUMUP_API_KEY bleibt auf dem Server.
+ * Schlüssel SUMUP_API_KEY bleibt auf dem Server. Artikel aus SumUp (Teil E):
+ * lib/sumup-artikel.js, Feld produkte im selben Zustand; die Folien nehmen
+ * sie über bw.kassenArtikel().
  * Kein Umsatz, keine Kundendaten, kein Name des Ändernden in der Antwort.
  * ----------------------------------------------------------------------------
  */
@@ -51,6 +56,7 @@ const tw = require('./lib/tageswerte');
 const bw = require('./lib/burger-wrapped');
 const google = require('./lib/google-bewertungen');
 const sj = require('./lib/sumup-jahr');
+const sa = require('./lib/sumup-artikel');
 
 const SK = require('../../speisekarte.js');
 
@@ -177,15 +183,18 @@ async function sammle(jahr, jetzt) {
     shop,
     google: g,
     eingaben,
-    sumup: suLesefehler ? Object.assign(sj.fuerAntwort(null), { zustand: 'fehler', fehler: 'lesen' }) : sj.fuerAntwort(su),
-    folien: bw.folien({ jahr, basis, shop, google: g, eingaben, sumup: sj.auswertung(su) }),
+    sumup: suLesefehler ? Object.assign(sj.fuerAntwort(null), { zustand: 'fehler', fehler: 'lesen' }) : sj.fuerAntwort(su, { sk }),
+    folien: bw.folien({ jahr, basis, shop, google: g, eingaben, sumup: sj.auswertung(su), artikel: bw.kassenArtikel(sa.auswertung(su, sk), sk) }),
   };
 }
 
 exports.handler = async (event) => {
   const t0 = Date.now();
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
-  const halt = await schutz(event, { name: 'burger-wrapped', max: 60, maxKB: 8 });
+  // 120 je 10 min: der Abgleich ruft Etappe um Etappe (je bis 9 s plus kurze
+  // Pause), der Artikel-Durchgang braucht rund 70 davon am Stück; mit 60 hielte
+  // die Bremse den Dauerlauf knapp an. Laden und Speichern kommen dazu.
+  const halt = await schutz(event, { name: 'burger-wrapped', max: 120, maxKB: 8 });
   if (halt) return halt;
   if (event.httpMethod !== 'GET' && event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
 
@@ -222,8 +231,9 @@ exports.handler = async (event) => {
         apiKey: process.env.SUMUP_API_KEY || '',
         jetzt,
         start: t0,
+        sk: SK,
       });
-      return json(200, { ok: true, jahr, sumup: sj.fuerAntwort(r.zustand) });
+      return json(200, { ok: true, jahr, sumup: sj.fuerAntwort(r.zustand, { sk: SK, pause: r.pause === true }) });
     }
     if (event.httpMethod === 'POST') {
       // Ohne eingaben-Objekt nichts schreiben (sonst wären alle Felder leer)
