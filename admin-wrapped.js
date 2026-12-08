@@ -250,12 +250,19 @@
     busy($('wrSumupBtn'), SU.aktiv);
   }
 
+  /* Fortschritt eines Stands: Zahlungen, bis wohin gelesen, Artikel geprüft */
+  function markeVon(su) {
+    var a = su && su.artikel;
+    return su ? su.anzahl + '|' + su.bis + '|' + (a ? a.zahlungen : '') : null;
+  }
+
   /* Eine Etappe nach der anderen, solange Zählen oder Artikel-Durchgang
      „laeuft“. Schließen oder Abmelden bricht harmlos ab, der Stand bleibt. */
   function sumupLos() {
     if (SU.aktiv || !D || !D.sumup || !admin()) return;
     var meine = seq, jahr = D.jahr;
-    SU.aktiv = true; SU.hinweis = null; SU.gleich = 0; SU.letzt = null; SU.pausen = 0; SU.nochmal = 0; SU.warten = null;
+    // SU.letzt beginnt mit dem geladenen Stand: Schon der erste Schritt ohne Fortschritt zählt
+    SU.aktiv = true; SU.hinweis = null; SU.gleich = 0; SU.letzt = markeVon(D.sumup); SU.pausen = 0; SU.nochmal = 0; SU.warten = null;
     sumupZeile();
     ansage('SumUp-Abgleich gestartet.');
     var spaeter = function (ms) {
@@ -310,11 +317,12 @@
           // Kommt dreimal nichts dazu (auch bei den Artikeln), lieber anhalten als endlos fragen.
           // Gekoppelt an GRENZEN.haengtMax (3) in lib/sumup-jahr.js: Eine Zahlung, die immer
           // scheitert, zählt dort in der dritten Etappe als fehlend; bis dahin gibt es höchstens
-          // zwei Schritte ohne Fortschritt, hier hält erst der dritte an. Steigt haengtMax über 3,
-          // hält diese Schleife an, bevor die Zahlung übersprungen wird.
+          // zwei Schritte ohne Fortschritt, hier hält erst der dritte an (auch der erste Schritt
+          // zählt, verglichen mit dem geladenen Stand). Steigt haengtMax über 3, hält diese
+          // Schleife an, bevor die Zahlung übersprungen wird.
           // Nach einem Schritt ohne Fortschritt 2 s warten statt 250 ms: So zählt eine Zahlung
           // nicht schon nach 1 bis 2 s Aussetzer bei SumUp als fehlend.
-          var marke = su.anzahl + '|' + su.bis + '|' + (a ? a.zahlungen : '');
+          var marke = markeVon(su);
           var still = marke === SU.letzt;
           SU.gleich = still ? SU.gleich + 1 : 0;
           SU.letzt = marke;
