@@ -25,6 +25,10 @@
  *      zwei Tabs), geänderte Bestellung klärt erst die vorige, Laden mit
  *      offenem Vorgang, 422 beim ersten Versuch (M1), storage-Ereignis (M2),
  *      abgelaufener Vorgang (M8), showOrderError (M9)
+ *   K  Gesamtprüfung mit dem echten submitOrder: offener Barvorgang auch vor
+ *      Online, Apple Pay und Google Pay klären (C1, Weg 1 und „Nochmal
+ *      prüfen“ im Zustand „neu“ als Weg 2), nur geänderter Termin (Minor 4),
+ *      ohne nutzbaren Speicher Fehlerbox mit Telefon und E-Mail (Minor 5)
  *   H  Neue Texte in allen acht Sprachen, ohne Gedankenstrich
  *
  * Alle Werte sind erfunden.
@@ -396,7 +400,41 @@ function auftragBeispiel(extra) {
       ok('B13 Löschen mit passender Referenz', w.ls.getItem('gnc_bar_vorgang_v1') === null);
       w.ls.setItem('gnc_bar_vorgang_v1', '{kaputt');
       ok('B14 kaputter Eintrag zählt nicht als offen', w.ctx.barVorgangLesen() === null);
+
+      // Gesamtprüfung Minor 4: der Vorbestell-Termin gehört zur Bestellung
+      const ohne = w.ctx.barFingerabdruck(w.form, 'cash', '');
+      const morgen = w.ctx.barFingerabdruck(w.form, 'cash', 'Morgen ab 11:15');
+      ok('B15 anderer Vorbestell-Termin: anderer Fingerabdruck', ohne !== morgen);
+      ok('B16 gleicher Termin: gleicher Fingerabdruck', morgen === w.ctx.barFingerabdruck(w.form, 'cash', 'Morgen ab 11:15'));
+      ok('B17 kein Termin (leer, null, fehlt) zählt gleich', ohne === w.ctx.barFingerabdruck(w.form, 'cash', null) && ohne === w.ctx.barFingerabdruck(w.form, 'cash'));
     }
+  }
+  {
+    // bestellTermin: dieselbe Regel für Bestellung (scheduledFor) und Fingerabdruck
+    const { code, fehlt } = teile(HTML, ['bestellTermin']);
+    ok('B18 bestellTermin gefunden', !fehlt.length, fehlt);
+    if (!fehlt.length) {
+      const ctx = {
+        checkoutMode: 'pickup', firmaCheckout: null,
+        t: (k) => ({ 'co.preorder_when': '{day} ab {time}', 'co.today': 'Heute', 'co.firma_termin': 'Firma {day} {time}' }[k] || k),
+        formatPreorderWhen: (next, mode) => (next ? 'Morgen ab ' + (mode === 'delivery' ? '11:45' : '11:15') : ''),
+        firmaTerminText: () => ctx.__firma || null,
+      };
+      vm.createContext(ctx);
+      vm.runInContext(code, ctx);
+      const T = (os, pay) => ctx.bestellTermin(os, pay);
+      ok('B19 geöffnet: kein Termin', T({ mode: 'open', delivery: true }, 'cash') === '');
+      ok('B20 Vorbestellung: Termin aus formatPreorderWhen', T({ mode: 'preorder', next: { offset: 1 } }, 'cash') === 'Morgen ab 11:15');
+      ctx.checkoutMode = 'delivery';
+      ok('B21 Lieferung vor dem Lieferstart: heute ab Lieferstart', T({ mode: 'open', delivery: true, deliveryPreorder: true, deliveryFromStr: '14:30' }, 'cash') === 'Heute ab 14:30');
+      ctx.__firma = { day: 'Freitag', time: '12:00' };
+      ok('B22 Firmen-Mittag mit Lieferung: fester Termin der Gruppe', T({ mode: 'open', delivery: true }, 'firma') === 'Firma Freitag 12:00'
+        && T({ mode: 'open', delivery: true }, 'cash') === '');
+    }
+    const so = funktion(HTML, 'submitOrder') || '';
+    ok('B23 submitOrder: Fingerabdruck mit bestellTermin vor dem Lesen des Vorgangs, scheduledFor aus derselben Regel',
+      /barFingerabdruck\(form, pay, bestellTermin\(getOrderingState\(\), pay\)\)/.test(so) && /let scheduledFor = bestellTermin\(os, pay\);/.test(so)
+      && so.indexOf('bestellTermin(getOrderingState(), pay)') < so.indexOf('barVorgangLesen()'));
   }
 
   /* ======================================================================
@@ -518,11 +556,15 @@ function auftragBeispiel(extra) {
     const gutschein = so.indexOf("fetchMitFrist('/voucher-check'");
     const pause = so.indexOf('SHOP_STATUS.paused');
     ok('D2 offener Barvorgang mit gleichem Fingerabdruck wird vor Pause, Bestand und Gutschein-Prüfung erkannt',
-      lesen > 0 && /barFingerabdruck\(form, pay\)/.test(so) && lesen < pause && lesen < gutschein && /\.fp === barFp/.test(so), { lesen, pause, gutschein });
+      lesen > 0 && /barFingerabdruck\(form, pay, /.test(so) && lesen < pause && lesen < gutschein && /\.fp === barFp/.test(so), { lesen, pause, gutschein });
     ok('D3 Sperre (ungeklärte Online-Zahlung) gilt auch für bar und Firmenrechnung, vor jedem Weg',
       sperre > 0 && sperre < so.indexOf('checkoutBusy = true') && sperre < lesen && sperre < so.indexOf('barAbschicken('));
-    ok('D4 gleicher Vorgang: denselben gespeicherten Körper noch einmal senden', /if \(offen && offen\.fp === barFp\)[\s\S]{0,300}return barAbschicken\(offen\)/.test(so));
-    ok('D5 neuer Vorgang mit neuer Referenz und gespeichertem Körper', /barVorgangAnlegen\(barFp, \{ \.\.\.orderData, reference: 'GNC-' \+ Date\.now\(\) \}\)/.test(so)
+    // Gesamtprüfung C1: der offene Barvorgang wird für JEDE Zahlart gelesen, auch online
+    ok('D4 gleicher Vorgang: denselben gespeicherten Körper noch einmal senden; offener Vorgang auch vor einer Online-Zahlung gelesen',
+      /const offenBar = barVorgangLesen\(\);\s*if \(offenBar\) \{\s*if \(barFp && offenBar\.fp === barFp\) return barAbschicken\(offenBar\);/.test(so)
+      && !/if \(barFp\) \{\s*const offen/.test(so));
+    ok('D5 neuer Vorgang mit neuer Referenz und gespeichertem Körper (Abdruck mit dem Termin aus dem Körper)',
+      /barVorgangAnlegen\(barFingerabdruck\(form, pay, scheduledFor\), \{ \.\.\.orderData, reference: 'GNC-' \+ Date\.now\(\) \}\)/.test(so)
       && /return barAbschicken\(vorgang, true\)/.test(so));
     const fr = varZeile(HTML, 'FRISTEN') || '';
     let F = {};
@@ -987,9 +1029,9 @@ function auftragBeispiel(extra) {
     });
     {
       const so = funktion(HTML, 'submitOrder') || '';
-      const klaeren = so.indexOf('barVorigeKlaeren(offen)');
-      ok('I13 submitOrder: andere Bestellung bei offenem Vorgang klärt erst die vorige, vor Pause, Bestand und Gutschein',
-        /if \(offen && offen\.fp === barFp\) return barAbschicken\(offen\);[\s\S]{0,700}if \(offen && !\(await barVorigeKlaeren\(offen\)\)\) return;/.test(so)
+      const klaeren = so.indexOf('barVorigeKlaeren(offenBar)');
+      ok('I13 submitOrder: andere Bestellung bei offenem Vorgang klärt erst die vorige, vor Pause, Bestand und Gutschein; danach verfällt ein Wallet-Wunsch',
+        /if \(barFp && offenBar\.fp === barFp\) return barAbschicken\(offenBar\);[\s\S]{0,700}if \(!\(await barVorigeKlaeren\(offenBar\)\)\) \{ GP\.token = null; return; \}/.test(so)
         && klaeren > 0 && klaeren < so.indexOf('SHOP_STATUS.paused'), klaeren);
       const rc = funktion(HTML, 'renderCart') || '';
       ok('I14 Erfolgsseite nennt, dass die vorige Bestellung angekommen ist und die Änderung nicht rausging',
@@ -1129,6 +1171,235 @@ function auftragBeispiel(extra) {
   }
 
   /* ======================================================================
+     K  Gesamtprüfung: offener Barvorgang vor einer Online-Zahlung (C1),
+        Termin im Fingerabdruck (Minor 4), ohne nutzbaren Speicher (Minor 5)
+        Das ECHTE submitOrder läuft in der Sandbox; Netz, Kasse und
+        Oberfläche sind Attrappen. send-email und sumup-checkout landen in
+        einer gemeinsamen Liste, damit die Reihenfolge prüfbar ist.
+     ====================================================================== */
+  abschnitt('K  Gesamtprüfung: Barvorgang vor Online-Zahlung klären (C1), Termin im Abdruck (Minor 4), ohne Speicher (Minor 5)');
+  const K_TEILE = I_TEILE.concat(['submitOrder', 'triggerCheckoutSubmit', 'barFingerabdruck', 'bestellTermin', 'barOhneSpeicherZeigen']);
+  function kasseWelt(o) {
+    o = o || {};
+    const { code, fehlt } = teile(HTML, K_TEILE);
+    let uhr = 1765000000000;
+    const log = [], aufrufe = [];
+    const mailAntworten = o.mail || [];
+    let ls = speicher({});
+    const dom = miniDom();
+    const footer = dom.mit('cartFooter');
+    dom.mit('coMinWarn', footer); dom.mit('summe', footer); dom.mit('coSubmit', footer);
+    const feld = (v) => ({ value: v });
+    const form = {
+      'co-first': feld('Erika'), 'co-last': feld('Probe'), 'co-phone': feld('+49 151 00000000'), 'co-email': feld('erika.probe@example.test'),
+      'co-note': feld(''), 'co-street': feld(''), 'co-zip': feld(''), 'co-city': feld(''), 'co-company': feld(''),
+      'co-inv-street': feld(''), 'co-inv-zip': feld(''), 'co-inv-city': feld(''),
+      'co-pickup-time': { value: 'asap', selectedIndex: 0, options: [{ text: 'So schnell wie möglich' }] },
+      zahlart: o.pay || 'cash',
+      querySelector(sel) { return /name="pay"/.test(sel) ? { value: form.zahlart } : null; },
+    };
+    const holeId = dom.document.getElementById;
+    dom.document.getElementById = (id) => (id === 'checkoutForm' ? form : holeId(id));
+    dom.document.querySelector = (sel) => (/name="pay"/.test(sel) ? { value: form.zahlart } : null);
+    let os = { mode: 'open', pickup: true, delivery: true };
+    const ctx = {
+      console: { error() {}, warn() {}, log() {} }, Date: { now: () => uhr }, JSON, Object, String, Number, Math, Array, Promise,
+      document: dom.document, navigator: { onLine: true }, window: { location: { href: '/', pathname: '/' } },
+      cart: JSON.parse(JSON.stringify(KORB_I)), checkoutStep: 'details', checkoutMode: 'pickup', lastCompletedOrder: null,
+      checkoutBusy: false, checkoutHintT: 0, groupOrderNote: '', firmaCheckout: null, testPromoApplied: false, testOrderCode: '',
+      APPLEPAY_WUNSCH: false, GOOGLEPAY_WUNSCH: false, GP: { token: null },
+      SHOP_STATUS: { paused: false }, voucherApplied: null, promoApplied: false, ACCOUNT: { email: '' }, loyaltyKind: null,
+      deliveryZone: null, deliveryDistance: null, tipPercent: 0, TEST_TOTAL: 1, PROMO_MIN_ORDER: 0, PROMO_CODE: 'X', LOYALTY_GOAL_EUR: 100,
+      TEST_MODE_NO_BACKEND: false, APP_FORCED: false, PENDING_STORE_KEY: 'gnc_pending_v1', MENU: [{ id: 'kubis', name: 'Kubis' }],
+      SK: { trinkgeldBetrag: () => 0, gesamtbetrag: (x) => x.warenwert + x.liefergebuehr + x.trinkgeld },
+      clearTimeout: () => {}, setTimeout: () => 0,
+      t: (k) => '[' + k + ']', escG: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
+      warteMs: (ms) => { uhr += ms; return Promise.resolve(); },
+      fetchMitFrist: (url, opt, ms) => {
+        aufrufe.push({ art: 'mail', url, opt, ms }); uhr += 50;
+        const a = mailAntworten.length ? mailAntworten.shift() : antwort(200, { sent: 2, abholnr: 5 });
+        return typeof a === 'function' ? a() : Promise.resolve(a);
+      },
+      kasseAnfragen: (schluessel, inhalt) => {
+        const anfrage = JSON.parse(inhalt);
+        aufrufe.push({ art: 'kasse', anfrage });
+        return Promise.resolve({ art: 'ok', daten: { reference: anfrage.reference, id: 'ck-k', zahlweg: anfrage.zahlweg, hosted_checkout_url: 'https://checkout.example/ck-k' } });
+      },
+      zahlungGesperrt: () => false, zahlungPruefungZeigen: () => log.push(['pruefZeigen']), validateCheckoutForm: () => true,
+      gncBusy: () => {}, lockCheckoutForm: () => {}, setCheckoutHint: () => {}, flashCartNotice: (x) => log.push(['hinweis', x]),
+      releaseCheckout: () => { ctx.checkoutBusy = false; log.push(['frei']); },
+      resetCheckoutSubmitLabel: () => { ctx.checkoutBusy = false; log.push(['reset']); },
+      isSoldOut: () => false, coVollerName: (a, b) => [a, b].map((s) => String(s || '').trim()).filter(Boolean).join(' '),
+      firmaGewaehlt: () => true, getOrderingState: () => os,
+      formatPreorderWhen: (next) => (next ? 'Morgen ab 11:15' : ''), firmaTerminText: () => null,
+      accountLoggedIn: () => false, renderCart: () => { log.push(['render', ctx.checkoutStep]); ctx.barUnklarZeigen(false); },
+      promoActive: () => false, cartSubtotal: () => 19, dealDiscount: () => 0, promoDiscountFor: () => 0, voucherDiscount: () => 0, loyaltyDiscount: () => 0,
+      entryUnitPrice: () => 9.5, sideOption: () => ({ label: '' }), drinkName: () => '', dipShortName: () => '', splitVat: () => null,
+      promoTierPercent: () => 0, istInApp: () => false, buildVatSummary: () => null, getCustomerOrderCount: () => 0,
+      getLoyalty: () => ({ spent: 0 }), stempelFaktorJetzt: () => 1,
+      googlePayBereit: () => true, applePayBereit: () => false, direktZahlungAktiv: () => false, kasseSdkLaden: () => Promise.resolve(false),
+      idemSchluessel: (p) => p + '-test-schluessel-0001', buildOrderDescription: () => 'Bestellung',
+      handlePaymentReturn: () => log.push(['rueckkehr']), zahlungUnklarZeigen: () => log.push(['zahlUnklar']), kasseTabMerken: () => {},
+      applePayZahlen: () => log.push(['applepay']), googlePayZahlen: (d) => { log.push(['googlepay', d && d.zahlweg]); ctx.GP.token = null; },
+      kasseWidgetZeigen: () => log.push(['widget']), zahlungFehlerBox: () => log.push(['zahlFehlerBox']),
+      commitOrderSuccess: (x, snap) => log.push(['erfolg', x, snap]), saveCart: () => { try { ctx.localStorage.setItem('gnc_cart_v1', JSON.stringify(ctx.cart)); } catch (e) {} },
+      celebrateOrderSuccess: () => {}, firmaAbgelehnt: (g) => log.push(['firma', g]), abholnrAngekommen: () => {},
+    };
+    Object.defineProperty(ctx, 'localStorage', { get: () => { if (!ls) throw new Error('SecurityError'); return ls; }, configurable: true });
+    vm.createContext(ctx);
+    vm.runInContext(code + '\n;this.__offen = () => BAR_OFFEN;', ctx);
+    const bestellen = () => ctx.submitOrder({ preventDefault() {}, target: form });
+    const box = () => dom.document.getElementById('barUnklar');
+    const vorgang = () => { try { return JSON.parse(ls.getItem('gnc_bar_vorgang_v1') || 'null'); } catch (e) { return null; } };
+    return { ctx, log, aufrufe, form, dom, fehlt, box, vorgang, bestellen,
+      ohneSpeicher: (art) => { if (art === 'weg') ls = null; else ls.setItem = () => { throw new Error('QuotaExceededError'); }; },
+      setzeOs: (x) => { os = x; }, mails: () => aufrufe.filter((a) => a.art === 'mail'), kassen: () => aufrufe.filter((a) => a.art === 'kasse'),
+      hat: (n) => log.some((l) => l[0] === n), eintrag: (n) => log.find((l) => l[0] === n) };
+  }
+  // Ausgang für C1: Barbestellung, Antwort verloren (Netzfehler), „Kam deine Bestellung an?“
+  async function barUngeklaert(w) {
+    await w.bestellen();
+    const v = w.vorgang();
+    return { ref: v && v.reference, body: v && v.body };
+  }
+  {
+    const w0 = kasseWelt();
+    ok('K0 Bausteine gefunden (submitOrder, triggerCheckoutSubmit, barFingerabdruck, bestellTermin, barOhneSpeicherZeigen)', !w0.fehlt.length, w0.fehlt);
+
+    // C1 Weg 1: Barbestellung ungeklärt, Kunde wechselt auf Online und tippt „Bestellen“
+    await fall('K1', async () => {
+      const w = kasseWelt({ mail: [NETZ, NETZ] });
+      const alt = await barUngeklaert(w);
+      ok('K1a Ausgang: Barvorgang gespeichert, „Kam deine Bestellung an?“ steht', !!alt.ref && !!w.box(), alt);
+      w.form.zahlart = 'sumup';
+      await w.bestellen();
+      const m = w.mails();
+      ok('K1 Online-Zahlung bei ungeklärter Barbestellung: zuerst send-email mit dem gespeicherten Körper und Schlüssel, keine Kasse',
+        m.length === 2 && m[1].opt.headers['Idempotency-Key'] === 'bestaetigung-' + alt.ref && m[1].opt.body === alt.body
+        && w.kassen().length === 0 && w.aufrufe[w.aufrufe.length - 1].art === 'mail',
+        { arten: w.aufrufe.map((a) => a.art), schluessel: m[1] && m[1].opt.headers['Idempotency-Key'] });
+      ok('K1b weiter ungeklärt: Box mit Hinweis auf die vorige Bestellung, Vorgang bleibt, Knopf frei, keine Weiterleitung',
+        !!w.box() && w.box().getAttribute('data-art') === 'neu' && !!w.vorgang() && w.vorgang().reference === alt.ref
+        && w.ctx.checkoutBusy === false && w.ctx.window.location.href === '/', { box: !!w.box(), href: w.ctx.window.location.href });
+    });
+    await fall('K2', async () => {
+      const w = kasseWelt({ mail: [NETZ, antwort(200, { sent: 0, duplicate: true, abholnr: 21 })] });
+      const alt = await barUngeklaert(w);
+      w.form.zahlart = 'sumup';
+      await w.bestellen();
+      ok('K2 vorige Barbestellung kam an: deren Erfolgsseite mit Hinweis, keine Online-Kasse, Vorgang gelöscht',
+        w.kassen().length === 0 && w.ctx.checkoutStep === 'success' && !!w.ctx.lastCompletedOrder && w.ctx.lastCompletedOrder.reference === alt.ref
+        && w.ctx.lastCompletedOrder.voriger === true && w.ctx.lastCompletedOrder.abholnr === 21 && !w.vorgang() && w.ctx.window.location.href === '/',
+        { kassen: w.kassen().length, schritt: w.ctx.checkoutStep });
+    });
+    await fall('K3', async () => {
+      for (const [name, a] of [['400', antwort(400, { error: 'reference' })], ['403 firma', antwort(403, { error: 'firma', grund: 'limit', rest: 2 })]]) {
+        const w = kasseWelt({ mail: [NETZ, a] });
+        const alt = await barUngeklaert(w);
+        w.form.zahlart = 'sumup';
+        await w.bestellen();
+        const arten = w.aufrufe.map((x) => x.art);
+        ok('K3 vorige sicher nicht angekommen (' + name + '): erst send-email, dann genau eine Online-Kasse und Weiterleitung, Vorgang gelöscht',
+          JSON.stringify(arten) === JSON.stringify(['mail', 'mail', 'kasse']) && w.mails()[1].opt.body === alt.body
+          && w.kassen()[0].anfrage.order.payment === 'sumup' && w.ctx.window.location.href === 'https://checkout.example/ck-k'
+          && !w.vorgang() && !w.hat('erfolg') && !w.hat('firma'), { arten, href: w.ctx.window.location.href });
+      }
+    });
+    // Google Pay: Der Wunsch (Token) verfällt, wenn nicht bezahlt wird
+    await fall('K4', async () => {
+      const w = kasseWelt({ mail: [NETZ, NETZ] });
+      await barUngeklaert(w);
+      w.form.zahlart = 'sumup';
+      w.ctx.GOOGLEPAY_WUNSCH = true; w.ctx.GP.token = { probe: 'gp-token-erfunden' };
+      await w.bestellen();
+      ok('K4 Google Pay bei ungeklärter Barbestellung: keine Kasse, Token verworfen, kein Google-Pay-Abschluss',
+        w.kassen().length === 0 && w.ctx.GP.token === null && !w.hat('googlepay') && !!w.box(), { kassen: w.kassen().length, token: w.ctx.GP.token });
+      const w2 = kasseWelt({ mail: [NETZ, antwort(400, { error: 'reference' })] });
+      await barUngeklaert(w2);
+      w2.form.zahlart = 'sumup';
+      w2.ctx.GOOGLEPAY_WUNSCH = true; w2.ctx.GP.token = { probe: 'gp-token-erfunden' };
+      await w2.bestellen();
+      ok('K4b Google Pay, vorige abgelehnt: danach Kasse für Google Pay mit dem Token des Kunden',
+        w2.kassen().length === 1 && w2.kassen()[0].anfrage.zahlweg === 'googlepay' && w2.hat('googlepay'),
+        { arten: w2.aufrufe.map((a) => a.art), zahlweg: w2.kassen()[0] && w2.kassen()[0].anfrage.zahlweg });
+    });
+    // C1 Weg 2: Zustand „neu“ (geänderte Bestellung), dann Online gewählt und „Nochmal prüfen“
+    async function weg2(antwortDanach) {
+      const w = kasseWelt({ mail: [NETZ, NETZ, antwortDanach] });
+      const alt = await barUngeklaert(w);
+      w.ctx.cart = JSON.parse(JSON.stringify(KORB_I3));
+      w.ctx.renderCart();
+      await w.bestellen();                       // bar, geänderter Korb: vorige bleibt ungeklärt
+      const neuBox = !!w.box() && w.box().getAttribute('data-art') === 'neu';
+      w.form.zahlart = 'sumup';
+      await w.ctx.barNochmalPruefen(null);
+      await ruhe(20);
+      return { w, alt, neuBox };
+    }
+    await fall('K5', async () => {
+      let { w, alt, neuBox } = await weg2(NETZ);
+      ok('K5a Ausgang Weg 2: Box „Das betrifft deine vorige Bestellung“ (neu)', neuBox);
+      ok('K5 Weg 2, weiter ungeklärt: „Nochmal prüfen“ mit Online gewählt schickt nur die vorige (gleicher Körper), keine Kasse',
+        w.mails().length === 3 && w.mails()[2].opt.body === alt.body && w.kassen().length === 0 && !!w.box() && !!w.vorgang(),
+        { arten: w.aufrufe.map((a) => a.art) });
+      ({ w, alt } = await weg2(antwort(200, { sent: 0, duplicate: true, abholnr: 22 })));
+      ok('K5b Weg 2, vorige kam an: Erfolgsseite der vorigen, keine Kasse',
+        w.kassen().length === 0 && w.ctx.checkoutStep === 'success' && w.ctx.lastCompletedOrder && w.ctx.lastCompletedOrder.reference === alt.ref,
+        { arten: w.aufrufe.map((a) => a.art), schritt: w.ctx.checkoutStep });
+      ({ w, alt } = await weg2(antwort(400, { error: 'reference' })));
+      const arten = w.aufrufe.map((a) => a.art);
+      ok('K5c Weg 2, vorige abgelehnt: erst send-email, dann die Online-Kasse für den geänderten Korb',
+        JSON.stringify(arten) === JSON.stringify(['mail', 'mail', 'mail', 'kasse']) && w.kassen()[0].anfrage.order.cartSnapshot.kubis.qty === 3,
+        { arten });
+    });
+
+    // Minor 4: nur der Vorbestell-Termin ist anders
+    await fall('K6', async () => {
+      const w = kasseWelt({ mail: [NETZ, NETZ] });
+      const alt = await barUngeklaert(w);
+      await w.bestellen();
+      ok('K6a gleicher Termin: gleicher Vorgang (Box „gleich“)', w.mails().length === 2 && w.mails()[1].opt.body === alt.body
+        && !!w.box() && w.box().getAttribute('data-art') === 'gleich');
+      const w2 = kasseWelt({ mail: [NETZ, NETZ] });
+      const alt2 = await barUngeklaert(w2);
+      w2.setzeOs({ mode: 'preorder', pickup: true, delivery: true, next: { offset: 1 } });
+      await w2.bestellen();
+      ok('K6 nur der Termin geändert: erst die vorige klären (gleicher Körper), nicht still den alten Körper als diese Bestellung',
+        w2.mails().length === 2 && w2.mails()[1].opt.body === alt2.body && !!w2.box() && w2.box().getAttribute('data-art') === 'neu',
+        { art: w2.box() && w2.box().getAttribute('data-art') });
+      const w3 = kasseWelt({ mail: [NETZ] });
+      w3.setzeOs({ mode: 'preorder', pickup: true, delivery: true, next: { offset: 1 } });
+      await w3.bestellen();
+      const v3 = w3.vorgang();
+      ok('K6b gespeicherter Abdruck passt zum Termin im Körper', !!v3 && JSON.parse(v3.body).order.scheduledFor === 'Morgen ab 11:15'
+        && v3.fp === w3.ctx.barFingerabdruck(w3.form, 'cash', 'Morgen ab 11:15') && v3.fp !== w3.ctx.barFingerabdruck(w3.form, 'cash', ''));
+    });
+
+    // Minor 5: Speichern des Vorgangs scheitert
+    await fall('K7', async () => {
+      for (const art of ['voll', 'weg']) {
+        const w = kasseWelt({ mail: [NETZ] });
+        w.ohneSpeicher(art);
+        await w.bestellen();
+        const fb = w.dom.document.querySelectorAll('.order-error-box')[0];
+        const h = fb ? fb.innerHTML : '';
+        ok('K7 ohne nutzbaren Speicher (' + art + '), ungeklärt: Fehlerbox mit Titel, Hinweis „nicht noch einmal bestellen“, Telefon und E-Mail, kein „Nochmal prüfen“',
+          !!fb && /\[co\.order_unsure_title\]/.test(h) && /\[co\.order_unsure_nostore\]/.test(h)
+          && /href="tel:\+4915118540604"/.test(h) && /href="mailto:info@grillnchill-foodtruck\.de"/.test(h)
+          && !/barNochmalPruefen/.test(h) && !w.box() && fb.getAttribute('role') === 'alert' && w.ctx.checkoutBusy === false, h);
+      }
+      const w = kasseWelt({ mail: [antwort(200, { sent: 2, abholnr: 6 })] });
+      w.ohneSpeicher('voll');
+      await w.bestellen();
+      ok('K7b ohne Speicher, aber angekommen: normale Erfolgsseite, keine Fehlerbox',
+        w.ctx.checkoutStep === 'success' && !w.dom.document.querySelectorAll('.order-error-box').length);
+      const w2 = kasseWelt({ mail: [NETZ] });
+      await w2.bestellen();
+      ok('K7c mit Speicher: wie bisher „Kam deine Bestellung an?“, keine Fehlerbox', !!w2.box() && !w2.dom.document.querySelectorAll('.order-error-box').length);
+    });
+  }
+
+  /* ======================================================================
      H  Texte
      ====================================================================== */
   abschnitt('H  Neue Texte in allen acht Sprachen');
@@ -1145,7 +1416,7 @@ function auftragBeispiel(extra) {
     for (const f of Object.keys(SPRACHEN)) vm.runInContext(lies(f), ctx, { filename: f });
     const I = vm.runInContext('I18N', ctx);
     const NEU = ['co.order_unsure_title', 'co.order_unsure', 'co.order_check_again', 'co.order_failed_call',
-      'co.order_unsure_changed', 'co.order_earlier_arrived'];
+      'co.order_unsure_changed', 'co.order_earlier_arrived', 'co.order_unsure_nostore'];
     const fehlt = [], strich = [];
     for (const l of Object.values(SPRACHEN)) {
       for (const k of NEU) {
@@ -1167,12 +1438,16 @@ function auftragBeispiel(extra) {
       de['co.order_unsure_changed'] === 'Das betrifft deine vorige Bestellung. Deine Änderung schicken wir erst, wenn das geklärt ist.'
       && de['co.order_earlier_arrived'] === 'Deine vorige Bestellung ist angekommen. Deine Änderung haben wir nicht geschickt. Ruf uns an, wenn du noch etwas ändern willst.',
       [de['co.order_unsure_changed'], de['co.order_earlier_arrived']]);
+    ok('H7 deutscher Text ohne nutzbaren Speicher (Gesamtprüfung Minor 5)',
+      de['co.order_unsure_nostore'] === 'Wir wissen nicht sicher, ob deine Bestellung angekommen ist. Bestell bitte nicht noch einmal, sondern ruf uns an oder schreib uns.',
+      de['co.order_unsure_nostore']);
     const unsure = Object.values(SPRACHEN).filter((l) => {
       const knopf = (I[l] || {})['co.order_check_again'] || '';
       return !knopf || !((I[l] || {})['co.order_unsure'] || '').includes(knopf);
     });
     ok('H4 Text nennt den Knopf in jeder Sprache wörtlich', unsure.length === 0, unsure);
-    const quellen = ['barUnklarZeigen', 'showOrderError', 'barErgebnis', 'submitOrder', 'warenkorbAbgleichen'].map((n) => funktion(HTML, n) || '').join('\n');
+    const quellen = ['barUnklarZeigen', 'showOrderError', 'barErgebnis', 'submitOrder', 'warenkorbAbgleichen', 'barOhneSpeicherZeigen', 'bestellTermin']
+      .map((n) => funktion(HTML, n) || '').join('\n');
     const benutzt = [...new Set([...quellen.matchAll(/\bt\('([a-z0-9_.]+)'\)/g)].map((m) => m[1]))];
     const unbekannt = benutzt.filter((k) => !de[k] || Object.values(SPRACHEN).some((l) => !(I[l] || {})[k]));
     ok('H5 alle benutzten Schlüssel existieren in allen Sprachen (' + benutzt.length + ')', unbekannt.length === 0, unbekannt);

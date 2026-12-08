@@ -13494,14 +13494,20 @@ async function submitOrder(e) {
      derselben Referenz noch einmal raus. Der Server erkennt sie und legt
      keine zweite Bestellung an. Deshalb vor Pause, Bestand und Gutschein:
      Die erste Bestellung kann den Gutschein oder den letzten Artikel schon
-     verbraucht haben. */
-  const barFp = pay === 'sumup' ? '' : barFingerabdruck(form, pay);
-  if (barFp) {
-    const offen = barVorgangLesen();
-    if (offen && offen.fp === barFp) return barAbschicken(offen);
+     verbraucht haben. Der Termin gehört zum Abdruck (Gesamtprüfung Minor 4):
+     Ist nur er anders, ist es eine andere Bestellung. */
+  const barFp = pay === 'sumup' ? '' : barFingerabdruck(form, pay, bestellTermin(getOrderingState(), pay));
+  const offenBar = barVorgangLesen();
+  if (offenBar) {
+    if (barFp && offenBar.fp === barFp) return barAbschicken(offenBar);
     // Etwas anderes bestellt, die vorige ist noch ungeklärt: erst sie klären
-    // (Prüfer I1). Weiter nur, wenn sie sicher nicht angekommen ist.
-    if (offen && !(await barVorigeKlaeren(offen))) return;
+    // (Prüfer I1). Das gilt auch vor einer Online-Zahlung, Apple Pay und
+    // Google Pay (Gesamtprüfung C1): Kam die Barbestellung an, wären es sonst
+    // zwei Bestellungen. Weiter nur, wenn sie sicher nicht angekommen ist.
+    // Sonst verfällt ein Google-Pay-Wunsch; abgebucht ist dabei nichts, das
+    // passiert erst nach dem Anlegen der Kasse (googlePayZahlen). Apple Pay
+    // öffnet sein Blatt ebenfalls erst danach.
+    if (!(await barVorigeKlaeren(offenBar))) { GP.token = null; return; }
   }
   if (SHOP_STATUS.paused) { releaseCheckout(); flashCartNotice(t('shop.paused_notice')); return; }
   const soldEntry = Object.values(cart).find(en => en && isSoldOut(en.menuId));
@@ -13521,17 +13527,7 @@ async function submitOrder(e) {
     flashCartNotice(t('co.delivery_cutoff'));
     return; // Lieferung an diesem Tag nicht möglich
   }
-  let scheduledFor = os.mode === 'preorder' ? formatPreorderWhen(os.next, checkoutMode) : '';
-  // Offen, aber Lieferstart noch nicht erreicht (z. B. Freitag vor 14:30):
-  // Lieferung wird als getimte Bestellung für den Lieferstart eingeplant.
-  if (!scheduledFor && checkoutMode === 'delivery' && os.deliveryPreorder && os.deliveryFromStr) {
-    scheduledFor = t('co.preorder_when').replace('{day}', t('co.today')).replace('{time}', os.deliveryFromStr);
-  }
-  // Firmen-Mittag aus der Gruppe: fester Liefertermin 12:00 Uhr
-  if (pay === 'firma' && checkoutMode === 'delivery') {
-    const ft = firmaTerminText();
-    if (ft) scheduledFor = t('co.firma_termin').replace('{day}', ft.day).replace('{time}', ft.time);
-  }
+  let scheduledFor = bestellTermin(os, pay);
 
   // Gutschein final serverseitig prüfen – für ALLE Arten (Kampagne, Empfehlung, Geschenk).
   // Zusätzlich lokale Sofort-Sperre: der eigene Empfehlungs-Code ist nie einlösbar.
@@ -13878,8 +13874,9 @@ async function submitOrder(e) {
   }
 
   // --- Bar / EC vor Ort und Firmenrechnung: Bestellung über send-email ---
-  // Eine Referenz je Bestellung, gespeichert mit dem fertigen Anfragekörper (Befund N2)
-  const vorgang = barVorgangAnlegen(barFp, { ...orderData, reference: 'GNC-' + Date.now() });
+  // Eine Referenz je Bestellung, gespeichert mit dem fertigen Anfragekörper (Befund N2).
+  // Abdruck mit genau dem Termin, der im Körper steht (Gesamtprüfung Minor 4)
+  const vorgang = barVorgangAnlegen(barFingerabdruck(form, pay, scheduledFor), { ...orderData, reference: 'GNC-' + Date.now() });
   return barAbschicken(vorgang, true);
 }
 
@@ -13907,8 +13904,11 @@ var BAR_OFFEN = null;              // { vorgang, auftrag, unklar }: dieser Tab w
    Testcode. Bewusst NICHT: Abholzeit „in 30 Minuten“ (hängt an der Uhr),
    Rabatte, Gutschein, Treue, Summen und Zähler. Die erste Bestellung kann
    Gutschein oder Prämie schon verbraucht haben; mit ihnen im Abdruck sähe
-   der zweite Versuch wie eine neue Bestellung aus. */
-function barFingerabdruck(form, pay) {
+   der zweite Versuch wie eine neue Bestellung aus.
+   termin: der Vorbestell- bzw. Liefertermin (scheduledFor, bestellTermin).
+   Ist nur er anders, ist es eine andere Bestellung (Gesamtprüfung Minor 4);
+   leer, null und fehlend zählen gleich. */
+function barFingerabdruck(form, pay, termin) {
   function stabil(x) {
     if (Array.isArray(x)) return '[' + x.map(stabil).join(',') + ']';
     if (x && typeof x === 'object') {
@@ -13925,6 +13925,7 @@ function barFingerabdruck(form, pay) {
     pay === 'firma' ? ((firmaCheckout && firmaCheckout.code) || '')
       : [feld('co-company'), feld('co-inv-street'), feld('co-inv-zip'), feld('co-inv-city')],
     testPromoApplied ? testOrderCode : '',
+    termin || '',
   ]);
   // Kurzer Abdruck statt der Kundendaten im Klartext (cyrb53, 53 Bit)
   var h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -13936,6 +13937,23 @@ function barFingerabdruck(form, pay) {
   h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return 'fp-' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36) + '-' + text.length.toString(36);
+}
+/* Termin der Bestellung (scheduledFor) aus dem Bestellstatus: Vorbestellung,
+   Lieferung vor dem Lieferstart, Firmen-Mittag. Eine Regel für den Abdruck
+   vor dem Lesen des Vorgangs und für den Anfragekörper. */
+function bestellTermin(os, pay) {
+  let termin = os.mode === 'preorder' ? formatPreorderWhen(os.next, checkoutMode) : '';
+  // Offen, aber Lieferstart noch nicht erreicht (z. B. Freitag vor 14:30):
+  // Lieferung wird als getimte Bestellung für den Lieferstart eingeplant.
+  if (!termin && checkoutMode === 'delivery' && os.deliveryPreorder && os.deliveryFromStr) {
+    termin = t('co.preorder_when').replace('{day}', t('co.today')).replace('{time}', os.deliveryFromStr);
+  }
+  // Firmen-Mittag aus der Gruppe: fester Liefertermin 12:00 Uhr
+  if (pay === 'firma' && checkoutMode === 'delivery') {
+    const ft = firmaTerminText();
+    if (ft) termin = t('co.firma_termin').replace('{day}', ft.day).replace('{time}', ft.time);
+  }
+  return termin;
 }
 /* Offener Vorgang, jünger als 30 Minuten und unverändert lesbar; sonst null.
    Ein abgelaufener Vorgang fliegt aus dem Speicher (Prüfer M8): Name,
@@ -13962,7 +13980,10 @@ function barVorgangAnlegen(fp, auftrag) {
     // nur für die Erfolgsseite, geht nicht an den Server
     anzeige: { firmaName: auftrag.firmaName || null, loyaltyType: auftrag.loyaltyType || null },
   };
-  try { localStorage.setItem(BAR_VORGANG_KEY, JSON.stringify(v)); } catch (e) {}
+  // Ohne nutzbaren Speicher (privates Fenster, voll, gesperrt) gibt es kein
+  // „Nochmal prüfen“; barErgebnis zeigt dann Telefon und E-Mail (Minor 5).
+  // Das Merkmal steht nur im Arbeitsspeicher, nie im Speicher.
+  try { localStorage.setItem(BAR_VORGANG_KEY, JSON.stringify(v)); } catch (e) { v.ohneSpeicher = true; }
   return v;
 }
 // Nur löschen, wenn dort noch derselbe Vorgang steht. Der Zustand dieses
@@ -14098,6 +14119,16 @@ function barErgebnis(r, v, auftrag) {
     showOrderError(auftrag);
     return;
   }
+  if (v.ohneSpeicher) {
+    // Ungeklärt, aber nichts gespeichert: „Nochmal prüfen“ hätte keinen
+    // Vorgang. Statt nichts zu zeigen: nicht noch einmal bestellen, anrufen
+    // oder schreiben (Gesamtprüfung Minor 5).
+    BAR_OFFEN = null;
+    barUnklarWeg();
+    resetCheckoutSubmitLabel();
+    barOhneSpeicherZeigen();
+    return;
+  }
   // Ungeklärt: Vorgang bleibt, „Nochmal prüfen“ schickt ihn noch einmal
   BAR_OFFEN = { vorgang: v, auftrag: auftrag, unklar: true };
   resetCheckoutSubmitLabel();
@@ -14190,6 +14221,19 @@ function barUnklarZeigen(fokus) {
 function barUnklarWeg() {
   var box = document.getElementById('barUnklar');
   if (box) box.remove();
+}
+/* Ungeklärt ohne nutzbaren Speicher (Minor 5): Fehlerbox mit Telefon und
+   E-Mail wie showOrderError, aber ohne „Nochmal prüfen“. */
+function barOhneSpeicherZeigen() {
+  var knopf = checkoutSubmitBtn();
+  document.querySelectorAll('.order-error-box').forEach(function (e) { e.remove(); });
+  var box = document.createElement('div');
+  box.className = 'order-error-box cart-warn-banner zahl-pruef ist-fehler';
+  box.setAttribute('role', 'alert');
+  box.innerHTML = '<strong class="zahl-titel">' + escG(t('co.order_unsure_title')) + '</strong>'
+    + '<p>' + escG(t('co.order_unsure_nostore')) + '</p>'
+    + zahlungKontaktHtml('');
+  if (knopf && knopf.parentNode) knopf.parentNode.insertBefore(box, knopf);
 }
 
 /* Bestellung endgültig abgelehnt (nicht Firmenrechnung): übersetzt, mit
