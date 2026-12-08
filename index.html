@@ -13495,8 +13495,9 @@ async function submitOrder(e) {
      keine zweite Bestellung an. Deshalb vor Pause, Bestand und Gutschein:
      Die erste Bestellung kann den Gutschein oder den letzten Artikel schon
      verbraucht haben. Der Termin gehört zum Abdruck (Gesamtprüfung Minor 4):
-     Ist nur er anders, ist es eine andere Bestellung. */
-  const barFp = pay === 'sumup' ? '' : barFingerabdruck(form, pay, bestellTermin(getOrderingState(), pay));
+     Ist nur er anders, ist es eine andere Bestellung. Er zählt ohne Sprache
+     (bestellTerminWert, zweite Nachbesserung Punkt 4). */
+  const barFp = pay === 'sumup' ? '' : barFingerabdruck(form, pay, bestellTerminWert(getOrderingState(), pay));
   const offenBar = barVorgangLesen();
   if (offenBar) {
     if (barFp && offenBar.fp === barFp) return barAbschicken(offenBar);
@@ -13528,6 +13529,7 @@ async function submitOrder(e) {
     return; // Lieferung an diesem Tag nicht möglich
   }
   let scheduledFor = bestellTermin(os, pay);
+  const terminWert = bestellTerminWert(os, pay);   // derselbe Termin ohne Sprache, für den Abdruck
 
   // Gutschein final serverseitig prüfen – für ALLE Arten (Kampagne, Empfehlung, Geschenk).
   // Zusätzlich lokale Sofort-Sperre: der eigene Empfehlungs-Code ist nie einlösbar.
@@ -13875,8 +13877,8 @@ async function submitOrder(e) {
 
   // --- Bar / EC vor Ort und Firmenrechnung: Bestellung über send-email ---
   // Eine Referenz je Bestellung, gespeichert mit dem fertigen Anfragekörper (Befund N2).
-  // Abdruck mit genau dem Termin, der im Körper steht (Gesamtprüfung Minor 4)
-  const vorgang = barVorgangAnlegen(barFingerabdruck(form, pay, scheduledFor), { ...orderData, reference: 'GNC-' + Date.now() });
+  // Abdruck mit dem Termin, der im Körper steht, aber ohne Sprache (Minor 4, zweite Nachbesserung Punkt 4)
+  const vorgang = barVorgangAnlegen(barFingerabdruck(form, pay, terminWert), { ...orderData, reference: 'GNC-' + Date.now() });
   return barAbschicken(vorgang, true);
 }
 
@@ -13898,6 +13900,7 @@ const BAR_VORGANG_KEY = 'gnc_bar_vorgang_v1';
 var BAR_VORGANG_MAX_MS = 30 * 60 * 1000;
 var BAR_BESCHAEFTIGT_MS = 10000;   // 409 „wird schon bearbeitet“: so lange mit Retry-After nachfragen
 var BAR_OFFEN = null;              // { vorgang, auftrag, unklar }: dieser Tab wartet auf eine Antwort
+var BAR_VORGANG_TAB = null;        // Vorgang nur in diesem Tab, wenn der Speicher scheitert (zweite Nachbesserung, Punkt 2)
 
 /* Was der Kunde bestellt: Warenkorb (Reihenfolge egal), Abholung oder
    Lieferung, Zahlart, Name, Telefon, E-Mail, Notiz, Adressen, Firmencode,
@@ -13905,7 +13908,7 @@ var BAR_OFFEN = null;              // { vorgang, auftrag, unklar }: dieser Tab w
    Rabatte, Gutschein, Treue, Summen und Zähler. Die erste Bestellung kann
    Gutschein oder Prämie schon verbraucht haben; mit ihnen im Abdruck sähe
    der zweite Versuch wie eine neue Bestellung aus.
-   termin: der Vorbestell- bzw. Liefertermin (scheduledFor, bestellTermin).
+   termin: der Vorbestell- bzw. Liefertermin ohne Sprache (bestellTerminWert).
    Ist nur er anders, ist es eine andere Bestellung (Gesamtprüfung Minor 4);
    leer, null und fehlend zählen gleich. */
 function barFingerabdruck(form, pay, termin) {
@@ -13955,16 +13958,38 @@ function bestellTermin(os, pay) {
   }
   return termin;
 }
+/* Derselbe Termin ohne Sprache, für den Fingerabdruck (zweite Nachbesserung,
+   Punkt 4). bestellTermin liefert übersetzten Text („Morgen ab 11:15“);
+   wechselt der Kunde zwischen zwei Tipps die Sprache, sähe dieselbe
+   Bestellung sonst wie eine andere aus. Gleiche Regel wie bestellTermin,
+   aber mit Wochentag und Uhrzeit, Lieferstart bzw. Liefertag der Firma.
+   Leer genau dann, wenn bestellTermin leer ist. */
+function bestellTerminWert(os, pay) {
+  let wert = os.mode === 'preorder' && os.next ? 'vor:' + os.next.dayIdx + ' ' + vorbestellZeit(os.next, checkoutMode) : '';
+  if (!wert && checkoutMode === 'delivery' && os.deliveryPreorder && os.deliveryFromStr) {
+    wert = 'lief:' + os.deliveryFromStr;
+  }
+  if (pay === 'firma' && checkoutMode === 'delivery' && firmaTerminText()) {
+    const tm = firmaCheckout.termin;
+    wert = 'firma:' + tm.lieferung + ' ' + (tm.lieferZeit || '12:00');
+  }
+  return wert;
+}
 /* Offener Vorgang, jünger als 30 Minuten und unverändert lesbar; sonst null.
    Ein abgelaufener Vorgang fliegt aus dem Speicher (Prüfer M8): Name,
-   Telefon, E-Mail und Adresse sollen nicht liegen bleiben. */
+   Telefon, E-Mail und Adresse sollen nicht liegen bleiben.
+   Ohne nutzbaren Speicher (zweite Nachbesserung, Punkt 2) gilt die Kopie
+   dieses Tabs (BAR_VORGANG_TAB), mit denselben Regeln. */
 function barVorgangLesen() {
+  var v = null;
+  try { v = JSON.parse(localStorage.getItem(BAR_VORGANG_KEY) || 'null'); } catch (e) { v = null; }
+  if (!v && BAR_VORGANG_TAB && BAR_VORGANG_TAB.ohneSpeicher) v = BAR_VORGANG_TAB;
   try {
-    var v = JSON.parse(localStorage.getItem(BAR_VORGANG_KEY) || 'null');
     if (!v || typeof v.reference !== 'string' || typeof v.fp !== 'string' || typeof v.body !== 'string' || typeof v.at !== 'number') return null;
     var alter = Date.now() - v.at;
     if (alter < 0 || alter >= BAR_VORGANG_MAX_MS) {
-      try { localStorage.removeItem(BAR_VORGANG_KEY); } catch (e) {}
+      if (v === BAR_VORGANG_TAB) BAR_VORGANG_TAB = null;
+      else { try { localStorage.removeItem(BAR_VORGANG_KEY); } catch (e) {} }
       return null;
     }
     var b = JSON.parse(v.body);
@@ -13980,16 +14005,20 @@ function barVorgangAnlegen(fp, auftrag) {
     // nur für die Erfolgsseite, geht nicht an den Server
     anzeige: { firmaName: auftrag.firmaName || null, loyaltyType: auftrag.loyaltyType || null },
   };
-  // Ohne nutzbaren Speicher (privates Fenster, voll, gesperrt) gibt es kein
-  // „Nochmal prüfen“; barErgebnis zeigt dann Telefon und E-Mail (Minor 5).
+  // Ohne nutzbaren Speicher (privates Fenster, voll, gesperrt) hält dieser
+  // Tab den Vorgang (zweite Nachbesserung, Punkt 2): „Nochmal prüfen“ und ein
+  // zweiter Tipp auf „Bestellen“ nutzen ihn, es gibt keine neue Referenz.
+  // Nach dem Neuladen oder in einem anderen Tab ist er weg; das sagt die Box.
   // Das Merkmal steht nur im Arbeitsspeicher, nie im Speicher.
   try { localStorage.setItem(BAR_VORGANG_KEY, JSON.stringify(v)); } catch (e) { v.ohneSpeicher = true; }
+  BAR_VORGANG_TAB = v.ohneSpeicher ? v : null;
   return v;
 }
 // Nur löschen, wenn dort noch derselbe Vorgang steht. Der Zustand dieses
 // Tabs zu dem Vorgang ist damit auch erledigt.
 function barVorgangLoeschen(ref) {
   if (BAR_OFFEN && (!BAR_OFFEN.vorgang || BAR_OFFEN.vorgang.reference === ref)) BAR_OFFEN = null;
+  if (BAR_VORGANG_TAB && BAR_VORGANG_TAB.reference === ref) BAR_VORGANG_TAB = null;
   try {
     var v = JSON.parse(localStorage.getItem(BAR_VORGANG_KEY) || 'null');
     if (v && v.reference !== ref) return;
@@ -14130,10 +14159,11 @@ function barErgebnis(r, v, auftrag) {
     showOrderError(auftrag);
     return;
   }
-  if (v.ohneSpeicher) {
-    // Ungeklärt, aber nichts gespeichert: „Nochmal prüfen“ hätte keinen
-    // Vorgang. Statt nichts zu zeigen: nicht noch einmal bestellen, anrufen
-    // oder schreiben (Gesamtprüfung Minor 5).
+  if (v.ohneSpeicher && barVorgangLesen() !== v) {
+    // Ungeklärt, nichts gespeichert und auch die Kopie dieses Tabs fehlt:
+    // „Nochmal prüfen“ hätte keinen Vorgang. Statt nichts zu zeigen: nicht
+    // noch einmal bestellen, anrufen oder schreiben (Gesamtprüfung Minor 5).
+    // Sonst läuft es wie mit Speicher (zweite Nachbesserung, Punkt 2).
     BAR_OFFEN = null;
     barUnklarWeg();
     resetCheckoutSubmitLabel();
@@ -14205,7 +14235,8 @@ async function barNochmalPruefen(btn) {
 function barUnklarZeigen(fokus) {
   var box = document.getElementById('barUnklar');
   var knopf = checkoutSubmitBtn();
-  if (!barOffenGueltig() || checkoutStep !== 'details' || !knopf || !knopf.parentNode) {
+  var offen = barOffenGueltig();
+  if (!offen || checkoutStep !== 'details' || !knopf || !knopf.parentNode) {
     if (box) box.remove();
     return;
   }
@@ -14221,6 +14252,8 @@ function barUnklarZeigen(fokus) {
   box.innerHTML = '<strong class="zahl-titel">' + escG(t('co.order_unsure_title')) + '</strong>'
     + '<p>' + escG(t('co.order_unsure')) + '</p>'
     + (BAR_OFFEN.neu ? '<p>' + escG(t('co.order_unsure_changed')) + '</p>' : '')
+    // Vorgang nur in diesem Tab (kein Speicher): Seite offen lassen
+    + (offen.ohneSpeicher ? '<p>' + escG(t('co.order_unsure_tab')) + '</p>' : '')
     + '<button type="button" class="btn btn-secondary btn-sm" data-on-click="barNochmalPruefen(this)">' + escG(t('co.order_check_again')) + '</button>'
     + zahlungKontaktHtml(t('co.pay_contact'));
   // Unter die Warnungen, über Summe, Wallet-Knöpfe und Bestellknopf
@@ -17087,8 +17120,9 @@ function addMinutesToTime(hhmm, mins) {
 
 // Vorbestell-Zeitpunkt. Abholung frühestens 15 Min, Lieferung frühestens 45 Min nach Öffnung –
 // bei Lieferung nie vor dem Lieferstart des Zieltags (z. B. freitags 14:30).
-function formatPreorderWhen(next, mode) {
-  if (!next) return '';
+// vorbestellZeit liefert nur die Uhrzeit „HH:MM“, ohne Sprache (auch für den
+// Fingerabdruck der Barbestellung, bestellTerminWert).
+function vorbestellZeit(next, mode) {
   const offset = mode === 'delivery' ? 45 : 15;
   let timeStr = addMinutesToTime(next.open, offset);
   if (mode === 'delivery') {
@@ -17096,6 +17130,11 @@ function formatPreorderWhen(next, mode) {
     const df = deliveryFromFor(nd);
     if (df && parseTime(df) > parseTime(timeStr)) timeStr = df;
   }
+  return timeStr;
+}
+function formatPreorderWhen(next, mode) {
+  if (!next) return '';
+  const timeStr = vorbestellZeit(next, mode);
   const dayKeys = ['location.sun','location.mon','location.tue','location.wed','location.thu','location.fri','location.sat'];
   let dayLabel;
   if (next.offset === 0) dayLabel = t('co.today');
@@ -18629,6 +18668,13 @@ function googlePayKaufen() {
   var g = gpKonfig();
   if (!g || !googlePayBereit() || GP.laeuft || checkoutBusy) return;
   if (!validateCheckoutForm()) return;
+  // Offene Barbestellung (zweite Nachbesserung, Punkt 3): erst klären, das
+  // Google-Pay-Fenster öffnet in diesem Tipp nicht. submitOrder schickt die
+  // vorige noch einmal; nur wenn sie sicher nicht ankam, geht es auf dem
+  // normalen Online-Weg weiter. Ein späteres Fenster ginge nicht: Chrome
+  // öffnet Google Pay nur direkt nach dem Tipp. Apple Pay braucht das nicht,
+  // sein Blatt öffnet ohnehin erst nach der Klärung (applePayZahlen).
+  if (barVorgangLesen()) { triggerCheckoutSubmit(); return; }
   var betrag = Math.round(cartGrandTotal() * 100) / 100;
   if (!(betrag >= 1)) { flashCartNotice(t('co.min_online')); return; }
   GP.laeuft = true;
