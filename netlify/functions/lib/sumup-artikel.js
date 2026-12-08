@@ -112,6 +112,21 @@
  * zusammengezählt, häufigste zuerst. Das Admin-Tool zeigt sie, damit ALIAS
  * nach dem ersten Live-Lauf wächst.
  * ALIAS enthält nur Namen, die in SumUp gesehen wurden; nichts geraten.
+ *
+ * BEKANNTE GRENZEN (bewusst so gelassen)
+ * --------------------------------------
+ * Rollback auf 02110ef: normal() dort kennt produkte nicht und baut den
+ * Zustand ohne das Feld neu auf. Beim nächsten Speichern des alten Codes ist
+ * produkte weg; nach dem Wiedereinspielen liest der Artikel-Durchgang von
+ * vorn (rund 70 Etappen). Der Zähl-Stand bleibt.
+ * Umbenennungen in der Speisekarte: zuordnen vergleicht Namen, nicht
+ * Nummern. Heißt ein Gericht in speisekarte.js anders als in der Kasse,
+ * landet der alte Kassenname unter unbekannt, bis ALIAS ihn kennt. Namen,
+ * die nur über die Speisekarte als Katalogname gelten (Strich und dann eine
+ * Ziffer, etwa „09 \u2014 6er Nuggets“), hängen an der Speisekarte: passt so ein
+ * Name nach einer Umbenennung nicht mehr, zählen neue Zahlungen ihn unter
+ * andere, und normalProdukte lässt den gespeicherten Eintrag beim nächsten
+ * Lesen ganz weg. Ein ALIAS-Eintrag für den alten Namen verhindert beides.
  * ----------------------------------------------------------------------------
  */
 
