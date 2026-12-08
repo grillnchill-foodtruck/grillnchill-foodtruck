@@ -1321,13 +1321,18 @@ function doppeltAntwort(rec, type) {
    des Kunden und Abgleich können dieselbe Bestellung gleichzeitig bestätigen;
    die Prüfung auf "completed" allein hilft dann nicht, weil alle noch
    "pending" sehen. Die Sperre ol:<referenz> im Store "orders" legt nur einer
-   an (onlyIfNew). Eine Sperre älter als 2 Minuten stammt von einem
+   an (onlyIfNew). Eine Sperre älter als 30 s stammt von einem
    abgebrochenen Lauf: dann darf der nächste sie übernehmen, bedingt per ETag,
    damit nicht zwei gleichzeitig übernehmen.
+   30 s (bis zur Gesamtprüfung 120 s): Eine synchrone Function lebt höchstens
+   10 s (mit Einstellung 26 s), ein lebender Halter ist also nie älter. Eine
+   Barbestellung, deren erster Lauf am Limit abgebrochen ist, übernimmt so
+   früher; ihre Wiederholung hält ohnehin der 60-s-Merker der Idempotenz-
+   Hülle (lib/idempotenz.js) auf.
    Ergebnis: 'gehalten' (bestätigen, bei Misserfolg sperreLoesen), 'besetzt'
    (ein anderer Lauf bestätigt gerade) oder 'ohne' (Speicher gestört: weiter
    wie bisher, die completed-Prüfung bleibt die Schranke). */
-const BESTAETIGUNG_SPERRE_MS = 120000;
+const BESTAETIGUNG_SPERRE_MS = 30000;
 async function bestaetigungSperren(key) {
   try {
     const os = blobStore('orders');
@@ -1380,7 +1385,7 @@ async function laeuftSchonAntwort(order, type) {
    bekäme der Kunde sonst 403 firma/limit für eine Bestellung, die schon steht.
    Der Browser wertet 403 als endgültig, und der Kunde bezahlt anders: doppelt.
    Steht die Bestellung (o:<referenz> completed): Doppelt-Antwort. Bestätigt
-   sie gerade ein anderer Lauf (Sperre ol:<referenz> jünger als 2 Minuten):
+   sie gerade ein anderer Lauf (Sperre ol:<referenz> jünger als 30 s):
    202 „läuft“. Sonst null, dann greift der Firmencheck wie bisher. Eine alte
    Sperre ohne fertigen Datensatz stammt von einem abgebrochenen Lauf; dort
    und bei einem offenen SumUp-Datensatz bleibt der Check, damit nie eine

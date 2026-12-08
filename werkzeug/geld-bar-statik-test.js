@@ -13,9 +13,11 @@
  *
  *   A  Anfragekörper und Versand an send-email: gleicher Körper, gleicher
  *      Schlüssel, Frist 20 s, Antworten richtig eingeordnet
- *   B  Barvorgang in gnc_bar_vorgang_v1: Fingerabdruck, 30 Minuten, Löschen
- *   C  Ergebnis: Erfolg (auch duplicate, wiedergegeben, 202), Firmenrechnung
- *      abgelehnt, endgültiger Fehler, ungeklärt mit „Nochmal prüfen“
+ *   B  Barvorgang in gnc_bar_vorgang_v1: Fingerabdruck (mit Termin,
+ *      Gesamtprüfung Minor 4), 30 Minuten, Löschen
+ *   C  Ergebnis: Erfolg (auch duplicate, wiedergegeben), Firmenrechnung
+ *      abgelehnt, endgültiger Fehler, ungeklärt mit „Nochmal prüfen“;
+ *      202 „läuft“ ist kein Erfolg (Gesamtprüfung I1)
  *   D  submitOrder: Barweg über den Vorgang, Sperre respektiert
  *   E  Zustand „Kam deine Bestellung an?“ und Fehlerbox im DOM
  *   F  Warenkorb nach Zurück (pageshow) und bei Änderung in anderem Tab
@@ -280,8 +282,24 @@ function auftragBeispiel(extra) {
       ok('A13 andere 4xx (400): endgültiger Fehler', r.erg.art === 'fehler' && r.aufrufe.length === 1);
       r = await sendeLauf([antwort(403, { error: 'forbidden' })]);
       ok('A14 403 ohne firma: endgültiger Fehler', r.erg.art === 'fehler');
+      // Gesamtprüfung I1: 202 „läuft“ heißt im Barweg nicht „angekommen“. Ein
+      // zweiter Barversuch neben einem lebenden ersten bekommt 409; 202 kommt
+      // praktisch nur bei einem toten Halter, die Bestellung kann fehlen.
       r = await sendeLauf([antwort(202, { sent: 0, duplicate: true, laeuft: true, abholnr: 9 })]);
-      ok('A15 202 „läuft“: angekommen (ok) mit Abholnummer, keine Wiederholung', r.erg.art === 'ok' && r.erg.daten.abholnr === 9 && r.aufrufe.length === 1);
+      const gewartet202 = r.pausen.reduce((x, y) => x + y, 0);
+      ok('A15 nur 202 „läuft“: kein Erfolg, sondern wie „beschäftigt“ etwa alle 2 s erneut, nach etwa 10 s ungeklärt',
+        r.erg.art === 'unklar' && r.aufrufe.length >= 4 && r.pausen.length >= 3 && r.pausen.every((p) => p === 2000)
+        && gewartet202 >= 8000 && gewartet202 <= 11000,
+        { art: r.erg.art, n: r.aufrufe.length, pausen: r.pausen });
+      ok('A15a alle Versuche nach 202 mit demselben Schlüssel und byte-gleichem Körper',
+        r.aufrufe.every((x) => x.opt.headers['Idempotency-Key'] === 'bestaetigung-GNC-1765000000000' && x.opt.body === r.v.body));
+      r = await sendeLauf([antwort(202, { sent: 0, duplicate: true, laeuft: true, abholnr: 9 }), antwort(200, { sent: 0, duplicate: true, abholnr: 9 })]);
+      ok('A15b erst 202, dann 200 duplicate: angekommen (ok) nach einer Pause von 2 s',
+        r.erg.art === 'ok' && r.erg.status === 200 && r.erg.daten.duplicate === true && r.aufrufe.length === 2
+        && r.pausen.length === 1 && r.pausen[0] === 2000, { art: r.erg.art, n: r.aufrufe.length, pausen: r.pausen });
+      r = await sendeLauf([antwort(200, { sent: 0, duplicate: true, laeuft: true, abholnr: 9 }), antwort(200, { sent: 2, abholnr: 9 })]);
+      ok('A15c auch 200 mit laeuft: true zählt als „läuft“, erst die fertige Antwort ist Erfolg',
+        r.erg.art === 'ok' && r.erg.daten.sent === 2 && r.aufrufe.length === 2, { art: r.erg.art, n: r.aufrufe.length });
       r = await sendeLauf([antwort(200, { sent: 0, duplicate: true, abholnr: 4 })]);
       ok('A16 200 duplicate: angekommen (ok)', r.erg.art === 'ok' && r.erg.daten.duplicate === true);
       r = await sendeLauf([antwort(200, { sent: 2, abholnr: 5 }, { 'Idempotent-Replayed': 'true' })]);
@@ -491,10 +509,17 @@ function auftragBeispiel(extra) {
       ok('C2 Erfolg: Vorgang gelöscht, Korb leer, Erfolgsseite', w.ls.getItem('gnc_bar_vorgang_v1') === null
         && w.ls.getItem('gnc_cart_v1') === '{}' && w.ctx.checkoutStep === 'success' && w.ctx.lastCompletedOrder.reference === 'GNC-C1');
 
+      // Gesamtprüfung I1: 202 „läuft“ ist im Barweg kein Erfolg
       w = ergebnisWelt([antwort(202, { sent: 0, duplicate: true, laeuft: true, abholnr: 12 })]);
       await w.ctx.barAbschicken(w.v);
-      ok('C3 202 läuft: Erfolgsseite mit Abholnummer, Vorgang gelöscht, nicht erneut gesendet',
-        w.hat('erfolg') && w.eintrag('erfolg')[1].abholnr === 12 && w.ls.getItem('gnc_bar_vorgang_v1') === null && w.aufrufe.length === 1);
+      ok('C3 nur 202 „läuft“ bis zum Budgetende: ungeklärt, „Kam deine Bestellung an?“, Vorgang bleibt, kein Erfolg',
+        w.hat('unklar') && !w.hat('erfolg') && !!w.ls.getItem('gnc_bar_vorgang_v1') && w.aufrufe.length > 1
+        && w.aufrufe.every((a) => a.opt.body === w.v.body), { n: w.aufrufe.length, erfolg: w.hat('erfolg') });
+      w = ergebnisWelt([antwort(202, { sent: 0, duplicate: true, laeuft: true, abholnr: 12 }), antwort(200, { sent: 0, duplicate: true, abholnr: 12 })]);
+      await w.ctx.barAbschicken(w.v);
+      ok('C3b erst 202, dann 200 duplicate: Erfolgsseite mit Abholnummer, Vorgang gelöscht',
+        w.hat('erfolg') && w.eintrag('erfolg')[1].abholnr === 12 && w.ls.getItem('gnc_bar_vorgang_v1') === null && w.aufrufe.length === 2,
+        { n: w.aufrufe.length });
 
       w = ergebnisWelt([antwort(200, { sent: 0, duplicate: true, abholnr: 13 })]);
       await w.ctx.barAbschicken(w.v);

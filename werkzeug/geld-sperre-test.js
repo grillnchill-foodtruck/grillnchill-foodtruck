@@ -19,8 +19,9 @@
  *      2b Sperre nicht setzbar (Speicher gestört): Bestellung geht trotzdem
  *      durch, und beide Läufe nutzen dieselbe Rechnungsnummer (ref: onlyIfNew).
  *   3  Webhook intern und Rückkehr extern (SumUp meldet PAID): ein Mailsatz.
- *   4  Sperre älter als 120 s: genau ein Aufruf übernimmt und bestätigt, auch
- *      ohne getWithMetadata. Eine frische Sperre hält den Aufruf an.
+ *   4  Sperre älter als 30 s (bis zur Gesamtprüfung 120 s): genau ein Aufruf
+ *      übernimmt und bestätigt, auch ohne getWithMetadata. Eine frische
+ *      Sperre (jünger als 30 s) hält den Aufruf an.
  *   5  Halter scheitert (Brevo 500, send-email >= 500): Sperre ist danach weg,
  *      der nächste Aufruf bestätigt.
  *   6  Barbestellung zweimal gleichzeitig ohne Idempotency-Key: ein Mailsatz.
@@ -283,7 +284,7 @@ function einmalBestaetigt(was, rs, ref) {
   }
 
   /* 4) Hängengebliebene Sperre --------------------------------------------- */
-  console.log('\n[4] Sperre älter als 120 s');
+  console.log('\n[4] Sperre älter als 30 s');
   {
     const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
     lege('orders', 'ol:' + ref, { at: Date.now() - 130000 });
@@ -321,6 +322,26 @@ function einmalBestaetigt(was, rs, ref) {
       r.statusCode === 202 && a.duplicate === true && a.laeuft === true && a.sent === 0 && Number.isInteger(a.abholnr)
         && brevo().length === 0 && telegramme().length === 0 && status(ref) === 'pending',
       'Antwort: ' + r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length + ', o: ' + status(ref));
+  }
+
+  // Gesamtprüfung I1: Grenze 30 s statt 120 s
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    lege('orders', 'ol:' + ref, { at: Date.now() - 40000 });
+    netz.length = 0;
+    const r = await mail.handler(intern(o));
+    ok('[4] Sperre 40 s alt (über 30 s): nächster Aufruf übernimmt und bestätigt',
+      r.statusCode === 200 && body(r).sent === 2 && brevo().length === 2 && status(ref) === 'completed',
+      'Antwort: ' + r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length + ', o: ' + status(ref));
+  }
+  {
+    const ref = neueRef(); const o = bestellung(ref); offen(ref, o);
+    lege('orders', 'ol:' + ref, { at: Date.now() - 25000 });
+    netz.length = 0;
+    const r = await mail.handler(intern(o));
+    ok('[4] Sperre 25 s alt (unter 30 s): weiter 202 laeuft, kein Versand',
+      r.statusCode === 202 && body(r).laeuft === true && brevo().length === 0 && status(ref) === 'pending',
+      'Antwort: ' + r.statusCode + ' ' + r.body + ', Brevo: ' + brevo().length);
   }
 
   /* 5) Halter scheitert ---------------------------------------------------- */

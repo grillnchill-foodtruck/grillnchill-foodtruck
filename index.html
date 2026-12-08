@@ -14051,11 +14051,21 @@ function barNeueReferenz(v) {
   } catch (e) { return null; }
 }
 /* Vorgang senden. 409 „wird schon bearbeitet“: Retry-After abwarten, gleicher
-   Schlüssel, gleicher Körper, insgesamt etwa 10 s; danach ungeklärt. */
+   Schlüssel, gleicher Körper, insgesamt etwa 10 s; danach ungeklärt.
+   202 bzw. laeuft: true (Gesamtprüfung I1) heißt nur: Auf dem Server hält ein
+   Lauf die Sperre ol:<ref>. Beim Barweg ist das fast immer ein abgebrochener
+   Lauf (Function am 10-s-Limit), die Bestellung ist dann NICHT beim Truck.
+   Deshalb wie „beschäftigt“: etwa alle 2 s denselben Körper noch einmal, bis
+   die Sperre abläuft und ein Versuch selbst bestätigt (200 oder duplicate).
+   Nach dem Budget ungeklärt, der Vorgang bleibt. Die Online-Rückkehr nutzt
+   bestaetigungSenden direkt, dort bleibt 202 ein Erfolg (Webhook bestätigt). */
 async function barSenden(v) {
   var bis = Date.now() + BAR_BESCHAEFTIGT_MS;
   for (;;) {
     var r = await bestaetigungSenden(v.reference, v.body, FRISTEN.bestaetigung);
+    if (r.art === 'ok' && (r.status === 202 || (r.daten && r.daten.laeuft === true))) {
+      r = { art: 'beschaeftigt', status: r.status, daten: r.daten, warte: 2000 };
+    }
     if (r.art !== 'beschaeftigt') return r;
     if (Date.now() + r.warte <= bis) { await warteMs(r.warte); continue; }
     return { art: 'unklar', status: r.status, daten: r.daten, zeit: true };
@@ -14087,7 +14097,8 @@ async function barAbschicken(v, frisch) {
 }
 function barErgebnis(r, v, auftrag) {
   if (r.art === 'ok') {
-    // Angekommen: auch duplicate, wiedergegebene Antwort und 202 „läuft“
+    // Angekommen: auch duplicate und wiedergegebene Antwort. 202 „läuft“
+    // kommt hier nicht an, barSenden wartet es ab (Gesamtprüfung I1).
     barVorgangLoeschen(v.reference);
     BAR_OFFEN = null;
     bestaetigungUebernehmen(auftrag, r.daten);
@@ -19844,6 +19855,7 @@ function bestaetigungInhalt(orderData) {
    an. frist in ms über fetchMitFrist, 0 = ohne Frist.
    Liefert { art, status, daten, warte, zeit, netz }. art:
    'ok'           2xx, auch duplicate, wiedergegebene Antwort, 202 „läuft“
+                  (der Barweg wertet 202 in barSenden als „beschäftigt“)
    'firma'        403 error firma: Firmenrechnung abgelehnt
    'beschaeftigt' 409: derselbe Schlüssel läuft noch (warte: Retry-After in ms)
    'unklar'       Zeitablauf, Netzfehler, 5xx, 408, 422, 425, 429: angekommen oder nicht, offen
