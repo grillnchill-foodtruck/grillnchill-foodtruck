@@ -95,6 +95,12 @@
  * amRandMax: höchstens so viele Codes am Rand
  * artikelParallel: Einzelabrufe je Welle im Artikel-Durchgang (6)
  * artikelNamenMax: höchstens so viele verschiedene Katalognamen in produkte
+ * fehlendMaxAnteil: höchstens so viel Anteil der geprüften Zahlungen darf
+ *   fehlend sein (404 oder übersprungen), sonst nehmen die Folien die
+ *   SumUp-Artikel nicht (kasseGilt in lib/burger-wrapped.js). Einzelne
+ *   fehlende Zahlungen ändern Burger und Pommes kaum; 2 % sind dafür schon
+ *   großzügig. Mehr deutet auf eine Störung oder eine geänderte Schnittstelle
+ *   bei SumUp, dann wären die Zahlen zu niedrig, und Kubis Eingabe gilt.
  * haengtMax: so oft darf dieselbe Zahlung als erste offene scheitern, dann
  *   zählt sie als fehlend (nur, wenn in der Etappe ein anderer Einzelabruf
  *   geantwortet hat; sonst bleibt n bei haengtMax). Gekoppelt an die Browser-Schleife in
@@ -127,6 +133,7 @@ const GRENZEN = {
   artikelNamenMax: 200,
   haengtMax: 3,        // höchstens 3: gekoppelt an „dreimal nichts dazu“ in admin-wrapped.js
   speichernMs: 600,    // jeder Abruf endet so früh vor etappeMs, dass Speichern und Lesen passen
+  fehlendMaxAnteil: 0.02,   // Folien nehmen die SumUp-Artikel nur bis zu 2 % fehlender Zahlungen
 };
 const ARTEN = ['POS', 'CASH', 'ECOM'];
 const FEHLER = ['nicht_erlaubt', 'nicht_erreichbar', 'nicht_eingerichtet', 'reihenfolge', 'abgelehnt'];

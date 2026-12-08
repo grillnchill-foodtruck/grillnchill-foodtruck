@@ -33,8 +33,8 @@
  * ARTIKEL AUS SUMUP (Teil E)
  * -------------------------
  * lib/sumup-artikel.js zählt die Artikel der Truck-Zahlungen. Ist dieser
- * Durchgang fertig und kommen mindestens 100 Burger (MIN_SUMUP) zusammen,
- * gelten die Artikel „aus meiner Kasse“: burger und pommes, wenn Kubi dort
+ * Durchgang fertig, kommen mindestens 100 Burger (MIN_SUMUP) zusammen und
+ * fehlen höchstens 2 % der geprüften Zahlungen (kasseGilt), gelten die Artikel „aus meiner Kasse“: burger und pommes, wenn Kubi dort
  * nichts eingetragen hat (seine Zahl hat Vorrang), nummer1 (Top 3),
  * beilage (Anteil Süßkartoffel; Lieblingsdip aus SumUp, wenn es dort Dips
  * gibt, sonst aus dem Shop) und doppelt. kassenArtikel() rechnet die
@@ -257,7 +257,7 @@ function kennzahlen(tage, sk) {
 /**
  * Artikel aus SumUp (lib/sumup-artikel.js auswertung) in dieselbe Form wie
  * die Shop-Kennzahlen bringen: ein künstlicher Tag mit artikel[id] = [Stück].
- * @returns {{ fertig, burger, burgerTop, beilagen, dipTop, doppelt } | null}
+ * @returns {{ fertig, zahlungen, fehlend, burger, burgerTop, beilagen, dipTop, doppelt } | null}
  */
 function kassenArtikel(aus, sk) {
   if (!aus || !aus.zuordnung || !sk) return null;
@@ -269,14 +269,19 @@ function kassenArtikel(aus, sk) {
   artikel.spommes = [Number(zu.spommes) || 0];
   artikel[EXTRA_DOUBLE] = [Number(zu.extraDouble) || 0];
   const s = kennzahlen([{ artikel }], sk).shop;
-  return { fertig: aus.fertig === true, burger: s.burger, burgerTop: s.burgerTop, beilagen: s.beilagen, dipTop: s.dipTop, doppelt: s.doppelt };
+  return { fertig: aus.fertig === true, zahlungen: Number(aus.zahlungen) || 0, fehlend: Number(aus.fehlend) || 0,
+    burger: s.burger, burgerTop: s.burgerTop, beilagen: s.beilagen, dipTop: s.dipTop, doppelt: s.doppelt };
 }
 
-/** Nehmen die Folien die Artikel aus SumUp? Durchgang fertig und mindestens
-    MIN_SUMUP Burger. Dieselbe Regel liefert lib/sumup-artikel.js dem
-    Admin-Tool als artikel.gilt (Platzhalter für Burger und Pommes). */
+/** Nehmen die Folien die Artikel aus SumUp? Durchgang fertig, mindestens
+    MIN_SUMUP Burger und höchstens GRENZEN.fehlendMaxAnteil (2 %) der geprüften
+    Zahlungen fehlend (lib/sumup-jahr.js, dort die Begründung). Dieselbe Regel
+    liefert lib/sumup-artikel.js dem Admin-Tool als artikel.gilt (Platzhalter
+    für Burger und Pommes). k: { fertig, burger, zahlungen, fehlend } */
 function kasseGilt(k) {
-  return !!(k && k.fertig === true && (Number(k.burger) || 0) >= MIN_SUMUP);
+  if (!(k && k.fertig === true && (Number(k.burger) || 0) >= MIN_SUMUP)) return false;
+  const anteil = require('./sumup-jahr').GRENZEN.fehlendMaxAnteil;   // erst hier: diese Datei hat sonst keine Abhängigkeiten
+  return (Number(k.fehlend) || 0) <= (Number(k.zahlungen) || 0) * anteil;
 }
 
 /* ---------------- Folien ---------------- */

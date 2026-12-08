@@ -235,7 +235,9 @@
     } else t = 'Noch nicht mit SumUp abgeglichen.';
     // Artikel-Durchgang (Teil E): Fortschritt, dann Burger und Pommes; die Probe hat sich damit erledigt
     if (a && a.zustand === 'fertig') {
-      artikel = 'Aus SumUp: ' + zahlFmt(a.burger) + ' Burger, ' + zahlFmt(a.pommes) + ' Pommes';
+      // fehlend: Zahlungen ohne Artikel (404 oder übersprungen); über 2 % gilt SumUp nicht (artikel.gilt)
+      artikel = 'Aus SumUp: ' + zahlFmt(a.burger) + ' Burger, ' + zahlFmt(a.pommes) + ' Pommes'
+        + (a.fehlend > 0 ? '. ' + zahlFmt(a.fehlend) + ' Zahlungen nicht abrufbar.' : '');
       probe = '';
     } else if (a && a.zustand === 'laeuft') {
       artikel = 'Artikel: ' + zahlFmt(a.zahlungen) + ' von ' + zahlFmt(a.truck) + ' Zahlungen geprüft'

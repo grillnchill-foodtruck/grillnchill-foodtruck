@@ -501,17 +501,19 @@ const truckVon = (z) => { const a = z && z.anzahl; return a ? (a.POS || 0) + (a.
 /** Für den Browser: Fortschritt, Ziel, Burger und Pommes, höchstens 10 nicht
     zugeordnete Namen. gilt: die Folien nehmen die SumUp-Zahlen (dieselbe
     Regel wie in lib/burger-wrapped.js, kasseGilt), das Admin-Tool zeigt dann
-    die Platzhalter. Keine Codes, keine IDs. z: normalisierter Zustand */
+    die Platzhalter. fehlend: geprüfte Zahlungen ohne Artikel (404 oder
+    übersprungen). Keine Codes, keine IDs. z: normalisierter Zustand */
 function fuerAntwort(z, sk) {
   const p = z && z.produkte;
-  if (!p) return { zustand: zustandVon(z), fertig: false, gilt: false, zahlungen: 0, truck: truckVon(z), burger: 0, pommes: 0, unbekannt: [] };
+  if (!p) return { zustand: zustandVon(z), fertig: false, gilt: false, zahlungen: 0, fehlend: 0, truck: truckVon(z), burger: 0, pommes: 0, unbekannt: [] };
   const zu = zuordnen(p.namen, sk);
   const burger = Object.keys(zu.burger).reduce((s, id) => s + zu.burger[id], 0);
   return {
     zustand: zustandVon(z),
     fertig: p.fertig,
-    gilt: bw.kasseGilt({ fertig: p.fertig, burger }),
+    gilt: bw.kasseGilt({ fertig: p.fertig, burger, zahlungen: p.zahlungen, fehlend: p.fehlend }),
     zahlungen: p.zahlungen,
+    fehlend: p.fehlend,
     truck: truckVon(z),
     burger,
     pommes: zu.pommes + zu.spommes,
@@ -524,7 +526,7 @@ function auswertung(roh, sk) {
   if (!roh || typeof roh !== 'object') return null;
   const z = sj.normal(roh, roh.jahr, { sk });
   if (!z.produkte) return null;
-  return { fertig: z.produkte.fertig, zuordnung: zuordnen(z.produkte.namen, sk) };
+  return { fertig: z.produkte.fertig, zahlungen: z.produkte.zahlungen, fehlend: z.produkte.fehlend, zuordnung: zuordnen(z.produkte.namen, sk) };
 }
 
 module.exports = {

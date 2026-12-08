@@ -1467,6 +1467,28 @@ function bestellung(datum, o) {
       && typeof bw.kasseGilt === 'function' && bw.kasseGilt({ fertig: true, burger: 100 }) === true && bw.kasseGilt({ fertig: true, burger: 99 }) === false && bw.kasseGilt(null) === false,
       JSON.stringify([g, fo])];
   });
+  // Dritte Nachbesserung: zu viele fehlende Zahlungen (Störung, viele 404) -> SumUp-Zahlen gelten nicht
+  await pruefe('GRENZEN.fehlendMaxAnteil: 2 %', () => [sj.GRENZEN.fehlendMaxAnteil === 0.02, String(sj.GRENZEN.fehlendMaxAnteil)]);
+  await pruefe('kasseGilt: fehlend höchstens 2 % der geprüften Zahlungen (20 von 1.000 ja, 21 nein, ohne Angabe ja)', () =>
+    [bw.kasseGilt({ fertig: true, burger: 500, zahlungen: 1000, fehlend: 20 }) === true && bw.kasseGilt({ fertig: true, burger: 500, zahlungen: 1000, fehlend: 21 }) === false
+      && bw.kasseGilt({ fertig: true, burger: 500 }) === true, '']);
+  {
+    const mitFehlend = (fehlend) => {
+      const roh = { v: 1, jahr: 2026, anzahl: { POS: 1000, CASH: 0, ECOM: 0, sonst: 0 }, fertig: true,
+        produkte: Object.assign(sa.leerProdukte(), { fertig: true, zahlungen: 1000, fehlend, namen: JAHRESNAMEN }) };
+      const d = mitSu();
+      d.eingaben.burger = null;
+      d.eingaben.pommes = null;
+      d.artikel = bw.kassenArtikel(sa.auswertung(roh, SK), SK);
+      return { a: sj.fuerAntwort(roh, { sk: SK }).artikel, fo: bw.folien(d) };
+    };
+    const ok20 = mitFehlend(20), viel = mitFehlend(21);
+    await pruefe('fehlend über 2 %: Antwort gilt false und trägt fehlend, die Folien nehmen die SumUp-Zahlen nicht', () =>
+      [ok20.a.gilt === true && ok20.a.fehlend === 20 && f('burger', ok20.fo) && f('burger', ok20.fo).quelle === 'aus meiner Kasse'
+        && viel.a.gilt === false && viel.a.fehlend === 21 && !f('burger', viel.fo) && !f('pommes', viel.fo) && f('nummer1', viel.fo).quelle === 'aus euren Online-Bestellungen',
+        JSON.stringify([ok20.a.gilt, ok20.a.fehlend, viel.a.gilt, viel.a.fehlend, viel.fo.map((x) => x.id).join()])]);
+    await pruefe('Antwort ohne Artikel: fehlend 0', () => sj.fuerAntwort(null).artikel.fehlend === 0);
+  }
   await pruefe('SumUp-Artikel nicht fertig: alles wie bisher', () => {
     const a = bw.folien(mitKasse(null, JAHRESNAMEN, false));
     const b = bw.folien(mitSu());
@@ -1561,7 +1583,7 @@ function bestellung(datum, o) {
   await pruefe('Function: Etappe mit Artikeln -> artikel fertig, Burger, Pommes, nicht Zugeordnetes, ohne Codes', () => {
     const a = r.d.sumup && r.d.sumup.artikel;
     return [r.s === 200 && a && a.zustand === 'fertig' && a.zahlungen === truckD.length && a.truck === truckD.length && a.burger === truckD.length && a.pommes === truckD.length
-      && a.unbekannt.join() === 'Neuer Burger' && a.gilt === true && !/TC\d|tx-id|amRand|namen|haengt/.test(r.roh) && !('pause' in r.d.sumup), r.roh.slice(0, 400)];
+      && a.unbekannt.join() === 'Neuer Burger' && a.gilt === true && a.fehlend === 0 && !/TC\d|tx-id|amRand|namen|haengt/.test(r.roh) && !('pause' in r.d.sumup), r.roh.slice(0, 400)];
   });
   await pruefe('Function: Probe-Namen ohne Nummer und ohne Gedankenstrich (wie nicht Zugeordnetes), nirgends ein Gedankenstrich im SumUp-Teil', () => {
     const p = r.d.sumup && r.d.sumup.probe;
