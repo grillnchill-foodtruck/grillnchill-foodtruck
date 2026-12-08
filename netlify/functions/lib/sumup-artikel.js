@@ -61,6 +61,10 @@
  *                        Browser-Schleife hält nach drei Schritten ohne
  *                        Fortschritt an.
  *   401/403              Fehler nicht_erlaubt, gespeichert (wie beim Zählen)
+ *   andere 4xx           (400, 405, 410, 422 ...) Fehler abgelehnt, gespeichert:
+ *                        vermutlich eine geänderte Schnittstelle, kein Aussetzer.
+ *                        Gilt auch für die Liste. Der nächste Abgleich versucht
+ *                        es neu.
  *   429                  Etappe endet sofort; gespeichert wird der Stand
  *                        davor, die Rückgabe trägt pause: true (nie im Speicher)
  * Für die Liste selbst gilt dasselbe: Netz, Zeitablauf, 5xx oder eine Antwort
@@ -115,6 +119,9 @@ try { SK = require('../../../speisekarte.js'); } catch (e) { SK = null; }
 const KATALOG = /^\d{1,3}\s*[-\u2013\u2014.:]\s*\S/;
 const NUMMER = /^\d{1,3}\s*[-\u2013\u2014.:]\s*/;
 const UNBEKANNT_MAX = 10;   // so viele nicht zugeordnete Namen in der Antwort
+/* 4xx, die kein Aussetzer sind (400, 405, 410, 422 ...): vermutlich eine geänderte
+   Schnittstelle. 401/403 (nicht_erlaubt), 404 (fehlend) und 429 (pause) haben eigene Wege. */
+const unerwartet = (status) => status >= 400 && status < 500 && [401, 403, 404, 429].indexOf(status) === -1;
 
 /** Name für die Anzeige im Admin-Tool (unbekannt und probe.beispiele): erst
     artikelName, dann Nummer und Trenner vorn weg, Bindestrich statt
@@ -271,7 +278,7 @@ function zustandVon(z) {
 
 /* ---------------- Ein Einzelabruf ---------------- */
 
-/** { art: 'ok', liste } | { art: 'fehlend', antwort? } | { art: 'verboten' | 'pause' | 'fehler' }
+/** { art: 'ok', liste } | { art: 'fehlend', antwort? } | { art: 'verboten' | 'pause' | 'abgelehnt' | 'fehler' }
     antwort: SumUp hat geantwortet (404), die Zahlung fehlt dort wirklich */
 async function einzeln(o, e, fristMs) {
   if (!e.id) return { art: 'fehlend' };
@@ -281,6 +288,7 @@ async function einzeln(o, e, fristMs) {
     if (res.status === 404) return { art: 'fehlend', antwort: true };
     if (res.status === 401 || res.status === 403) return { art: 'verboten' };
     if (res.status === 429) return { art: 'pause' };
+    if (unerwartet(res.status)) return { art: 'abgelehnt' };
     if (!res.ok || !daten || typeof daten !== 'object') return { art: 'fehler' };
     return { art: 'ok', liste: sj.produktListe(daten) };
   } catch (err) {
@@ -382,6 +390,10 @@ async function etappe(c) {
       console.error('sumup-artikel: SumUp bremst (429)');
       return aufhoeren({ pause: true });
     }
+    if (unerwartet(res.status)) {
+      console.error('sumup-artikel: Liste antwortet ' + res.status + ', Schnittstelle geändert?');
+      return fehler('abgelehnt');
+    }
     if (!res.ok || !daten || typeof daten !== 'object') {
       console.error('sumup-artikel: Liste antwortet ' + res.status + ', weiter in der nächsten Etappe');
       return aufhoeren();
@@ -436,7 +448,7 @@ async function etappe(c) {
         const r = erg[w++];
         if (r.art === 'ok') { zaehlen(P, r.liste, sk, G); ruecken(e); continue; }
         if (r.art === 'fehlend') { P.zahlungen++; P.fehlend++; ruecken(e); continue; }
-        if (r.art === 'verboten' || r.art === 'pause') { stopp = r.art; break; }
+        if (r.art === 'verboten' || r.art === 'pause' || r.art === 'abgelehnt') { stopp = r.art; break; }
         // Netz, Zeitablauf, 5xx: die erste offene Zahlung scheitert. Übersprungen wird sie
         // nur, wenn in dieser Etappe ein anderer Einzelabruf geantwortet hat; scheitert
         // alles, ist SumUp gestört und nicht diese eine Zahlung (n bleibt bei haengtMax)
@@ -459,6 +471,10 @@ async function etappe(c) {
     if (stopp === 'verboten') {
       console.error('sumup-artikel: SumUp verweigert den Einzelabruf');
       return fehler('nicht_erlaubt');
+    }
+    if (stopp === 'abgelehnt') {
+      console.error('sumup-artikel: Einzelabruf mit unerwarteter 4xx-Antwort, Schnittstelle geändert?');
+      return fehler('abgelehnt');
     }
     if (stopp === 'pause') {
       console.error('sumup-artikel: SumUp bremst (429)');

@@ -129,7 +129,7 @@ const GRENZEN = {
   speichernMs: 600,    // jeder Abruf endet so früh vor etappeMs, dass Speichern und Lesen passen
 };
 const ARTEN = ['POS', 'CASH', 'ECOM'];
-const FEHLER = ['nicht_erlaubt', 'nicht_erreichbar', 'nicht_eingerichtet', 'reihenfolge'];
+const FEHLER = ['nicht_erlaubt', 'nicht_erreichbar', 'nicht_eingerichtet', 'reihenfolge', 'abgelehnt'];
 
 const KEY = (jahr) => 'wrapped:sumup:' + jahr;
 

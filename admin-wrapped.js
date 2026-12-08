@@ -172,6 +172,7 @@
     lesen: 'SumUp-Stand gerade nicht lesbar.',
     nicht_eingerichtet: 'SumUp ist hier nicht eingerichtet.',
     reihenfolge: 'SumUp liefert die Zahlungen nicht in der erwarteten Reihenfolge.',
+    abgelehnt: 'SumUp lehnt die Abfrage ab. Vermutlich hat sich die Schnittstelle geändert.',
   };
   /* Fehler unserer eigenen Function, nicht von SumUp (die SumUp-Texte stehen nur
      bei zustand „fehler“ in der Antwort) */
@@ -341,7 +342,7 @@
   function sumupAuto() {
     var s = D && D.sumup;
     if (SU.auto || SU.aktiv || !s || !s.aktualisiert) return;
-    if (!(s.anzahl > 0 || s.zustand === 'fertig') || s.fehler === 'nicht_erlaubt' || s.fehler === 'nicht_eingerichtet' || s.fehler === 'reihenfolge') return;
+    if (!(s.anzahl > 0 || s.zustand === 'fertig') || s.fehler === 'nicht_erlaubt' || s.fehler === 'nicht_eingerichtet' || s.fehler === 'reihenfolge' || s.fehler === 'abgelehnt') return;
     if (berlinTag(s.aktualisiert) === berlinTag(Date.now())) return;
     SU.auto = true;
     sumupLos();

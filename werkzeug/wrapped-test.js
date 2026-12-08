@@ -1186,6 +1186,31 @@ function bestellung(datum, o) {
         JSON.stringify(eS.zustand.produkte).slice(0, 200)]);
   }
 
+  // Unerwartete 4xx (Schnittstelle geändert): harter Fehler abgelehnt, kein Aussetzer
+  for (const status of [400, 405, 410, 422]) {
+    const stU = await nurArtikelNeu();
+    const w = await wieBrowser(stU, attR({ einzel: async () => antwortVon(status, {}) }));
+    const pU = w.e.zustand.produkte || {};
+    const su = sj.fuerAntwort(w.e.zustand, { sk: SK });
+    await pruefe('Alle Einzelabrufe ' + status + ': Fehler abgelehnt gespeichert, Schleife hält nach dem ersten Schritt, nichts fehlend', () =>
+      [w.schritte === 1 && !w.halt && w.e.zustand.fehler === 'abgelehnt' && JSON.parse(stU.roh(KEY)).fehler === 'abgelehnt' && su.zustand === 'fehler' && su.fehler === 'abgelehnt'
+        && artZustand(w.e.zustand) === 'fehler' && pU.fehlend === 0 && pU.zahlungen === 0 && pU.haengt === null, JSON.stringify({ s: w.schritte, f: w.e.zustand.fehler, z: su.zustand, p: [pU.zahlungen, pU.fehlend, pU.haengt] })]);
+  }
+  {
+    const stU = await nurArtikelNeu();
+    const eU = await lauf(stU, attR({ einzel: async (t) => (t.id === truckIds[5] ? antwortVon(410, {}) : null) }));
+    await pruefe('410 mitten in der Welle: Fehler abgelehnt, Stand davor gespeichert (5 geprüft)', () =>
+      [eU.zustand.fehler === 'abgelehnt' && eU.zustand.produkte.zahlungen === 5 && JSON.parse(stU.roh(KEY)).produkte.zahlungen === 5, JSON.stringify([eU.zustand.fehler, eU.zustand.produkte.zahlungen])]);
+    const stL = await nurArtikelNeu();
+    const suL = attR({ liste: async (nr) => (nr === 2 ? antwortVon(410, {}) : null) });
+    const eL = await lauf(stL, suL);
+    await pruefe('410 bei der Artikel-Liste: Fehler abgelehnt gespeichert, kein Einzelabruf', () =>
+      [eL.zustand.fehler === 'abgelehnt' && JSON.parse(stL.roh(KEY)).fehler === 'abgelehnt' && suL.details.length === 0 && artZustand(eL.zustand) === 'fehler', JSON.stringify([eL.zustand.fehler, suL.details.length])]);
+    const eW = (await bisArtikel(stL, attR())).r;
+    await pruefe('abgelehnt: der nächste Abgleich versucht es neu, Fehler weg, Artikel fertig', () =>
+      [eW.zustand.fehler === null && artZustand(eW.zustand) === 'fertig' && js(eW.zustand.produkte.namen) === js(REF.namen), JSON.stringify([eW.zustand.fehler, artZustand(eW.zustand)])]);
+  }
+
   // Nichts Neues: kein zweiter Listenabruf, wenn die Artikel das Zählen eingeholt haben
   suE = attR();
   await lauf(stRef, suE);
