@@ -76,7 +76,10 @@
  *   401/403              Fehler nicht_erlaubt, gespeichert (wie beim Zählen)
  *   andere 4xx           (400, 405, 410, 422 ..., nicht 408) Fehler abgelehnt, gespeichert:
  *                        vermutlich eine geänderte Schnittstelle, kein Aussetzer.
- *                        Gilt auch für die Liste. Der nächste Abgleich versucht
+ *                        Beim Einzelabruf nur, wenn in der Etappe sonst nichts
+ *                        geantwortet hat; antwortet SumUp sonst, zählt die
+ *                        Zahlung wie 404 als fehlend, und es geht weiter.
+ *                        Bei der Liste immer. Der nächste Abgleich versucht
  *                        es neu.
  *   429                  Etappe endet sofort; gespeichert wird der Stand
  *                        davor, die Rückgabe trägt pause: true (nie im Speicher)
@@ -497,7 +500,18 @@ async function etappe(c) {
         const r = erg[w++];
         if (r.art === 'ok') { zaehlen(P, r.liste, sk, G); ruecken(e); continue; }
         if (r.art === 'fehlend') { P.zahlungen++; P.fehlend++; ruecken(e); continue; }
-        if (r.art === 'verboten' || r.art === 'pause' || r.art === 'abgelehnt') { stopp = r.art; break; }
+        if (r.art === 'verboten' || r.art === 'pause') { stopp = r.art; break; }
+        if (r.art === 'abgelehnt') {
+          // Unerwartete 4xx: abgelehnt nur, wenn in dieser Etappe sonst nichts geantwortet hat
+          // (dann vermutlich eine geänderte Schnittstelle). Antwortet SumUp sonst, betrifft es
+          // nur diese Zahlung: fehlend wie 404, der Durchgang geht weiter (2-%-Regel für die Folien)
+          if (!antwort) { stopp = 'abgelehnt'; break; }
+          console.error('sumup-artikel: eine Zahlung mit unerwarteter 4xx-Antwort, sie zählt als fehlend');
+          P.zahlungen++;
+          P.fehlend++;
+          ruecken(e);
+          continue;
+        }
         // Netz, Zeitablauf, 5xx, 408: die erste offene Zahlung scheitert. Übersprungen wird sie
         // nur, wenn in dieser Etappe ein anderer Einzelabruf geantwortet hat; scheitert
         // alles, ist SumUp gestört und nicht diese eine Zahlung (n bleibt bei haengtMax).

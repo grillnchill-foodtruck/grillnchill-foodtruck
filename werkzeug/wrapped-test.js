@@ -1241,10 +1241,17 @@ function bestellung(datum, o) {
         && artZustand(w.e.zustand) === 'fehler' && pU.fehlend === 0 && pU.zahlungen === 0 && pU.haengt === null, JSON.stringify({ s: w.schritte, f: w.e.zustand.fehler, z: su.zustand, p: [pU.zahlungen, pU.fehlend, pU.haengt] })]);
   }
   {
-    const stU = await nurArtikelNeu();
-    const eU = await lauf(stU, attR({ einzel: async (t) => (t.id === truckIds[5] ? antwortVon(410, {}) : null) }));
-    await pruefe('410 mitten in der Welle: Fehler abgelehnt, Stand davor gespeichert (5 geprüft)', () =>
-      [eU.zustand.fehler === 'abgelehnt' && eU.zustand.produkte.zahlungen === 5 && JSON.parse(stU.roh(KEY)).produkte.zahlungen === 5, JSON.stringify([eU.zustand.fehler, eU.zustand.produkte.zahlungen])]);
+    // Fünfte Nachbesserung: Eine einzelne Zahlung mit unerwarteter 4xx sperrt den Durchgang nicht,
+    // wenn SumUp in der Etappe sonst antwortet; sie zählt wie 404 als fehlend
+    for (const [status, nr] of [[400, 5], [422, 0]]) {
+      const stU = await nurArtikelNeu();
+      const suU = attR({ einzel: async (t) => (t.id === truckIds[nr] ? antwortVon(status, {}) : null) });
+      const eU = (await bisArtikel(stU, suU)).r;
+      const pU = eU.zustand.produkte || {};
+      await pruefe('Eine Zahlung ' + status + ' (' + (nr ? 'mitten in der Welle' : 'erste der Welle') + '), Rest ok: kein Fehler, fertig, fehlend 1, nicht wiederholt', () =>
+        [eU.zustand.fehler === null && artZustand(eU.zustand) === 'fertig' && pU.fehlend === 1 && pU.zahlungen === truckIds.length && pU.haengt === null
+          && suU.details.filter((id) => id === truckIds[nr]).length === 1, JSON.stringify([eU.zustand.fehler, artZustand(eU.zustand), pU.zahlungen, pU.fehlend])]);
+    }
     const stL = await nurArtikelNeu();
     const suL = attR({ liste: async (nr) => (nr === 2 ? antwortVon(410, {}) : null) });
     const eL = await lauf(stL, suL);
