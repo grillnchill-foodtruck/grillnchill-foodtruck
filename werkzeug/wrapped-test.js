@@ -1255,6 +1255,32 @@ function bestellung(datum, o) {
       [eW.zustand.fehler === null && artZustand(eW.zustand) === 'fertig' && js(eW.zustand.produkte.namen) === js(REF.namen), JSON.stringify([eW.zustand.fehler, artZustand(eW.zustand)])]);
   }
 
+  // 408 (Request Timeout) ist ein Aussetzer wie 5xx oder ein Zeitablauf, kein harter Fehler (vierte Nachbesserung)
+  {
+    let einmal = true;
+    stE = await ohneProbe(speicher());
+    suE = attR({ einzel: async (t) => { if (t.id === truckIds[9] && einmal) { einmal = false; return antwortVon(408, {}); } return null; } });
+    ergE = await lauf(stE, suE);
+    P = ergE.zustand.produkte || {};
+    await pruefe('408 einmal beim Einzelabruf: Aussetzer, zweiter Versuch klappt, Etappe läuft weiter bis fertig, nichts fehlend', () =>
+      [ergE.zustand.fehler === null && js(P.namen) === js(REF.namen) && P.fehlend === 0 && P.fertig === true && suE.details.filter((id) => id === truckIds[9]).length === 2,
+        JSON.stringify([ergE.zustand.fehler, P.zahlungen, P.fehlend, P.fertig])]);
+    stE = await ohneProbe(speicher());
+    suE = attR({ einzel: async (t) => (t.id === truckIds[9] ? antwortVon(408, {}) : null) });
+    const h8 = [];
+    for (let k = 0; k < 3; k++) { ergE = await lauf(stE, suE); h8.push(JSON.parse(JSON.stringify(ergE.zustand.produkte || {}))); }
+    await pruefe('408 immer bei einer Zahlung: kein gespeicherter Fehler, haengt n 1 und 2, in der dritten Etappe als fehlend übersprungen', () =>
+      [ergE.zustand.fehler === null && h8[0].zahlungen === 9 && (h8[0].haengt || {}).n === 1 && (h8[1].haengt || {}).n === 2 && h8[2].fehlend === 1 && h8[2].haengt === null,
+        JSON.stringify([ergE.zustand.fehler, h8.map((h) => [h.zahlungen, h.fehlend, h.haengt])])]);
+    const stL8 = await nurArtikelNeu();
+    const suL8 = attR({ liste: async (nr) => (nr === 2 ? antwortVon(408, {}) : null) });
+    const eL8 = await lauf(stL8, suL8);
+    const okL8 = eL8.zustand.fehler === null && JSON.parse(stL8.roh(KEY)).fehler === null && suL8.details.length === 0 && artZustand(eL8.zustand) === 'laeuft';
+    const eW8 = (await bisArtikel(stL8, attR())).r;
+    await pruefe('408 bei der Artikel-Liste: Aussetzer, kein gespeicherter Fehler, die nächste Etappe macht weiter bis fertig', () =>
+      [okL8 && artZustand(eW8.zustand) === 'fertig' && js(eW8.zustand.produkte.namen) === js(REF.namen), JSON.stringify([eL8.zustand.fehler, artZustand(eL8.zustand), suL8.details.length, artZustand(eW8.zustand)])]);
+  }
+
   // Nichts Neues: kein zweiter Listenabruf, wenn die Artikel das Zählen eingeholt haben
   suE = attR();
   await lauf(stRef, suE);

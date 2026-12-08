@@ -52,7 +52,7 @@
  * Der Zeiger rückt nur über den lückenlosen Anfang erfolgreicher Abrufe vor,
  * in der Reihenfolge der Liste; Zahlungen ohne Einzelabruf reicht er durch.
  *   404                  fehlend, es geht weiter
- *   Netz, Zeitablauf, 5xx und andere Antworten: einmal sofort wiederholt,
+ *   Netz, Zeitablauf, 5xx, 408 und Antworten ohne JSON: einmal sofort wiederholt,
  *                        wenn die Frist noch GRENZEN.nochmalMinMs (1 s) hergibt.
  *                        Scheitert auch das, endet die Etappe dort, ohne
  *                        gespeicherten Fehler; die nächste Etappe macht dort
@@ -68,13 +68,13 @@
  *                        Browser-Schleife hält nach drei Schritten ohne
  *                        Fortschritt an.
  *   401/403              Fehler nicht_erlaubt, gespeichert (wie beim Zählen)
- *   andere 4xx           (400, 405, 410, 422 ...) Fehler abgelehnt, gespeichert:
+ *   andere 4xx           (400, 405, 410, 422 ..., nicht 408) Fehler abgelehnt, gespeichert:
  *                        vermutlich eine geänderte Schnittstelle, kein Aussetzer.
  *                        Gilt auch für die Liste. Der nächste Abgleich versucht
  *                        es neu.
  *   429                  Etappe endet sofort; gespeichert wird der Stand
  *                        davor, die Rückgabe trägt pause: true (nie im Speicher)
- * Für die Liste selbst gilt dasselbe: Netz, Zeitablauf, 5xx oder eine Antwort
+ * Für die Liste selbst gilt dasselbe: Netz, Zeitablauf, 5xx, 408 oder eine Antwort
  * ohne JSON beenden die Etappe ohne gespeicherten Fehler (der Durchgang
  * braucht rund 70 Etappen, ein einzelner Aussetzer darf nicht alles
  * anhalten), 401/403 und 429 wie oben. Ist eine Zahlung älter als die
@@ -146,8 +146,9 @@ const KATALOG = /^\d{1,3}\s*[-\u2013\u2014]\s*(?:\p{L}|\d+\p{L})/u;
 const NUMMER = /^\d{1,3}\s*[-\u2013\u2014.:]\s*/;
 const UNBEKANNT_MAX = 10;   // so viele nicht zugeordnete Namen in der Antwort
 /* 4xx, die kein Aussetzer sind (400, 405, 410, 422 ...): vermutlich eine geänderte
-   Schnittstelle. 401/403 (nicht_erlaubt), 404 (fehlend) und 429 (pause) haben eigene Wege. */
-const unerwartet = (status) => status >= 400 && status < 500 && [401, 403, 404, 429].indexOf(status) === -1;
+   Schnittstelle. 401/403 (nicht_erlaubt), 404 (fehlend) und 429 (pause) haben eigene Wege;
+   408 (Request Timeout) ist ein Aussetzer wie ein Zeitablauf oder 5xx. */
+const unerwartet = (status) => status >= 400 && status < 500 && [401, 403, 404, 408, 429].indexOf(status) === -1;
 
 /** Name für die Anzeige im Admin-Tool (unbekannt und probe.beispiele): erst
     artikelName, dann Nummer und Trenner vorn weg, Bindestrich statt
@@ -468,7 +469,7 @@ async function etappe(c) {
       let j = i;
       for (; j < reihe.length && welle.length < G.artikelParallel; j++) if (reihe[j].truck) welle.push(reihe[j]);
       const erg = await Promise.all(welle.map((e) => einzeln(o, e, fristW)));
-      // Vorübergehend gescheitert (Netz, Zeitablauf, 5xx): einmal sofort wiederholen,
+      // Vorübergehend gescheitert (Netz, Zeitablauf, 5xx, 408): einmal sofort wiederholen,
       // wenn die Frist noch mindestens nochmalMinMs hergibt
       const nochmal = [];
       erg.forEach((r, x) => { if (r.art === 'fehler') nochmal.push(x); });
@@ -486,7 +487,7 @@ async function etappe(c) {
         if (r.art === 'ok') { zaehlen(P, r.liste, sk, G); ruecken(e); continue; }
         if (r.art === 'fehlend') { P.zahlungen++; P.fehlend++; ruecken(e); continue; }
         if (r.art === 'verboten' || r.art === 'pause' || r.art === 'abgelehnt') { stopp = r.art; break; }
-        // Netz, Zeitablauf, 5xx: die erste offene Zahlung scheitert. Übersprungen wird sie
+        // Netz, Zeitablauf, 5xx, 408: die erste offene Zahlung scheitert. Übersprungen wird sie
         // nur, wenn in dieser Etappe ein anderer Einzelabruf geantwortet hat; scheitert
         // alles, ist SumUp gestört und nicht diese eine Zahlung (n bleibt bei haengtMax)
         const n = Math.min(P.haengt && P.haengt.code === e.code ? P.haengt.n + 1 : 1, G.haengtMax);
