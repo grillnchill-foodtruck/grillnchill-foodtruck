@@ -8294,6 +8294,8 @@ function warenkorbAbgleichen(o) {
     try { localStorage.setItem(CART_STORE_KEY, '{}'); } catch (e) {}
     lastCompletedOrder = wkBestellungAus(neu);
     checkoutStep = 'success';
+    // „Kam deine Bestellung an?“ ist damit erledigt (Prüfer I1, zwei Tabs)
+    BAR_OFFEN = null;
     wkStandMerken();
     wkNeuZeichnen();
     return true;
@@ -12516,6 +12518,7 @@ function renderCart() {
         </div>
         <h3 class="success-title">${t('co.success_thanks')}</h3>
         <p class="success-lead">${t('co.success_body')}</p>
+        ${o.voriger ? `<p class="cart-warn-banner zahl-pruef" role="status">${escHtml(t('co.order_earlier_arrived'))}</p>` : ''}
         ${o.ohneDetails ? '' : `<p class="success-when">
           ${o.isPreorder && o.scheduledFor
             ? t('co.preorder_slot') + ': ' + escHtml(o.scheduledFor)
@@ -13496,6 +13499,9 @@ async function submitOrder(e) {
   if (barFp) {
     const offen = barVorgangLesen();
     if (offen && offen.fp === barFp) return barAbschicken(offen);
+    // Etwas anderes bestellt, die vorige ist noch ungeklärt: erst sie klären
+    // (Prüfer I1). Weiter nur, wenn sie sicher nicht angekommen ist.
+    if (offen && !(await barVorigeKlaeren(offen))) return;
   }
   if (SHOP_STATUS.paused) { releaseCheckout(); flashCartNotice(t('shop.paused_notice')); return; }
   const soldEntry = Object.values(cart).find(en => en && isSoldOut(en.menuId));
@@ -13874,7 +13880,7 @@ async function submitOrder(e) {
   // --- Bar / EC vor Ort und Firmenrechnung: Bestellung über send-email ---
   // Eine Referenz je Bestellung, gespeichert mit dem fertigen Anfragekörper (Befund N2)
   const vorgang = barVorgangAnlegen(barFp, { ...orderData, reference: 'GNC-' + Date.now() });
-  return barAbschicken(vorgang);
+  return barAbschicken(vorgang, true);
 }
 
 /* ---- Barbestellung und Firmenrechnung ohne Doppel (Befunde N2, N3) ----
@@ -13931,13 +13937,18 @@ function barFingerabdruck(form, pay) {
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return 'fp-' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36) + '-' + text.length.toString(36);
 }
-// Offener Vorgang, jünger als 30 Minuten und unverändert lesbar; sonst null
+/* Offener Vorgang, jünger als 30 Minuten und unverändert lesbar; sonst null.
+   Ein abgelaufener Vorgang fliegt aus dem Speicher (Prüfer M8): Name,
+   Telefon, E-Mail und Adresse sollen nicht liegen bleiben. */
 function barVorgangLesen() {
   try {
     var v = JSON.parse(localStorage.getItem(BAR_VORGANG_KEY) || 'null');
     if (!v || typeof v.reference !== 'string' || typeof v.fp !== 'string' || typeof v.body !== 'string' || typeof v.at !== 'number') return null;
     var alter = Date.now() - v.at;
-    if (alter < 0 || alter >= BAR_VORGANG_MAX_MS) return null;
+    if (alter < 0 || alter >= BAR_VORGANG_MAX_MS) {
+      try { localStorage.removeItem(BAR_VORGANG_KEY); } catch (e) {}
+      return null;
+    }
     var b = JSON.parse(v.body);
     if (!b || !b.order || b.order.reference !== v.reference) return null;
     return v;
@@ -13954,8 +13965,10 @@ function barVorgangAnlegen(fp, auftrag) {
   try { localStorage.setItem(BAR_VORGANG_KEY, JSON.stringify(v)); } catch (e) {}
   return v;
 }
-// Nur löschen, wenn dort noch derselbe Vorgang steht
+// Nur löschen, wenn dort noch derselbe Vorgang steht. Der Zustand dieses
+// Tabs zu dem Vorgang ist damit auch erledigt.
 function barVorgangLoeschen(ref) {
+  if (BAR_OFFEN && (!BAR_OFFEN.vorgang || BAR_OFFEN.vorgang.reference === ref)) BAR_OFFEN = null;
   try {
     var v = JSON.parse(localStorage.getItem(BAR_VORGANG_KEY) || 'null');
     if (v && v.reference !== ref) return;
@@ -13966,6 +13979,55 @@ function barVorgangLoeschen(ref) {
 function barAuftrag(v) {
   var o = JSON.parse(v.body).order;
   return Object.assign({}, o, v.anzeige || {});
+}
+// Warenkorb, aus dem der Vorgang gebaut ist (cartSnapshot im gespeicherten Körper)
+function barKorb(v) {
+  try { return JSON.parse(v.body).order.cartSnapshot || {}; } catch (e) { return null; }
+}
+/* Gilt „Kam deine Bestellung an?“ noch (Prüfer I1)? BAR_OFFEN lebt nur in
+   dieser Seite. Gültig nur, solange im Speicher noch derselbe Vorgang steht
+   (ein anderer Tab kann ihn abgeschlossen und gelöscht haben) und der
+   Warenkorb noch passt: zum Vorgang, oder bei einer geänderten Bestellung
+   (neu) zu dem Korb, für den der Kunde „Bestellen“ getippt hat. Sonst wird
+   der Zustand verworfen. Liefert den gespeicherten Vorgang oder null. */
+function barOffenGueltig() {
+  var v = barVorgangLesen();
+  var korb = BAR_OFFEN && (BAR_OFFEN.neu ? BAR_OFFEN.korb : (v && barKorb(v)));
+  if (!BAR_OFFEN || !BAR_OFFEN.unklar || !BAR_OFFEN.vorgang || !v || v.reference !== BAR_OFFEN.vorgang.reference
+      || !korb || !wkGleich(cart, korb)) {
+    BAR_OFFEN = null;
+    return null;
+  }
+  return v;
+}
+/* Seite neu geladen, Vorgang noch offen, Warenkorb passt (Prüfer-Minor 3):
+   Der Kunde sieht in Schritt 3 wieder „Kam deine Bestellung an?“. Ob die
+   Bestellung angekommen ist, weiß diese Seite nicht. */
+function barOffenBeimLaden() {
+  var v = barVorgangLesen();
+  if (!v) return;
+  var korb = barKorb(v);
+  if (!korb || !wkGleich(cart, korb)) return;
+  var auftrag = null;
+  try { auftrag = barAuftrag(v); } catch (e) { return; }
+  BAR_OFFEN = { vorgang: v, auftrag: auftrag, unklar: true };
+}
+/* Prüfer M1: Der allererste Versuch eines frischen Vorgangs bekam 422. Unter
+   dieser Referenz liegt schon eine fremde Anfrage (zwei Bestellungen in
+   derselben Millisekunde). Unsere ist damit sicher nicht angekommen: Der
+   Vorgang bekommt eine neue Referenz GNC-<ms> (das Format lesen viele
+   Server-Module streng) und damit einen neuen Schlüssel. Sonst bleibt der
+   Körper Byte für Byte gleich. */
+function barNeueReferenz(v) {
+  try {
+    var b = JSON.parse(v.body);
+    var alt = Number(String(v.reference).slice(4)) || 0;
+    var ref = 'GNC-' + Math.max(Date.now(), alt + 1);
+    b.order.reference = ref;
+    var n = { reference: ref, fp: v.fp, body: JSON.stringify(b), at: Date.now(), anzeige: v.anzeige };
+    localStorage.setItem(BAR_VORGANG_KEY, JSON.stringify(n));
+    return n;
+  } catch (e) { return null; }
 }
 /* Vorgang senden. 409 „wird schon bearbeitet“: Retry-After abwarten, gleicher
    Schlüssel, gleicher Körper, insgesamt etwa 10 s; danach ungeklärt. */
@@ -13978,8 +14040,9 @@ async function barSenden(v) {
     return { art: 'unklar', status: r.status, daten: r.daten, zeit: true };
   }
 }
-// Senden und Ergebnis zeigen. Wirft nie.
-async function barAbschicken(v) {
+/* Senden und Ergebnis zeigen. Wirft nie.
+   frisch: der allererste Versuch eines eben angelegten Vorgangs (M1). */
+async function barAbschicken(v, frisch) {
   var auftrag = null;
   try { auftrag = barAuftrag(v); } catch (e) {}
   if (!auftrag) { barVorgangLoeschen(v && v.reference); BAR_OFFEN = null; resetCheckoutSubmitLabel(); return; }
@@ -13990,6 +14053,14 @@ async function barAbschicken(v) {
   checkoutHintT = setTimeout(function () { setCheckoutHint(t('wait.slow')); }, 4000);
   var r;
   try { r = await barSenden(v); } catch (e) { r = { art: 'unklar' }; }
+  // 422 beim ersten Versuch: fremde Bestellung mit derselben Referenz, einmal neu
+  var neu = frisch && r.status === 422 ? barNeueReferenz(v) : null;
+  if (neu) {
+    v = neu;
+    try { auftrag = barAuftrag(v); } catch (e) {}
+    BAR_OFFEN = { vorgang: v, auftrag: auftrag, unklar: false };
+    try { r = await barSenden(v); } catch (e) { r = { art: 'unklar' }; }
+  }
   releaseCheckout();
   try { barErgebnis(r, v, auftrag); } catch (e) { console.error('Bestellung:', e); }
 }
@@ -14024,7 +14095,7 @@ function barErgebnis(r, v, auftrag) {
     BAR_OFFEN = null;
     barUnklarWeg();
     resetCheckoutSubmitLabel();
-    showOrderError(null, auftrag);
+    showOrderError(auftrag);
     return;
   }
   // Ungeklärt: Vorgang bleibt, „Nochmal prüfen“ schickt ihn noch einmal
@@ -14032,11 +14103,55 @@ function barErgebnis(r, v, auftrag) {
   resetCheckoutSubmitLabel();
   barUnklarZeigen(true);
 }
-// Knopf „Nochmal prüfen“: dieselbe Anfrage noch einmal, nie eine neue Bestellung
+/* Der Kunde bestellt etwas anderes, die vorige Barbestellung ist aber noch
+   ungeklärt (Prüfer I1). Sie darf weder still vergessen werden (kam sie an,
+   wären es zwei Bestellungen) noch statt der neuen rausgehen. Deshalb erst
+   die vorige prüfen: gleicher Körper, gleiche Referenz, also nie doppelt.
+   - angekommen: deren Erfolgsseite mit Hinweis, die Änderung geht nicht raus
+   - sicher nicht angekommen (abgelehnt): vergessen, true = submitOrder legt
+     die neue Bestellung an (checkoutBusy bleibt dafür gesetzt)
+   - weiter ungeklärt: nichts Neues, Zustand mit Hinweis auf die vorige
+   Liefert true nur, wenn die neue Bestellung jetzt rausgehen darf. */
+async function barVorigeKlaeren(v) {
+  var auftrag = null;
+  try { auftrag = barAuftrag(v); } catch (e) {}
+  if (!auftrag) { barVorgangLoeschen(v.reference); return true; }
+  var korb = JSON.parse(JSON.stringify(cart));
+  BAR_OFFEN = null;
+  barUnklarWeg();
+  document.querySelectorAll('.order-error-box').forEach(function (e) { e.remove(); });
+  clearTimeout(checkoutHintT);
+  checkoutHintT = setTimeout(function () { setCheckoutHint(t('wait.slow')); }, 4000);
+  var r;
+  try { r = await barSenden(v); } catch (e) { r = { art: 'unklar' }; }
+  if (r.art === 'firma' || r.art === 'fehler') {
+    barVorgangLoeschen(v.reference);
+    clearTimeout(checkoutHintT);
+    setCheckoutHint('');
+    return true;
+  }
+  releaseCheckout();
+  try {
+    if (r.art === 'ok') {
+      auftrag.voriger = true;   // Erfolgsseite: „Deine vorige Bestellung ist angekommen …“
+      barErgebnis(r, v, auftrag);
+      return false;
+    }
+    BAR_OFFEN = { vorgang: v, auftrag: auftrag, unklar: true, neu: true, korb: korb };
+    resetCheckoutSubmitLabel();
+    barUnklarZeigen(true);
+  } catch (e) { console.error('Bestellung:', e); }
+  return false;
+}
+/* Knopf „Nochmal prüfen“: dieselbe Anfrage noch einmal, nie eine neue
+   Bestellung. Nur für den gespeicherten Vorgang und den passenden Warenkorb.
+   Bei einer geänderten Bestellung (neu) läuft er wie „Bestellen“: erst die
+   vorige klären, die neue erst danach (barVorigeKlaeren). */
 async function barNochmalPruefen(btn) {
   if (checkoutBusy) return;
-  var v = (BAR_OFFEN && BAR_OFFEN.vorgang) || barVorgangLesen();
+  var v = barOffenGueltig();
   if (!v) { barUnklarWeg(); return; }
+  if (BAR_OFFEN.neu) { triggerCheckoutSubmit(); return; }
   checkoutBusy = true;
   if (btn) gncBusy(btn, true);
   lockCheckoutForm(true);
@@ -14048,19 +14163,22 @@ async function barNochmalPruefen(btn) {
 function barUnklarZeigen(fokus) {
   var box = document.getElementById('barUnklar');
   var knopf = checkoutSubmitBtn();
-  if (!BAR_OFFEN || !BAR_OFFEN.unklar || checkoutStep !== 'details' || !knopf || !knopf.parentNode) {
+  if (!barOffenGueltig() || checkoutStep !== 'details' || !knopf || !knopf.parentNode) {
     if (box) box.remove();
     return;
   }
-  if (box && box.parentNode === knopf.parentNode && !fokus) return;
+  var art = BAR_OFFEN.neu ? 'neu' : 'gleich';
+  if (box && box.parentNode === knopf.parentNode && box.getAttribute('data-art') === art && !fokus) return;
   if (box) box.remove();
   box = document.createElement('div');
   box.id = 'barUnklar';
   box.className = 'cart-warn-banner zahl-pruef';
+  box.setAttribute('data-art', art);
   box.setAttribute('role', fokus ? 'alert' : 'status');
   box.setAttribute('tabindex', '-1');
   box.innerHTML = '<strong class="zahl-titel">' + escG(t('co.order_unsure_title')) + '</strong>'
     + '<p>' + escG(t('co.order_unsure')) + '</p>'
+    + (BAR_OFFEN.neu ? '<p>' + escG(t('co.order_unsure_changed')) + '</p>' : '')
     + '<button type="button" class="btn btn-secondary btn-sm" data-on-click="barNochmalPruefen(this)">' + escG(t('co.order_check_again')) + '</button>'
     + zahlungKontaktHtml(t('co.pay_contact'));
   // Unter die Warnungen, über Summe, Wallet-Knöpfe und Bestellknopf
@@ -14077,7 +14195,7 @@ function barUnklarWeg() {
 /* Bestellung endgültig abgelehnt (nicht Firmenrechnung): übersetzt, mit
    Telefon und E-Mail. Kein „nochmal tippen“: Ein neuer Versuch ist eine neue
    Bestellung, das soll der Kunde bewusst tun. */
-function showOrderError(form, orderData) {
+function showOrderError(orderData) {
   const submitBtn = checkoutSubmitBtn();
   // Die Box sitzt in der Fußleiste, nicht im Formular: dort aufräumen
   document.querySelectorAll('.order-error-box').forEach(e => e.remove());
@@ -19797,6 +19915,7 @@ async function sendOwnerOrderNotification(orderData) {
    INIT
    ==================================================================== */
 loadCart();
+barOffenBeimLaden();   // offene Barbestellung mit passendem Korb: „Kam deine Bestellung an?“ statt frisch absenden
 renderMenu(true);
 loadShopStatus();  // Laden-Status (Pause/Ausverkauft) serverseitig holen + anwenden
 // Promo-Bar bleibt sichtbar, solange eine Aktion beworben wird (WM ODER GRILL5). GRILL5 ist offen -> Bar bleibt.
@@ -19841,19 +19960,27 @@ window.addEventListener('pageshow', (e) => {
    - gnc_cart_v1: Warenkorb neu laden; inzwischen bestellt: Erfolgsseite.
    - gnc_pending_v1: nur zahlungPruefungAnstossen(). Nie handlePaymentReturn()
      ohne leise: Das könnte die Kasse des anderen Tabs stornieren, während
-     dort gerade bezahlt wird. Ist der Vorgang weg und gibt es eine jüngere
-     Bestellung, war er erfolgreich: Erfolgsseite und Warenkorb leer wie bei D2. */
-window.addEventListener('storage', function (e) {
+     dort gerade bezahlt wird. Ist der Vorgang weg und ist genau er die
+     jüngere Bestellung (Prüfer M2), war er erfolgreich: Erfolgsseite und
+     Warenkorb leer wie bei D2.
+   - gnc_bar_vorgang_v1: „Kam deine Bestellung an?“ neu prüfen (Prüfer I1).
+     Hat der andere Tab den Vorgang abgeschlossen, verschwindet der Zustand. */
+function tabSpeicherGeaendert(e) {
   try {
     if (e.storageArea && e.storageArea !== localStorage) return;
     if (e.key === CART_STORE_KEY || e.key === null) warenkorbAbgleichen();
     else if (e.key === PENDING_STORE_KEY) {
       zahlungPruefungAnstossen();
-      if (!e.newValue && wkNeuereBestellung()) warenkorbAbgleichen({ bestellt: true });
+      var neu = !e.newValue && wkNeuereBestellung();
+      var alt = null;
+      try { alt = JSON.parse(e.oldValue || 'null'); } catch (err) {}
+      if (neu && alt && alt.reference === neu.ref) warenkorbAbgleichen({ bestellt: true });
       zahlungPruefBoxSync();
     }
+    else if (e.key === BAR_VORGANG_KEY) barUnklarZeigen(false);
   } catch (err) { console.error('Abgleich mit anderem Tab:', err); }
-});
+}
+window.addEventListener('storage', tabSpeicherGeaendert);
 
 /* ====================================================================
    PWA – Service Worker registrieren

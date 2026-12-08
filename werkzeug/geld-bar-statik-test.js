@@ -20,6 +20,11 @@
  *   E  Zustand „Kam deine Bestellung an?“ und Fehlerbox im DOM
  *   F  Warenkorb nach Zurück (pageshow) und bei Änderung in anderem Tab
  *   G  Zweiter Tab: offene Kasse eines anderen Tabs nicht stornieren (E8)
+ *   I  Nachbesserung nach der Prüfung: „Kam deine Bestellung an?“ nur für
+ *      den gespeicherten Vorgang und den passenden Warenkorb (I1, ein Tab und
+ *      zwei Tabs), geänderte Bestellung klärt erst die vorige, Laden mit
+ *      offenem Vorgang, 422 beim ersten Versuch (M1), storage-Ereignis (M2),
+ *      abgelaufener Vorgang (M8), showOrderError (M9)
  *   H  Neue Texte in allen acht Sprachen, ohne Gedankenstrich
  *
  * Alle Werte sind erfunden.
@@ -326,7 +331,7 @@ function auftragBeispiel(extra) {
      B  Barvorgang
      ====================================================================== */
   abschnitt('B  Barvorgang in gnc_bar_vorgang_v1 (N2)');
-  const B_TEILE = ['var BAR_VORGANG_KEY', 'var BAR_VORGANG_MAX_MS', 'barFingerabdruck', 'barVorgangLesen', 'barVorgangAnlegen', 'barVorgangLoeschen', 'barAuftrag', 'bestaetigungInhalt'];
+  const B_TEILE = ['var BAR_VORGANG_KEY', 'var BAR_VORGANG_MAX_MS', 'var BAR_OFFEN', 'barFingerabdruck', 'barVorgangLesen', 'barVorgangAnlegen', 'barVorgangLoeschen', 'barAuftrag', 'bestaetigungInhalt'];
   function vorgangWelt(o) {
     const { code, fehlt } = teile(HTML, B_TEILE);
     if (fehlt.length) return { fehlt };
@@ -400,7 +405,8 @@ function auftragBeispiel(extra) {
   abschnitt('C  Ergebnis: Erfolg, abgelehnt, ungeklärt (N2, N3)');
   const C_TEILE = ['var FRISTEN', 'var BAR_BESCHAEFTIGT_MS', 'var BAR_VORGANG_KEY', 'var BAR_VORGANG_MAX_MS', 'var BAR_OFFEN',
     'bestaetigungInhalt', 'bestaetigungSenden', 'bestaetigungUebernehmen', 'barSenden', 'barAbschicken', 'barErgebnis',
-    'barVorgangLesen', 'barVorgangAnlegen', 'barVorgangLoeschen', 'barAuftrag', 'barNochmalPruefen', 'wartezeitAus', 'istZeitlimit'];
+    'barVorgangLesen', 'barVorgangAnlegen', 'barVorgangLoeschen', 'barAuftrag', 'barNochmalPruefen', 'wartezeitAus', 'istZeitlimit',
+    'barKorb', 'barOffenGueltig', 'barNeueReferenz', 'wkGleich'];
   function ergebnisWelt(antworten) {
     const { code, fehlt } = teile(HTML, C_TEILE);
     if (fehlt.length) return { fehlt };
@@ -517,7 +523,7 @@ function auftragBeispiel(extra) {
       sperre > 0 && sperre < so.indexOf('checkoutBusy = true') && sperre < lesen && sperre < so.indexOf('barAbschicken('));
     ok('D4 gleicher Vorgang: denselben gespeicherten Körper noch einmal senden', /if \(offen && offen\.fp === barFp\)[\s\S]{0,300}return barAbschicken\(offen\)/.test(so));
     ok('D5 neuer Vorgang mit neuer Referenz und gespeichertem Körper', /barVorgangAnlegen\(barFp, \{ \.\.\.orderData, reference: 'GNC-' \+ Date\.now\(\) \}\)/.test(so)
-      && /return barAbschicken\(vorgang\)/.test(so));
+      && /return barAbschicken\(vorgang, true\)/.test(so));
     const fr = varZeile(HTML, 'FRISTEN') || '';
     let F = {};
     try { F = vm.runInNewContext(fr.replace(/^var FRISTEN\s*=\s*/, '(').replace(/;\s*$/, ')')) || {}; } catch (e) { F = {}; }
@@ -532,7 +538,8 @@ function auftragBeispiel(extra) {
      ====================================================================== */
   abschnitt('E  Zustand „Kam deine Bestellung an?“ und Fehlerbox (N3)');
   {
-    const { code, fehlt } = teile(HTML, ['var BAR_OFFEN', 'barUnklarZeigen', 'barUnklarWeg', 'showOrderError', 'zahlungKontaktHtml', 'checkoutSubmitBtn']);
+    const { code, fehlt } = teile(HTML, ['var BAR_OFFEN', 'barUnklarZeigen', 'barUnklarWeg', 'showOrderError', 'zahlungKontaktHtml', 'checkoutSubmitBtn',
+      'var BAR_VORGANG_KEY', 'var BAR_VORGANG_MAX_MS', 'barVorgangLesen', 'barVorgangAnlegen', 'barKorb', 'barOffenGueltig', 'wkGleich', 'bestaetigungInhalt']);
     ok('E0 barUnklarZeigen, barUnklarWeg, showOrderError gefunden', !fehlt.length, fehlt);
     if (!fehlt.length) {
       const dom = miniDom();
@@ -540,13 +547,17 @@ function auftragBeispiel(extra) {
       const minWarn = dom.mit('coMinWarn', footer);
       dom.mit('summe', footer);
       const knopf = dom.mit('coSubmit', footer);
+      // Der Zustand gilt nur für den gespeicherten Vorgang mit passendem Warenkorb (I1)
       const ctx = {
         document: dom.document, checkoutStep: 'details', window: {},
         t: (k) => '[' + k + ']<b>',
         escG: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
+        Date: { now: () => 1765000000000 }, JSON, Object, localStorage: speicher({}),
+        cart: { kubis: { menuId: 'kubis', qty: 2, double: false } },
       };
       vm.createContext(ctx);
       vm.runInContext(code + '\n;this.__setze = (o) => { BAR_OFFEN = o; };', ctx);
+      ctx.barVorgangAnlegen('fp-e', Object.assign(auftragBeispiel(), { reference: 'GNC-E1' }));
       ctx.__setze({ vorgang: { reference: 'GNC-E1' }, auftrag: {}, unklar: true });
       ctx.barUnklarZeigen(true);
       const box = dom.document.getElementById('barUnklar');
@@ -568,13 +579,13 @@ function auftragBeispiel(extra) {
       ok('E7 nur in Schritt 3 (Kasse)', !dom.document.getElementById('barUnklar'));
 
       ctx.checkoutStep = 'details';
-      ctx.showOrderError(null, { reference: 'GNC-E2' });
+      ctx.showOrderError({ reference: 'GNC-E2' });
       const fb = dom.document.querySelectorAll('.order-error-box')[0];
       const fh = fb ? fb.innerHTML : '';
       ok('E8 Fehlerbox übersetzt (co.order_failed_call), mit Telefon und E-Mail, ohne „klick erneut“ und ohne style=',
         /\[co\.order_failed_call\]/.test(fh) && /href="tel:\+4915118540604"/.test(fh) && /href="mailto:info@grillnchill-foodtruck\.de"/.test(fh)
         && !/klick erneut|style=/.test(fh), fh);
-      ctx.showOrderError(null, { reference: 'GNC-E2' });
+      ctx.showOrderError({ reference: 'GNC-E2' });
       ok('E9 Fehlerbox stapelt sich nicht', dom.document.querySelectorAll('.order-error-box').length === 1);
     }
     const so = funktion(HTML, 'showOrderError') || '';
@@ -595,13 +606,14 @@ function auftragBeispiel(extra) {
       && p.indexOf('warenkorbAbgleichen()') < p.indexOf('handlePaymentReturn()'));
     ok('F2 pageshow: Knopf entsperren, handlePaymentReturn und gncNativeResync bleiben', /resetCheckoutSubmitLabel\(\)/.test(p)
       && /if \(e\.persisted\) \{ try \{ handlePaymentReturn\(\); \}/.test(p) && /gncNativeResync\(\)/.test(p));
-    const st = /window\.addEventListener\('storage', function \(e\) \{([\s\S]*?)\n\}\);/.exec(HTML);
-    const s = st ? st[1] : '';
-    ok('F3 storage-Listener vorhanden', !!st);
+    // Der Listener ist seit der Nachbesserung eine benannte Funktion (vm-Test in I/M2)
+    const s = funktion(HTML, 'tabSpeicherGeaendert') || '';
+    ok('F3 storage-Listener vorhanden', !!s && /\nwindow\.addEventListener\('storage', tabSpeicherGeaendert\);/.test(HTML));
     ok('F4 gnc_cart_v1 aus anderem Tab: Warenkorb neu laden', /e\.key === CART_STORE_KEY[\s\S]{0,80}warenkorbAbgleichen\(\)/.test(s));
     ok('F5 gnc_pending_v1 aus anderem Tab: nur zahlungPruefungAnstossen(), nie handlePaymentReturn()',
       /e\.key === PENDING_STORE_KEY/.test(s) && /zahlungPruefungAnstossen\(\)/.test(s) && !/handlePaymentReturn\(/.test(s));
-    ok('F6 Vorgang im anderen Tab abgeschlossen: Erfolgsseite wie bei D2', /!e\.newValue && wkNeuereBestellung\(\)\) warenkorbAbgleichen\(\{ bestellt: true \}\)/.test(s));
+    ok('F6 Vorgang im anderen Tab abgeschlossen: Erfolgsseite wie bei D2 (nur für genau diesen Vorgang, M2)',
+      /var neu = !e\.newValue && wkNeuereBestellung\(\);/.test(s) && /if \(neu && alt && alt\.reference === neu\.ref\) warenkorbAbgleichen\(\{ bestellt: true \}\)/.test(s));
     const lc = funktion(HTML, 'saveCart') || '';
     ok('F7 saveCart merkt den Stand der Seite', /wkStandMerken\(\)/.test(lc));
     ok('F8 loadCart merkt den Stand der Seite', /wkStandMerken\(\)/.test(funktion(HTML, 'loadCart') || ''));
@@ -822,6 +834,301 @@ function auftragBeispiel(extra) {
   }
 
   /* ======================================================================
+     I  Nachbesserung: Zustand an Vorgang und Warenkorb gebunden (I1),
+        422 beim ersten Versuch (M1), storage (M2), Ablauf (M8), M9
+     ====================================================================== */
+  abschnitt('I  Nachbesserung: „Kam deine Bestellung an?“ an Vorgang und Warenkorb gebunden (I1, M1, M2, M8, M9)');
+  const I_TEILE = ['var FRISTEN', 'var BAR_BESCHAEFTIGT_MS', 'var BAR_VORGANG_KEY', 'var BAR_VORGANG_MAX_MS', 'var BAR_OFFEN',
+    'bestaetigungInhalt', 'bestaetigungSenden', 'bestaetigungUebernehmen', 'barSenden', 'barAbschicken', 'barErgebnis',
+    'barVorgangLesen', 'barVorgangAnlegen', 'barVorgangLoeschen', 'barAuftrag', 'barNochmalPruefen', 'barUnklarZeigen', 'barUnklarWeg',
+    'wartezeitAus', 'istZeitlimit', 'wkGleich', 'zahlungKontaktHtml', 'checkoutSubmitBtn', 'showOrderError',
+    // neu in der Nachbesserung
+    'barKorb', 'barOffenGueltig', 'barVorigeKlaeren', 'barNeueReferenz', 'barOffenBeimLaden'];
+  const KORB_I = { kubis: { menuId: 'kubis', qty: 2, double: false } };
+  const KORB_I3 = { kubis: { menuId: 'kubis', qty: 3, double: false } };
+  const NETZ = () => Promise.reject(new TypeError('Failed to fetch'));
+  // Echte Bar-Funktionen in einer Sandbox mit kleinem DOM. Fehlende Bausteine
+  // bleiben leer (I0 meldet sie), damit die Verhaltensfälle trotzdem laufen.
+  function barWelt(antworten) {
+    const { code, fehlt } = teile(HTML, I_TEILE);
+    let uhr = 1765000000000;
+    const log = [], aufrufe = [];
+    const ls = speicher({});
+    const dom = miniDom();
+    const footer = dom.mit('cartFooter');
+    dom.mit('coMinWarn', footer); dom.mit('summe', footer); dom.mit('coSubmit', footer);
+    const ctx = {
+      console: { error() {}, warn() {}, log() {} }, Date: { now: () => uhr }, JSON, Object, String, Number, Math,
+      localStorage: ls, document: dom.document, window: {},
+      cart: JSON.parse(JSON.stringify(KORB_I)), checkoutStep: 'details', lastCompletedOrder: null, firmaCheckout: null,
+      checkoutBusy: false, checkoutHintT: 0, clearTimeout: () => {}, setCheckoutHint: () => {}, setTimeout: () => 0,
+      t: (k) => '[' + k + ']', escG: (x) => String(x).replace(/&/g, '&amp;').replace(/</g, '&lt;'),
+      warteMs: (ms) => { uhr += ms; return Promise.resolve(); },
+      fetchMitFrist: (url, opt, ms) => {
+        aufrufe.push({ url, opt, ms }); uhr += 50;
+        const a = antworten[Math.min(aufrufe.length - 1, antworten.length - 1)];
+        return typeof a === 'function' ? a() : Promise.resolve(a);
+      },
+      releaseCheckout: () => { log.push(['frei']); ctx.checkoutBusy = false; },
+      resetCheckoutSubmitLabel: () => { log.push(['reset']); ctx.checkoutBusy = false; },
+      lockCheckoutForm: () => {}, gncBusy: () => {},
+      commitOrderSuccess: (o, snap) => log.push(['erfolg', o, snap]),
+      saveCart: () => { ls.setItem('gnc_cart_v1', JSON.stringify(ctx.cart)); },
+      // wie der renderCart-Wrapper: der Zustand wird bei jedem Neuaufbau geprüft
+      renderCart: () => { log.push(['render', ctx.checkoutStep]); ctx.barUnklarZeigen(false); },
+      celebrateOrderSuccess: () => {},
+      firmaAbgelehnt: (g, rest) => log.push(['firma', g, rest]),
+      abholnrAngekommen: () => {},
+      triggerCheckoutSubmit: () => log.push(['submit']),
+    };
+    vm.createContext(ctx);
+    vm.runInContext(code + '\n;this.__offen = () => BAR_OFFEN; this.__setze = (x) => { BAR_OFFEN = x; };', ctx);
+    const box = () => dom.document.getElementById('barUnklar');
+    const vorgang = () => JSON.parse(ls.getItem('gnc_bar_vorgang_v1') || 'null');
+    const anlegen = (ref) => ctx.barVorgangAnlegen('fp-alt', Object.assign(auftragBeispiel(), { reference: ref || 'GNC-1765000000001' }));
+    return { ctx, log, aufrufe, ls, dom, fehlt, box, vorgang, anlegen, vor: (ms) => { uhr += ms; },
+      hat: (n) => log.some((l) => l[0] === n), zahl: (n) => log.filter((l) => l[0] === n).length, eintrag: (n) => log.find((l) => l[0] === n) };
+  }
+  // Verhaltensfall: Fehler (z. B. fehlende Funktion) zählt als rot statt Abbruch
+  async function fall(name, f) {
+    try { await f(); } catch (e) { ok(name, false, 'Ausnahme: ' + (e && e.message)); }
+  }
+  {
+    const w0 = barWelt([]);
+    ok('I0 neue Bausteine vorhanden (barKorb, barOffenGueltig, barVorigeKlaeren, barNeueReferenz, barOffenBeimLaden)', !w0.fehlt.length, w0.fehlt);
+
+    // I1 ein Tab: ungeklärt, dann Warenkorb geändert
+    await fall('I1-I3 ein Tab', async () => {
+      const w = barWelt([NETZ]);
+      const v = w.anlegen();
+      await w.ctx.barAbschicken(v);
+      ok('I1 Ausgang: Netzfehler, „Kam deine Bestellung an?“ steht', !!w.box() && !!w.ctx.__offen());
+      w.ctx.cart = JSON.parse(JSON.stringify(KORB_I3));
+      w.ctx.renderCart();
+      ok('I2 Warenkorb geändert, wieder an der Kasse: keine alte Box, Zustand verworfen', !w.box() && w.ctx.__offen() === null,
+        { box: !!w.box(), offen: w.ctx.__offen() && w.ctx.__offen().vorgang.reference });
+      const vorher = w.aufrufe.length;
+      await w.ctx.barNochmalPruefen(null);
+      ok('I3 „Nochmal prüfen“ danach: kein alter Körper, kein Erfolg, geänderter Korb bleibt',
+        w.aufrufe.length === vorher && !w.hat('erfolg') && w.ctx.cart.kubis.qty === 3, { aufrufe: w.aufrufe.length - vorher, erfolg: w.zahl('erfolg') });
+    });
+
+    // I1 zwei Tabs: Tab B hat den Vorgang abgeschickt und gelöscht
+    await fall('I4-I6 zwei Tabs', async () => {
+      const w = barWelt([NETZ, antwort(200, { sent: 0, duplicate: true, abholnr: 9 })]);
+      const v = w.anlegen();
+      await w.ctx.barAbschicken(v);
+      w.ls.removeItem('gnc_bar_vorgang_v1');         // Tab B: angekommen, Vorgang gelöscht
+      w.ctx.checkoutStep = 'success'; w.ctx.renderCart();
+      // Nächste Bestellung in Tab A, sogar mit demselben Warenkorb
+      w.ctx.checkoutStep = 'details'; w.ctx.cart = JSON.parse(JSON.stringify(KORB_I)); w.ctx.renderCart();
+      ok('I4 Vorgang im anderen Tab erledigt: bei der nächsten Bestellung keine Box', !w.box() && w.ctx.__offen() === null);
+      const vorher = w.aufrufe.length;
+      await w.ctx.barNochmalPruefen(null);
+      ok('I5 kein zweites commitOrderSuccess, kein Aufruf mit dem alten Körper', w.zahl('erfolg') === 0 && w.aufrufe.length === vorher,
+        { erfolg: w.zahl('erfolg'), aufrufe: w.aufrufe.length - vorher });
+      // Anderer Tab hat inzwischen einen neuen Vorgang angelegt
+      const w2 = barWelt([NETZ]);
+      await w2.ctx.barAbschicken(w2.anlegen('GNC-1765000000002'));
+      w2.anlegen('GNC-1765000000003');
+      w2.ctx.renderCart();
+      ok('I6 im Speicher steht ein anderer Vorgang: keine Box für den alten', !w2.box() && w2.ctx.__offen() === null);
+    });
+
+    // Geänderte Bestellung bei offenem Vorgang: erst die vorige klären
+    await fall('I7 vorige kam an', async () => {
+      const w = barWelt([NETZ, antwort(200, { sent: 0, duplicate: true, abholnr: 21 })]);
+      const v = w.anlegen();
+      await w.ctx.barAbschicken(v);
+      w.ctx.cart = JSON.parse(JSON.stringify(KORB_I3)); w.ctx.renderCart();
+      w.ctx.checkoutBusy = true;   // wie in submitOrder
+      const weiter = await w.ctx.barVorigeKlaeren(v);
+      const e = w.eintrag('erfolg');
+      ok('I7 vorige kam an: nichts Neues senden, Erfolgsseite der vorigen (gleicher Schlüssel, gleicher Körper) mit Hinweis',
+        weiter === false && w.aufrufe.length === 2 && w.aufrufe[1].opt.headers['Idempotency-Key'] === 'bestaetigung-' + v.reference
+        && w.aufrufe[1].opt.body === v.body && !!e && e[1].reference === v.reference && e[1].abholnr === 21
+        && w.ctx.lastCompletedOrder && w.ctx.lastCompletedOrder.voriger === true && w.ctx.checkoutStep === 'success'
+        && !w.vorgang() && w.ctx.checkoutBusy === false,
+        { weiter, n: w.aufrufe.length, schritt: w.ctx.checkoutStep, voriger: w.ctx.lastCompletedOrder && w.ctx.lastCompletedOrder.voriger });
+    });
+    await fall('I8 vorige abgelehnt', async () => {
+      for (const [name, a] of [['400', antwort(400, { error: 'reference' })], ['403 firma', antwort(403, { error: 'firma', grund: 'limit', rest: 3 })]]) {
+        const w = barWelt([NETZ, a]);
+        const v = w.anlegen();
+        await w.ctx.barAbschicken(v);
+        w.ctx.cart = JSON.parse(JSON.stringify(KORB_I3)); w.ctx.renderCart();
+        w.ctx.checkoutBusy = true;
+        const weiter = await w.ctx.barVorigeKlaeren(v);
+        ok('I8 vorige sicher nicht angekommen (' + name + '): Vorgang gelöscht, weiter mit der neuen Bestellung, keine Meldung zur vorigen',
+          weiter === true && !w.vorgang() && !w.hat('erfolg') && !w.hat('firma') && !w.dom.document.querySelectorAll('.order-error-box').length
+          && w.ctx.checkoutBusy === true && w.ctx.__offen() === null && !w.box(),
+          { weiter, vorgang: !!w.vorgang(), busy: w.ctx.checkoutBusy });
+      }
+    });
+    await fall('I9-I11 vorige weiter ungeklärt', async () => {
+      const w = barWelt([NETZ]);
+      const v = w.anlegen();
+      await w.ctx.barAbschicken(v);
+      w.ctx.cart = JSON.parse(JSON.stringify(KORB_I3)); w.ctx.renderCart();
+      w.ctx.checkoutBusy = true;
+      const weiter = await w.ctx.barVorigeKlaeren(v);
+      const h = w.box() ? w.box().innerHTML : '';
+      ok('I9 vorige weiter ungeklärt: nichts Neues senden, Box mit Hinweis auf die vorige Bestellung, Vorgang bleibt',
+        weiter === false && w.aufrufe.length === 2 && /\[co\.order_unsure_changed\]/.test(h) && /\[co\.order_unsure_title\]/.test(h)
+        && !!w.vorgang() && w.vorgang().reference === v.reference && w.ctx.checkoutBusy === false && !w.hat('erfolg'), { weiter, h });
+      w.ctx.renderCart();
+      ok('I10 Box übersteht den Neuaufbau (gleicher geänderter Warenkorb)', !!w.box());
+      const vorher = w.aufrufe.length;
+      await w.ctx.barNochmalPruefen(null);
+      ok('I11 „Nochmal prüfen“ dort läuft über „Bestellen“ (erst die vorige klären), kein direkter alter Körper',
+        w.hat('submit') && w.aufrufe.length === vorher && !w.hat('erfolg'));
+      w.ctx.cart = JSON.parse(JSON.stringify(KORB_I)); w.ctx.renderCart();
+      ok('I12 Warenkorb noch einmal geändert: Box weg', !w.box() && w.ctx.__offen() === null);
+    });
+    {
+      const so = funktion(HTML, 'submitOrder') || '';
+      const klaeren = so.indexOf('barVorigeKlaeren(offen)');
+      ok('I13 submitOrder: andere Bestellung bei offenem Vorgang klärt erst die vorige, vor Pause, Bestand und Gutschein',
+        /if \(offen && offen\.fp === barFp\) return barAbschicken\(offen\);[\s\S]{0,700}if \(offen && !\(await barVorigeKlaeren\(offen\)\)\) return;/.test(so)
+        && klaeren > 0 && klaeren < so.indexOf('SHOP_STATUS.paused'), klaeren);
+      const rc = funktion(HTML, 'renderCart') || '';
+      ok('I14 Erfolgsseite nennt, dass die vorige Bestellung angekommen ist und die Änderung nicht rausging',
+        /o\.voriger \?[\s\S]{0,240}t\('co\.order_earlier_arrived'\)/.test(rc));
+    }
+
+    // Laden der Seite mit offenem Vorgang (Prüfer-Minor 3)
+    await fall('I15-I16 Laden', async () => {
+      const w = barWelt([]);
+      w.anlegen();
+      w.ctx.barOffenBeimLaden();
+      w.ctx.renderCart();
+      ok('I15 Laden mit offenem Vorgang und passendem Korb: Box in Schritt 3, nichts gesendet', !!w.box() && w.aufrufe.length === 0
+        && w.ctx.__offen() && w.ctx.__offen().unklar === true);
+      const w2 = barWelt([]);
+      w2.anlegen();
+      w2.ctx.cart = JSON.parse(JSON.stringify(KORB_I3));
+      w2.ctx.barOffenBeimLaden();
+      w2.ctx.renderCart();
+      ok('I16 Laden mit offenem Vorgang, anderer Korb: keine Box', !w2.box() && !w2.ctx.__offen());
+      const init = HTML.slice(HTML.indexOf('   INIT\n'));
+      ok('I17 beim Start nach loadCart() und vor dem ersten renderCart()', /\nloadCart\(\);\n(?:[^\n]*\n){0,6}barOffenBeimLaden\(\);/.test(init)
+        && init.indexOf('\nbarOffenBeimLaden();') < init.indexOf('\nrenderCart();'));
+    });
+
+    // M1: 422 beim allerersten Versuch eines frischen Vorgangs
+    await fall('M1', async () => {
+      const w = barWelt([antwort(422, { error: 'Idempotency-Key wurde schon für eine andere Anfrage benutzt' }),
+        antwort(200, { sent: 2, abholnr: 8, statusUrl: 'https://example.test/s/x?k=1' })]);
+      const v = w.anlegen('GNC-1765000000005');
+      await w.ctx.barAbschicken(v, true);
+      const b2 = w.aufrufe[1] && JSON.parse(w.aufrufe[1].opt.body);
+      const ref2 = b2 && b2.order.reference;
+      ok('M1a erster Versuch 422: einmal mit neuer Referenz GNC-<ms> und neuem Schlüssel, Körper sonst gleich',
+        w.aufrufe.length === 2 && /^GNC-\d{12,14}$/.test(ref2 || '') && ref2 !== v.reference
+        && w.aufrufe[1].opt.headers['Idempotency-Key'] === 'bestaetigung-' + ref2
+        && w.aufrufe[1].opt.body === v.body.replace(v.reference, ref2), { n: w.aufrufe.length, ref2 });
+      ok('M1b danach Erfolgsseite der neuen Referenz, Vorgang gelöscht', w.hat('erfolg') && w.eintrag('erfolg')[1].reference === ref2 && !w.vorgang());
+      const w2 = barWelt([antwort(422, { error: 'x' })]);
+      const v2 = w2.anlegen('GNC-1765000000006');
+      await w2.ctx.barAbschicken(v2);
+      ok('M1c 422 bei einer Wiederholung (nicht erster Versuch): keine neue Referenz, ungeklärt', w2.aufrufe.length === 1 && !!w2.box()
+        && w2.vorgang().reference === 'GNC-1765000000006');
+      const w3 = barWelt([antwort(422, { error: 'x' })]);
+      const v3 = w3.anlegen('GNC-1765000000007');
+      await w3.ctx.barAbschicken(v3, true);
+      const ref3 = w3.aufrufe[1] && JSON.parse(w3.aufrufe[1].opt.body).order.reference;
+      ok('M1d nur einmal: zweites 422 ungeklärt, gespeichert ist der Vorgang mit der neuen Referenz (byte-gleich wie gesendet)',
+        w3.aufrufe.length === 2 && !!w3.box() && !!w3.vorgang() && w3.vorgang().reference === ref3 && w3.vorgang().body === w3.aufrufe[1].opt.body,
+        { n: w3.aufrufe.length });
+      const so = funktion(HTML, 'submitOrder') || '';
+      ok('M1e submitOrder schickt den frischen Vorgang als ersten Versuch (barAbschicken(vorgang, true))', /return barAbschicken\(vorgang, true\);/.test(so));
+    });
+
+    // M8: abgelaufener Vorgang verschwindet aus dem Speicher
+    await fall('M8', async () => {
+      const w = vorgangWelt();
+      w.ctx.barVorgangAnlegen('fp-x', Object.assign(auftragBeispiel(), { reference: 'GNC-1765000000008' }));
+      w.vor(29 * 60 * 1000);
+      ok('M8a nach 29 Minuten bleibt er', !!w.ctx.barVorgangLesen() && !!w.ls.getItem('gnc_bar_vorgang_v1'));
+      w.vor(2 * 60 * 1000);
+      ok('M8b nach 31 Minuten: nicht mehr offen und aus dem Speicher entfernt (Name, Telefon, Adresse)',
+        w.ctx.barVorgangLesen() === null && w.ls.getItem('gnc_bar_vorgang_v1') === null);
+    });
+
+    // M2: storage-Ereignis, Zweig „bestellt“ an den verschwundenen Vorgang gebunden
+    await fall('M2', async () => {
+      const ab = HTML.indexOf("window.addEventListener('storage', ");
+      let quelle = '';
+      if (ab >= 0) {
+        const rest = HTML.slice(ab + "window.addEventListener('storage', ".length);
+        if (/^function\s*\(/.test(rest)) {
+          const start = ab + "window.addEventListener('storage', ".length;
+          const auf = HTML.indexOf('{', start);
+          quelle = 'var __h = ' + HTML.slice(start, klammerEnde(HTML, auf) + 1) + ';';
+        } else {
+          const name = (/^([A-Za-z_$][\w$]*)\)/.exec(rest) || [])[1];
+          quelle = (name && funktion(HTML, name)) ? funktion(HTML, name) + '\nvar __h = ' + name + ';' : '';
+        }
+      }
+      ok('M2 storage-Listener gefunden', !!quelle);
+      const log = [];
+      const ls = speicher({});
+      const ctx = {
+        console: { error: (...a) => log.push(['fehler', a.join(' ')]) }, JSON, localStorage: ls,
+        CART_STORE_KEY: 'gnc_cart_v1', PENDING_STORE_KEY: 'gnc_pending_v1', BAR_VORGANG_KEY: 'gnc_bar_vorgang_v1',
+        warenkorbAbgleichen: (o) => log.push(['abgleich', o || null]),
+        zahlungPruefungAnstossen: () => log.push(['anstoss']), zahlungPruefBoxSync: () => log.push(['box']),
+        wkNeuereBestellung: () => ({ ref: 'GNC-NEU', k: 'abc', at: 2 }),
+        barUnklarZeigen: (f) => log.push(['barSync', f]),
+      };
+      vm.createContext(ctx);
+      vm.runInContext(quelle, ctx);
+      const bestellt = () => log.some((l) => l[0] === 'abgleich' && l[1] && l[1].bestellt === true);
+      ctx.__h({ key: 'gnc_pending_v1', oldValue: JSON.stringify({ reference: 'GNC-FREMD' }), newValue: null, storageArea: ls });
+      ok('M2a Vorgang weg, die jüngere Bestellung ist eine andere: keine Erfolgsseite', !bestellt() && log.some((l) => l[0] === 'anstoss'), log);
+      log.length = 0;
+      ctx.__h({ key: 'gnc_pending_v1', oldValue: JSON.stringify({ reference: 'GNC-NEU' }), newValue: null, storageArea: ls });
+      ok('M2b verschwundener Vorgang ist die jüngere Bestellung: Erfolgsseite', bestellt(), log);
+      log.length = 0;
+      ctx.__h({ key: 'gnc_pending_v1', oldValue: '{kaputt', newValue: null, storageArea: ls });
+      ctx.__h({ key: 'gnc_pending_v1', oldValue: null, newValue: null, storageArea: ls });
+      ok('M2c alter Wert kaputt oder leer: keine Erfolgsseite, kein Fehler', !bestellt() && !log.some((l) => l[0] === 'fehler'), log);
+      log.length = 0;
+      ctx.__h({ key: 'gnc_bar_vorgang_v1', oldValue: '{"reference":"GNC-1"}', newValue: null, storageArea: ls });
+      ok('M2d Barvorgang im anderen Tab geändert: „Kam deine Bestellung an?“ wird neu geprüft', log.some((l) => l[0] === 'barSync'), log);
+    });
+
+    // I1 zwei Tabs: Erfolgszweig des Abgleichs verwirft BAR_OFFEN
+    await fall('I18', async () => {
+      const { code, fehlt } = teile(HTML, ['var WK_STAND', 'var WK_MAX_MENGE', 'var BAR_OFFEN', 'wkEintragOk', 'korbAusSpeicher', 'wkStandMerken',
+        'wkNeuereBestellung', 'wkBestellungAus', 'wkGleich', 'warenkorbAbgleichen', 'wkNeuZeichnen']);
+      let uhr = 1765000000000;
+      const ls = speicher({ gnc_cart_v1: JSON.stringify(KORB_I) });
+      const ctx = {
+        Date: { now: () => uhr }, JSON, Object, String, Number, Array, Math, localStorage: ls,
+        CART_STORE_KEY: 'gnc_cart_v1', MENU: [{ id: 'kubis' }], cart: JSON.parse(JSON.stringify(KORB_I)),
+        checkoutStep: 'details', checkoutBusy: false, lastCompletedOrder: null, KASSE_W: null, zahlungLaeuftJetzt: () => false,
+        getActiveOrder: () => { try { const a = JSON.parse(ls.getItem('gnc_active_order_v1') || 'null'); return a && a.ref && a.k ? a : null; } catch (e) { return null; } },
+        renderMenu: () => {}, renderCart: () => {}, updateCartUI: () => {},
+      };
+      vm.createContext(ctx);
+      vm.runInContext(code + '\n;wkStandMerken(); this.__offen = () => BAR_OFFEN; this.__setze = (x) => { BAR_OFFEN = x; };', ctx);
+      ctx.__setze({ vorgang: { reference: 'GNC-ALT' }, auftrag: {}, unklar: true });
+      uhr += 5000;
+      ls.setItem('gnc_active_order_v1', JSON.stringify({ ref: 'GNC-ALT', k: 'abc', mode: 'pickup', at: uhr, nr: 4 }));
+      ls.setItem('gnc_cart_v1', '{}');
+      uhr += 1000;
+      ctx.warenkorbAbgleichen();
+      ok('I18 Erfolgsseite aus dem anderen Tab: BAR_OFFEN verworfen', !fehlt.length && ctx.checkoutStep === 'success' && ctx.__offen() === null,
+        { fehlt, schritt: ctx.checkoutStep, offen: !!ctx.__offen() });
+    });
+
+    // M9: toter Parameter in showOrderError
+    ok('M9 showOrderError(orderData) ohne toten Parameter, Aufruf angepasst', /\nfunction showOrderError\(orderData\) \{/.test(HTML)
+      && /showOrderError\(auftrag\)/.test(funktion(HTML, 'barErgebnis') || '') && !/showOrderError\(null/.test(HTML));
+  }
+
+  /* ======================================================================
      H  Texte
      ====================================================================== */
   abschnitt('H  Neue Texte in allen acht Sprachen');
@@ -837,7 +1144,8 @@ function auftragBeispiel(extra) {
     vm.createContext(ctx);
     for (const f of Object.keys(SPRACHEN)) vm.runInContext(lies(f), ctx, { filename: f });
     const I = vm.runInContext('I18N', ctx);
-    const NEU = ['co.order_unsure_title', 'co.order_unsure', 'co.order_check_again', 'co.order_failed_call'];
+    const NEU = ['co.order_unsure_title', 'co.order_unsure', 'co.order_check_again', 'co.order_failed_call',
+      'co.order_unsure_changed', 'co.order_earlier_arrived'];
     const fehlt = [], strich = [];
     for (const l of Object.values(SPRACHEN)) {
       for (const k of NEU) {
@@ -855,6 +1163,10 @@ function auftragBeispiel(extra) {
       && de['co.order_check_again'] === 'Nochmal prüfen'
       && de['co.order_failed_call'] === 'Ruf uns an oder schreib uns, dann kümmern wir uns.',
       NEU.map((k) => de[k]));
+    ok('H6 deutsche Texte der Nachbesserung (vorige Bestellung)',
+      de['co.order_unsure_changed'] === 'Das betrifft deine vorige Bestellung. Deine Änderung schicken wir erst, wenn das geklärt ist.'
+      && de['co.order_earlier_arrived'] === 'Deine vorige Bestellung ist angekommen. Deine Änderung haben wir nicht geschickt. Ruf uns an, wenn du noch etwas ändern willst.',
+      [de['co.order_unsure_changed'], de['co.order_earlier_arrived']]);
     const unsure = Object.values(SPRACHEN).filter((l) => {
       const knopf = (I[l] || {})['co.order_check_again'] || '';
       return !knopf || !((I[l] || {})['co.order_unsure'] || '').includes(knopf);
