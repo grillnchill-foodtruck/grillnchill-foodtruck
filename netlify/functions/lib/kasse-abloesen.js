@@ -15,10 +15,13 @@
  *     nicht sicher deaktiviert         kann noch bezahlbar oder bezahlt sein
  *   sonst (refunded, deaktiviert,    → nichts
  *     endgültig geklärt)
- *   älter als 48 h (createdAt)       → nichts, ohne SumUp zu fragen
- *                                      (Gesamtprüfung Minor 2: den Datensatz
- *                                      klärt orders-reconcile.js; sonst
- *                                      sperrte ein Altversuch den Kauf)
+ *   älter als 48 h (createdAt)       → SumUp fragen wie sonst, aber ein
+ *                                      unklarer Stand zählt als nichts
+ *                                      (zweite Nachbesserung, Punkt 1: eine
+ *                                      bezahlte alte Kasse wird erkannt, ein
+ *                                      Altversuch sperrt den Kauf nie
+ *                                      tagelang; den Datensatz klärt
+ *                                      orders-reconcile.js)
  *
  * SumUp fragen:
  *   PAID              → bezahlt, nichts ablösen, der Aufrufer legt keine
@@ -48,8 +51,9 @@
 
 const SUMUP_API_BASE = 'https://api.sumup.com/v0.1';
 const FRIST_MS = 4000;   // Vorgabe für einzelne Abfragen ohne Budget (orders-reconcile.js)
-// Vorversuche, die älter sind, fragt die Ablösung nicht mehr nach (Minor 2).
-// orders-reconcile.js gibt offene Vorgänge nach derselben Zeit auf.
+// Bei Vorversuchen, die älter sind, zählt ein unklarer Stand als „nichts“
+// (Minor 2, zweite Nachbesserung Punkt 1). orders-reconcile.js gibt offene
+// Vorgänge nach derselben Zeit auf.
 const VORVERSUCH_MAX_MS = 48 * 3600000;
 
 /* Zeitbudget. Nur Tests verkleinern diese Werte (werkzeug/geld-kasse-test.js). */
@@ -226,7 +230,8 @@ async function sumupKlaeren(checkoutId, reference, { apiKey, zeit, rest }) {
 //   { ergebnis: 'unklar' }             SumUp nicht erreichbar, Stand offen, Zeitbudget aufgebraucht oder
 //                                      Datensatz nicht lesbar bzw. inzwischen geändert; Datensatz bleibt
 //   { ergebnis: 'nichts' }             nichts abzulösen (falsche ID, ungültige Referenz, refunded, bei SumUp
-//                                      schon deaktiviert, abgelaufen oder unbekannt, älter als 48 h)
+//                                      schon deaktiviert, abgelaufen oder unbekannt; älter als 48 h und
+//                                      Stand bei SumUp unklar)
 async function kasseAbloesen(store, sup, optionen = {}) {
   const { apiKey, muster, grund } = optionen;
   const zeit = {
@@ -261,14 +266,17 @@ async function kasseAbloesen(store, sup, optionen = {}) {
   const nachfragen = (alt.status === 'cancelled' || alt.status === 'abandoned')
     && alt.sumupDeaktiviert !== true && alt.endgueltig !== true;
   if (!offen && !nachfragen) return { ergebnis: 'nichts' };
-  // Vorversuch älter als 48 h: nicht mehr bei SumUp fragen, als geschlossen
-  // werten (Minor 2). Ohne lesbares createdAt im Zweifel fragen.
+  // Vorversuch älter als 48 h (Minor 2, zweite Nachbesserung Punkt 1): SumUp
+  // trotzdem fragen, damit eine bezahlte alte Kasse erkannt wird. Bleibt der
+  // Stand unklar (nicht erreichbar, Zeitablauf, sonstige Nicht-2xx), zählt
+  // das als „nichts“, sonst sperrte ein Altversuch den Kauf tagelang. Ohne
+  // lesbares createdAt im Zweifel wie ein junger Vorversuch.
   const alterMs = Date.now() - new Date(alt.createdAt).getTime();
-  if (Number.isFinite(alterMs) && alterMs > VORVERSUCH_MAX_MS) return { ergebnis: 'nichts' };
+  const uralt = Number.isFinite(alterMs) && alterMs > VORVERSUCH_MAX_MS;
 
   const lage = await sumupKlaeren(sup.checkoutId, reference, { apiKey, zeit, rest });
   if (lage.art === 'bezahlt') return { ergebnis: 'bezahlt', reference };
-  if (lage.art !== 'geschlossen') return { ergebnis: 'unklar' };
+  if (lage.art !== 'geschlossen') return { ergebnis: uralt ? 'nichts' : 'unklar' };
   // Schon storniert, und SumUp meldet die Kasse als abgelaufen: nichts zu tun
   if (!offen && lage.abgelaufen) return { ergebnis: 'nichts' };
 

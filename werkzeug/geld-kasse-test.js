@@ -37,7 +37,9 @@
  *   20   Minor 1: erstattet nur, wenn eine Transaktion einen bekannten
  *        Statuswert trägt
  *   21   Minor 2: SumUp 404 beim Status-GET gilt als geschlossen;
- *        Vorversuche älter als 48 h werden nicht mehr gefragt
+ *        Vorversuche älter als 48 h: SumUp wird weiter gefragt (PAID →
+ *        409), nur ein unklarer Stand zählt als „nichts“ (zweite
+ *        Nachbesserung, Punkt 1)
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -1011,18 +1013,58 @@ const gutscheinKauf = (sup) => ({
     global.fetch = altFetch2;
     ok('[21] Status-GET 500: weiter 503 vorheriger_unklar, Datensatz pending', r.statusCode === 503 && rec(ref).status === 'pending', r.statusCode + ' ' + r.body);
 
-    // d) Vorversuch älter als 48 h: nicht mehr fragen
+    // d) Vorversuch älter als 48 h (zweite Nachbesserung, Punkt 1): SumUp wird
+    //    weiter gefragt, PAID bleibt erkannt. Nur ein unklarer Stand (nicht
+    //    erreichbar, Zeitablauf, sonstige Nicht-2xx) zählt dann als „nichts“,
+    //    damit ein Kauf nie tagelang gesperrt ist.
     const alt49 = iso(Date.now() - 49 * STUNDE);
     ({ ref, ck } = alteKasse('PAID', { rec: { createdAt: alt49 } }));
     vorher = rec(ref);
     aufrufe.length = 0;
     r = await neueKasse({ reference: ref, checkoutId: ck });
-    ok('[21] pending, 49 h alt: kein GET, neue Kasse, Datensatz unverändert (räumt der Abgleich ab)',
-      r.statusCode === 200 && zaehle('GET', ck) === 0 && zaehle('POST') === 1 && gleich(rec(ref), vorher), r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+    ok('[21] pending, 49 h alt, alte Kasse PAID: 409 vorheriger_bezahlt, SumUp gefragt, kein POST, Datensatz unverändert',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && zaehle('GET', ck) === 1 && zaehle('POST') === 0 && gleich(rec(ref), vorher),
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
     ({ ref, ck } = alteKasse('PAID', { praefix: 'GNC-BP-', rec: { kind: 'burgerpass', bp: { email: PASS_MAIL }, order: undefined, createdAt: iso(Date.now() - 5 * 24 * STUNDE), status: 'cancelled', cancelledAt: iso(Date.now() - 4 * 24 * STUNDE), sumupDeaktiviert: false } }));
     aufrufe.length = 0;
     r = await pass.handler(ev({ action: 'kaufen', email: PASS_MAIL, token: PASS_TOKEN, supersedes: { reference: ref, checkoutId: ck } }));
-    ok('[21] Pass cancelled, 5 Tage alt: kein GET, neue Kasse', r.statusCode === 200 && zaehle('GET', ck) === 0 && zaehle('POST') === 1, r.statusCode + ' ' + r.body);
+    ok('[21] Pass cancelled, 5 Tage alt, alte Kasse PAID: 409 vorheriger_bezahlt, kein POST',
+      r.statusCode === 409 && body(r).error === 'vorheriger_bezahlt' && zaehle('GET', ck) === 1 && zaehle('POST') === 0, r.statusCode + ' ' + r.body);
+    // 49 h, SumUp antwortet 500: unklar zählt als nichts, neue Kasse, Datensatz bleibt
+    ({ ref, ck } = alteKasse('PENDING', { rec: { createdAt: alt49 } }));
+    vorher = rec(ref);
+    const altFetch3 = global.fetch;
+    global.fetch = async (url, opts = {}) => {
+      if (String(url).endsWith('/checkouts/' + ck)) { aufrufe.push({ art: String(opts.method || 'GET').toUpperCase(), id: ck }); return antwort(500, { message: 'kaputt' }); }
+      return altFetch3(url, opts);
+    };
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    global.fetch = altFetch3;
+    ok('[21] pending, 49 h alt, Status-GET 500: neue Kasse statt 503, Datensatz unverändert (räumt der Abgleich ab)',
+      r.statusCode === 200 && zaehle('GET', ck) === 1 && zaehle('POST') === 1 && gleich(rec(ref), vorher), r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+    // 49 h, SumUp hängt (Zeitablauf der Abfrage): ebenso neue Kasse
+    ({ ref, ck } = alteKasse('PENDING', { rec: { createdAt: alt49 } }));
+    verzoegerung = (art, id) => (id === ck ? 'haengt' : 0);
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    verzoegerung = null;
+    ok('[21] pending, 49 h alt, Status-GET hängt: neue Kasse statt 503', r.statusCode === 200 && zaehle('POST') === 1 && rec(ref).status === 'pending',
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(aufrufe));
+    // 49 h, SumUp nicht erreichbar (Netzfehler): Gutschein abandoned, neue Kasse
+    ({ ref, ck } = alteKasse('PENDING', { praefix: 'GNC-GC-', rec: { kind: 'giftcard', gift: { amount: 30 }, order: undefined, status: 'abandoned', abandonedAt: iso(Date.now() - 48 * STUNDE), createdAt: alt49 } }));
+    SUMUP.get(ck).statusFolge = ['NETZ'];
+    aufrufe.length = 0;
+    r = await gutschein.handler(ev(gutscheinKauf({ reference: ref, checkoutId: ck })));
+    ok('[21] Gutschein abandoned, 49 h alt, SumUp nicht erreichbar: neue Kasse statt 503', r.statusCode === 200 && zaehle('POST') === 1, r.statusCode + ' ' + r.body);
+    // 49 h, PENDING: wie bisher bei SumUp schließen, dann neue Kasse
+    ({ ref, ck } = alteKasse('PENDING', { rec: { createdAt: alt49 } }));
+    aufrufe.length = 0;
+    r = await neueKasse({ reference: ref, checkoutId: ck });
+    ok('[21] pending, 49 h alt, alte Kasse PENDING: DELETE, Datensatz cancelled, neue Kasse',
+      r.statusCode === 200 && zaehle('DELETE', ck) === 1 && zaehle('POST') === 1 && rec(ref).status === 'cancelled' && rec(ref).sumupDeaktiviert === true,
+      r.statusCode + ' ' + r.body + ' ' + JSON.stringify(rec(ref)));
+    // Gegenprobe jünger als 48 h: unklar bleibt 503 (oben „Status-GET 500“)
 
     // e) 47 h: wird noch gefragt
     ({ ref, ck } = alteKasse('PAID', { rec: { createdAt: iso(Date.now() - 47 * STUNDE) } }));
