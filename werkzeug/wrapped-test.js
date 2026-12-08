@@ -400,8 +400,15 @@ function bestellung(datum, o) {
   /* ---- 9. Erster Tag nur aus den Bestellungen ----------------------------- */
   daten.set('orders|o:GNC-' + mittag('2025-12-30'), JSON.stringify({ status: 'completed', createdAt: new Date(mittag('2025-12-30')).toISOString(), order: { mode: 'pickup', total: 9 } }));
   for (const x of [...daten.keys()]) if (x.startsWith('cockpit|tag:v1:2025-')) daten.delete(x);
-  ok('Erster Tag ohne Tageswerte: aus o:GNC-<ms> (30.12.2025)', (await wrapped._intern.ersterTag(2025)) === '2025-12-30');
-  ok('Erster Tag 2026: 25.08. (Tageswert früher als erste Bestellung)', (await wrapped._intern.ersterTag(2026)) === '2026-08-25');
+  ok('Erster Tag ohne Tageswerte: aus o:GNC-<ms> (30.12.2025)', (await wrapped._intern.ersterTag(2025, Date.parse('2026-01-05T11:00:00Z'))) === '2025-12-30');
+  ok('Erster Tag 2026: 25.08. (Tageswert früher als erste Bestellung)', (await wrapped._intern.ersterTag(2026, Date.parse('2026-12-08T11:00:00Z'))) === '2026-08-25');
+  // Verirrte alte Bestellung (älter als 92 Tage): vollständige Bestellungen sind nach 90 Tagen gelöscht
+  daten.set('orders|o:GNC-' + mittag('2026-02-10'), JSON.stringify({ status: 'completed', createdAt: new Date(mittag('2026-02-10')).toISOString(), order: { mode: 'pickup', total: 9 } }));
+  ok('Erster Tag: verirrte Bestellung vom 10.02. (über 92 Tage alt) zählt nicht, 25.08. bleibt', (await wrapped._intern.ersterTag(2026, Date.parse('2026-12-08T11:00:00Z'))) === '2026-08-25');
+  ok('Erster Tag: 2025 ohne Tageswerte und mit nur alter Bestellung -> null', (await wrapped._intern.ersterTag(2025, Date.parse('2026-12-08T11:00:00Z'))) === null);
+  ok('Erster Tag: Bestellung vor 91 Tagen zählt noch, vor 93 nicht',
+    (await wrapped._intern.ersterTag(2026, Date.parse('2026-05-12T11:00:00Z'))) === '2026-02-10' && (await wrapped._intern.ersterTag(2026, Date.parse('2026-05-14T11:00:00Z'))) === '2026-08-25');
+  daten.delete('orders|o:GNC-' + mittag('2026-02-10'));
 
   /* ---- 10. Listenfehler: Shop-Teil meldet Fehler, Truck-Folien bleiben ---- */
   daten.set('cockpit|wrapped:eingaben:2026', JSON.stringify({ burger: 6480, tage: 142 }));
@@ -434,6 +441,7 @@ function bestellung(datum, o) {
     const seite = o.seite || 3;
     const f = async (url, opt) => {
       f.aufrufe.push(String(url));
+      const nr = f.aufrufe.filter((x) => x.includes('/history')).length;
       if (o.vorher) await o.vorher(String(url));
       if (o.wirft) throw new Error('Netz weg');
       if (o.status) return antwortVon(o.status, { message: 'nein' });
@@ -448,6 +456,7 @@ function bestellung(datum, o) {
         if (!o.ohneZeitfilter && q.get('newest_time')) liste = liste.filter((t) => Date.parse(t.timestamp) <= Date.parse(q.get('newest_time')));
         if (q.get('oldest_ref')) liste = liste.slice(liste.findIndex((t) => t.id === q.get('oldest_ref')) + 1);
         const teil = liste.slice(0, seite);
+        if (o.absteigendAb && String(url).includes('/history') && nr >= o.absteigendAb) teil.reverse();
         const links = liste.length > seite ? [{ rel: 'next', href: 'limit=' + seite + '&order=ascending&oldest_ref=' + teil[teil.length - 1].id }] : [];
         return antwortVon(200, { items: teil, links });
       }
@@ -530,7 +539,7 @@ function bestellung(datum, o) {
   const erste = new URL(su.aufrufe[0]);
   ok('SumUp: Abfrage aufsteigend, 100 je Seite, nur erfolgreiche Zahlungen, Jahr in Berlin-Zeit', erste.searchParams.get('order') === 'ascending' && erste.searchParams.get('limit') === '100'
     && erste.searchParams.getAll('statuses[]').join() === 'SUCCESSFUL' && erste.searchParams.getAll('types[]').join() === 'PAYMENT'
-    && erste.searchParams.get('oldest_time') === '2025-12-31T23:00:00.000Z' && erste.searchParams.get('newest_time') === '2026-12-08T11:00:00.000Z', su.aufrufe[0]);
+    && erste.searchParams.get('oldest_time') === '2025-12-31T23:00:00.000Z' && erste.searchParams.get('newest_time') === '2026-12-07T22:59:59.999Z', su.aufrufe[0]);
   ok('SumUp: Zählung nach Zahlart (Gutschein, Pässe, REFUND, FAILED, REFUNDED nicht)', JSON.stringify(z.anzahl) === '{"POS":4,"CASH":2,"ECOM":1,"sonst":1}', JSON.stringify(z.anzahl));
   ok('SumUp: Tage [gesamt, truck] in Berlin-Zeit', JSON.stringify(z.tage) === '{"2026-08-14":[5,4],"2026-08-15":[2,2],"2026-08-21":[1,1]}', JSON.stringify(z.tage));
   ok('SumUp: Stunden nur Truck (12 Uhr: 5, 13 Uhr: 2, online um 18 Uhr nicht)', z.stunden.length === 24 && z.stunden[12] === 5 && z.stunden[13] === 2 && z.stunden[18] === 0 && z.stunden.reduce((a, b) => a + b, 0) === 7);
@@ -645,8 +654,42 @@ function bestellung(datum, o) {
   }
   erg = await lauf(speicher(), sumupAttrappe(A, { wirft: true }));
   ok('SumUp nicht erreichbar (Netzfehler) -> nicht_erreichbar', erg.zustand.fehler === 'nicht_erreichbar');
-  erg = await lauf(speicher(), sumupAttrappe(A), { apiKey: '' });
-  ok('Ohne Schlüssel kein Abruf -> nicht_erreichbar', erg.zustand.fehler === 'nicht_erreichbar');
+  su = sumupAttrappe(A);
+  st = speicher();
+  erg = await lauf(st, su, { apiKey: '' });
+  ok('Ohne Schlüssel kein Abruf -> nicht_eingerichtet, gespeichert', erg.zustand.fehler === 'nicht_eingerichtet' && su.aufrufe.length === 0 && sj.zustandVon(erg.zustand) === 'fehler'
+    && sj.fuerAntwort(erg.zustand).fehler === 'nicht_eingerichtet' && JSON.parse(st.roh(KEY)).fehler === 'nicht_eingerichtet' && sj.fuerAntwort(JSON.parse(st.roh(KEY))).fehler === 'nicht_eingerichtet', erg.zustand.fehler);
+  erg = await lauf(speicher(), su, { merchant: '' });
+  ok('Ohne Händlercode kein Abruf -> nicht_eingerichtet', erg.zustand.fehler === 'nicht_eingerichtet' && su.aufrufe.length === 0);
+
+  // I1: SumUp liefert eine Folgeseite absteigend -> nichts von dieser Seite zählen, Fehler reihenfolge
+  st = speicher();
+  su = sumupAttrappe(A, { absteigendAb: 2 });
+  erg = await lauf(st, su);
+  ok('Reihenfolge: zweite Seite absteigend -> Fehler reihenfolge, gespeichert, nicht fertig', erg.zustand.fehler === 'reihenfolge' && sj.zustandVon(erg.zustand) === 'fehler' && erg.zustand.fertig === false
+    && sj.fuerAntwort(erg.zustand).fehler === 'reihenfolge' && JSON.parse(st.roh(KEY)).fehler === 'reihenfolge', JSON.stringify(erg.zustand.fehler));
+  ok('Reihenfolge: Stand vor der Seite bleibt (nur die erste Seite gezählt), kein Weiterlesen', su.aufrufe.filter((u) => u.includes('/history')).length === 2
+    && JSON.stringify(erg.zustand.anzahl) === '{"POS":2,"CASH":1,"ECOM":0,"sonst":0}' && erg.zustand.bis === '2026-08-14T10:20:00.000Z', JSON.stringify(erg.zustand.anzahl) + ' ' + erg.zustand.bis);
+  st = speicher();
+  su = sumupAttrappe(A, { absteigendAb: 1 });
+  erg = await lauf(st, su);
+  ok('Reihenfolge: schon die erste Seite absteigend -> nichts gezählt, Fehler reihenfolge', erg.zustand.fehler === 'reihenfolge' && erg.zustand.bis === null && erg.zustand.anzahl.POS === 0 && erg.zustand.anzahl.CASH === 0);
+  st = speicher();
+  su = sumupAttrappe(A, { absteigendAb: 2 });
+  await lauf(st, su);
+  erg = await lauf(st, sumupAttrappe(A));
+  ok('Reihenfolge: nächster Lauf mit richtiger Reihenfolge räumt den Fehler weg, gleiche Zählung', erg.zustand.fehler === null && zaehlwerte(erg.zustand) === REFERENZ);
+
+  // 7: nur fertige Tage lesen (Ende = Berliner Mitternacht von heute)
+  const H = [zahlung('2026-12-07T10:00:00Z', 'POS'), zahlung('2026-12-08T09:00:00Z', 'POS'), zahlung('2026-12-08T10:30:00Z', 'CASH')];
+  st = speicher();
+  su = sumupAttrappe(H, { ohneZeitfilter: true });
+  erg = await lauf(st, su);
+  ok('Heute wird nicht gelesen: nur der 07.12. zählt, bis = 07.12.', erg.zustand.anzahl.POS === 1 && erg.zustand.anzahl.CASH === 0 && erg.zustand.tage['2026-12-08'] === undefined
+    && sj.fuerAntwort(erg.zustand).bis === '2026-12-07' && erg.zustand.fertig === true, JSON.stringify(erg.zustand.anzahl) + ' ' + JSON.stringify(erg.zustand.tage));
+  ok('Heute nicht gelesen: newest_time = Mitternacht minus 1 ms (22:59:59.999 UTC)', new URL(su.aufrufe[0]).searchParams.get('newest_time') === '2026-12-07T22:59:59.999Z', su.aufrufe[0]);
+  erg = await lauf(st, sumupAttrappe(H, { ohneZeitfilter: true }), { jetzt: JETZT + 86400000 });
+  ok('Am nächsten Tag: Zahlungen vom 08.12. werden nachgeholt, nichts übersprungen', erg.zustand.anzahl.POS === 2 && erg.zustand.anzahl.CASH === 1 && erg.zustand.tage['2026-12-08'][0] === 2 && sj.fuerAntwort(erg.zustand).bis === '2026-12-08', JSON.stringify(erg.zustand.anzahl));
   st = speicher();
   await lauf(st, sumupAttrappe(A, { status: 503 }));
   erg = await lauf(st, sumupAttrappe(A));

@@ -33,8 +33,9 @@
  *
  * ETAPPEN UND DOPPELTES ZÄHLEN
  * ----------------------------
- * Eine Etappe arbeitet höchstens GRENZEN.zeitMs und speichert nach jeder
- * Seite. Innerhalb der Etappe folgt sie links rel=next; jede neue Etappe
+ * Eine Etappe beginnt nach GRENZEN.zeitMs keine neue Seite mehr (und
+ * nach etappeMs, 8,5 s ab Handlerstart, keinen Abruf mehr) und speichert nach
+ * jeder Seite. Innerhalb der Etappe folgt sie links rel=next; jede neue Etappe
  * beginnt mit oldest_time = bis und überspringt Zahlungen mit
  * timestamp === bis, deren transaction_code in amRand steht. Gespeichert wird
  * mit etag (getWithMetadata + onlyIfMatch, beim ersten Mal onlyIfNew). Laufen
@@ -43,6 +44,15 @@
  * fertig: das Jahr wurde einmal bis zum Ende gelesen (bleibt danach true,
  * spätere Abgleiche holen nur das Neue ab bis). offen: die letzte Etappe
  * endete vor der letzten Seite.
+ * Gelesen werden nur fertige Tage: das Ende des Abrufs ist die Berliner
+ * Mitternacht von heute (im Vorjahr das Jahresende). Zahlungen, die erst
+ * später SUCCESSFUL werden oder nachgereicht werden, werden so beim nächsten
+ * Abgleich nicht übersprungen.
+ * REIHENFOLGE: Die Zählung setzt aufsteigende Zahlungen voraus (alles vor bis
+ * gilt als gezählt). Ist innerhalb einer Etappe, auch über Seiten hinweg, eine
+ * Zahlung älter als die vorige, wird die Seite nicht übernommen und der Fehler
+ * 'reihenfolge' gespeichert. Fehlt Schlüssel oder Händlercode, steht dort
+ * 'nicht_eingerichtet'.
  *
  * ARTIKEL-PROBE
  * -------------
@@ -73,6 +83,7 @@ const GRENZEN = {
   amRandMax: 500,
 };
 const ARTEN = ['POS', 'CASH', 'ECOM'];
+const FEHLER = ['nicht_erlaubt', 'nicht_erreichbar', 'nicht_eingerichtet', 'reihenfolge'];
 
 const KEY = (jahr) => 'wrapped:sumup:' + jahr;
 
@@ -144,7 +155,7 @@ function normal(roh, jahr) {
   z.fertig = roh.fertig === true;
   z.offen = roh.offen === true;
   z.aktualisiert = typeof roh.aktualisiert === 'string' ? roh.aktualisiert : null;
-  z.fehler = roh.fehler === 'nicht_erlaubt' || roh.fehler === 'nicht_erreichbar' ? roh.fehler : null;
+  z.fehler = FEHLER.indexOf(roh.fehler) !== -1 ? roh.fehler : null;
   return z;
 }
 
@@ -159,13 +170,22 @@ function zustandVon(z) {
 
 /**
  * Eine Seite in z einrechnen. kandidaten sammelt Truck-Zahlungen für die
- * Probe (nur im Arbeitsspeicher). Rückgabe: { neu, ende } = ob die Seite
- * etwas Neues brachte und ob die Liste (aufsteigend) das Jahr verlassen hat.
+ * Probe (nur im Arbeitsspeicher). Rückgabe: { neu, ende, reihenfolge } = ob die
+ * Seite etwas Neues brachte, ob die Liste (aufsteigend) das Fenster verlassen
+ * hat und ob eine Zahlung älter war als die vorige (dann ist z unbrauchbar,
+ * der Aufrufer verwirft die Seite). lauf.vorige trägt den Zeitstempel der
+ * vorigen Zahlung über Seiten hinweg.
  */
-function zaehleSeite(z, items, fenster, kandidaten) {
+function zaehleSeite(z, items, fenster, kandidaten, lauf) {
   let neu = false, ende = false;
+  lauf = lauf || { vorige: -Infinity };
   for (const t of Array.isArray(items) ? items : []) {
     if (!t || typeof t !== 'object') continue;
+    const msRoh = Date.parse(t.timestamp);
+    if (Number.isFinite(msRoh)) {
+      if (msRoh < lauf.vorige) return { neu, ende, reihenfolge: true };
+      lauf.vorige = msRoh;
+    }
     if (t.status !== 'SUCCESSFUL') continue;
     if (t.type != null && t.type !== 'PAYMENT') continue;
     const ms = Date.parse(t.timestamp);
@@ -343,7 +363,8 @@ async function weiter(o) {
   const stand = await lesen(o.store, key);
   let z = normal(stand.data, o.jahr);
   const fenster = jahresFenster(o.jahr);
-  const ende = Math.min(jetzt, fenster.bis);
+  // nur fertige Tage: bis Berliner Mitternacht von heute (ausgeschlossen)
+  const ende = Math.min(tw.berlinMitternacht(tw.berlinDate(jetzt)), fenster.bis);
   const zeitstempel = () => new Date(jetzt).toISOString();
 
   const fehler = async (code) => {
@@ -356,15 +377,17 @@ async function weiter(o) {
 
   if (!o.apiKey || !o.merchant) {
     console.error('sumup-jahr: SUMUP_API_KEY oder SUMUP_MERCHANT_CODE fehlt');
-    return fehler('nicht_erreichbar');
+    return fehler('nicht_eingerichtet');
   }
   if (ende <= fenster.von) return { zustand: z };
 
   // Probe nur, solange das Jahr noch nie eingelesen wurde
   if (!z.fertig && !z.probe) z.probe = { geprueft: 0, mitProdukten: 0, beispiele: {}, faecher: new Array(GRENZEN.probe).fill(0), ende };
 
-  // newest_time: jetzt, im Vorjahr der letzte Augenblick des 31.12. (Berlin)
-  let url = listeUrl(o.merchant, z.bis ? Date.parse(z.bis) : fenster.von, Math.min(ende, fenster.bis - 1));
+  // newest_time: der letzte Augenblick vor ende (heute 0 Uhr, im Vorjahr 31.12. 24 Uhr, Berlin)
+  const lese = { von: fenster.von, bis: ende };
+  const lauf = { vorige: -Infinity };
+  let url = listeUrl(o.merchant, z.bis ? Date.parse(z.bis) : fenster.von, ende - 1);
   let seiten = 0, leer = 0, zuletztNeu = true;
   while (url && seiten < GRENZEN.seitenMax) {
     if (!zeitUebrig() && (zuletztNeu || leer >= GRENZEN.leerMax || !zugabe())) break;
@@ -394,7 +417,11 @@ async function weiter(o) {
 
     const k = JSON.parse(JSON.stringify(z));
     const kandidaten = [];
-    const sz = zaehleSeite(k, daten.items, fenster, k.probe && !k.fertig ? kandidaten : null);
+    const sz = zaehleSeite(k, daten.items, lese, k.probe && !k.fertig ? kandidaten : null, lauf);
+    if (sz.reihenfolge) {
+      console.error('sumup-jahr: Zahlungen nicht in aufsteigender Reihenfolge');
+      return fehler('reihenfolge');   // z ist der Stand vor dieser Seite
+    }
     zuletztNeu = sz.neu;
     if (kandidaten.length) await probeHolen(k, kandidaten, o, zeitUebrig, frist);
     const naechste = sz.ende ? null : folgeUrl(o.merchant, daten.links);   // Jahresende erreicht: fertig

@@ -5,7 +5,8 @@
  *
  *   GET  ?jahr=2026                  -> Daten und Folien
  *   POST { jahr, eingaben: {...} }   -> Kubis Truck-Zahlen speichern, Antwort wie GET
- *   POST { jahr, sumup: 'weiter' }   -> eine Etappe SumUp-Abgleich (Budget 5,5 s, nie über 9 s)
+ *   POST { jahr, sumup: 'weiter' }   -> eine Etappe SumUp-Abgleich (harte Grenze 8,5 s ab Handlerstart;
+ *                                       nach 5,5 s beginnt keine neue Seite mehr)
  *                                       -> { ok, jahr, sumup }
  *
  *   -> { ok, jahr, stand,
@@ -107,8 +108,12 @@ async function auditLog(who, action, detail) {
  * Scheitert eine der beiden Listen, wirft die Funktion: sonst ergäbe die
  * andere Liste still einen späteren Starttag. sammle() meldet dann
  * basis.fehler, die Truck-Folien bleiben.
+ * Vollständige Bestellungen sind nach 90 Tagen gelöscht: ein o:GNC-<ms>-Schlüssel
+ * älter als 92 Tage (gemessen an jetzt) ist ein Überbleibsel und zählt nicht.
  */
-async function ersterTag(jahr) {
+const BESTELLUNG_MAX_TAGE = 92;
+async function ersterTag(jahr, jetzt) {
+  const grenze = (jetzt != null ? jetzt : Date.now()) - BESTELLUNG_MAX_TAGE * 86400000;
   const tage = [];
   const cockpit = await store('cockpit').list({ prefix: 'tag:v1:' + jahr + '-' });
   for (const b of cockpit.blobs) {
@@ -118,7 +123,7 @@ async function ersterTag(jahr) {
   const orders = await store('orders').list({ prefix: 'o:GNC-' });
   for (const b of orders.blobs) {
     const ms = tw.keyZeit(b.key);
-    if (!ms) continue;
+    if (!ms || ms < grenze) continue;
     const d = tw.berlinDate(ms);
     if (d.slice(0, 4) === String(jahr)) tage.push(d);
   }
@@ -137,7 +142,7 @@ async function sammle(jahr, jetzt) {
   let basis = { ab: null, bis: null, bestellungen: 0 };
   let shop = bw.kennzahlen([], sk).shop;
   try {
-    const ab = await ersterTag(jahr);
+    const ab = await ersterTag(jahr, jetzt);
     if (ab && ab <= bis) {
       const werte = await tw.liesTage(tw.tageVonBis(ab, bis), { jetzt, sk });
       const k = bw.kennzahlen(Object.keys(werte).sort().map((d) => werte[d]), sk);
