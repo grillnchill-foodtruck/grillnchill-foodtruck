@@ -31,6 +31,12 @@
  *      Anfrage die Doppelt-Antwort.
  *   9  F3: Admin „Abschließen“ und „Zahlung prüfen“ melden bei laufender
  *      Bestätigung nicht completed.
+ *  10  Aufgabe 4, I2: Die Wiederholung einer Firmenbestellung, die schon
+ *      steht (o:<ref> completed) oder gerade bestätigt wird (frische Sperre
+ *      ol:<ref>), scheitert nicht am Firmencheck (403 firma/limit), auch wenn
+ *      die Idempotenz-Hülle keine Antwort gemerkt hat. Gegenproben: neue
+ *      Bestellung, alte Sperre ohne Datensatz und offener SumUp-Datensatz
+ *      bekommen den Firmencheck wie bisher.
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -443,6 +449,113 @@ function einmalBestaetigt(was, rs, ref) {
       r.statusCode + ' ' + r.body);
     delete process.env.ADMIN_PASSWORD;
     delete process.env.ZWEI_FAKTOR;
+  }
+
+  /* 10) I2: Wiederholung einer Firmenbestellung ohne Firmencheck ---------- */
+  console.log('\n[10] Firmenbestellung: Wiederholung scheitert nicht am Firmencheck (Aufgabe 4, I2)');
+  {
+    const fs = require('fs');
+    const crypto = require('crypto');
+    const W = path.join(__dirname, '..');
+    const FL = require(F + '/lib/firmen.js');
+    const SK = require(path.join(W, 'speisekarte.js'));
+    // Echte Steuerfunktionen aus index.html, wie in werkzeug/firmen-test.js
+    const html = fs.readFileSync(path.join(W, 'index.html'), 'utf8');
+    const sv = html.indexOf('const VAT_FOOD = 7;');
+    const sb = html.indexOf('/* ====', html.indexOf('function buildVatSummary'));
+    const STEUER = new Function('MENU', 'entryUnitPrice', html.slice(sv, sb) + '\nreturn { splitVat, buildVatSummary };')(SK.MENU, SK.einzelpreis);
+    // Firma mit Monatslimit 40 € (erfundene Werte)
+    const FID = 'gelditest', FCODE = 'FIRMA-GELDQZ';
+    lege('firmen', 'code:' + FCODE, { id: FID });
+    lege('firmen', 'firma:' + FID, { id: FID, code: FCODE, aktiv: true, name: 'Geld Test GmbH', domains: [], limit: 40 });
+    const KORB = { classic: { menuId: 'classic', qty: 2, double: false } };
+    let fZ = 0;
+    // Referenz mit aktuellem Zeitstempel (bestellungFreigeben prüft ± 2 Tage)
+    const firmaRef = () => 'GNC-' + (Date.now() + (++fZ) * 7);
+    const firmaBestellung = (ref) => {
+      const k = ++kundeZ;
+      const sub = SK.warenwert(KORB);
+      const items = Object.values(KORB).map((e) => {
+        const it = SK.MENU.find((m) => m.id === e.menuId);
+        const up = SK.einzelpreis(e);
+        return { name: it.name, qty: e.qty, price: up, total: up * e.qty, double: !!e.double, isMenu: false, vatSplit: STEUER.splitVat(e, up * e.qty) };
+      });
+      return {
+        reference: ref, name: 'Mara Test', email: 'mara' + k + '@example.org', phone: '0170 66' + String(k).padStart(5, '0'), note: '',
+        mode: 'pickup', payment: 'firma', items, subtotal: sub, discount: 0, loyaltyDiscount: 0, loyaltyApplied: false, deliveryFee: 0, tip: 0,
+        total: SK.gesamtbetrag({ warenwert: sub, liefergebuehr: 0 }), cartSnapshot: KORB, firmaCode: FCODE,
+        vat: STEUER.buildVatSummary(KORB, 0, 0, 0), deliveryAddress: null,
+      };
+    };
+    // Andere Bestellungen der Firma in diesem Monat: bringen sie über das Limit
+    let andereZ = 0;
+    const ueberLimit = async (betrag) => FL.bestellungVermerken({ firma: FID, reference: 'GNC-' + (1765200000000 + (++andereZ)), total: betrag, name: 'Kollegin' });
+    const nutzungHat = async (ref) => !!(await FL.nutzungLesen(FID, FL.monatVon(Date.now()))).eintraege[ref];
+    const idemId = (key) => 'mail/' + crypto.createHash('sha256').update(key, 'utf8').digest('hex');
+    const ist403 = (r) => r.statusCode === 403 && body(r).error === 'firma';
+
+    // a) Erster Versuch steht (o: completed), zählt aber nicht im Monat (Vermerk
+    //    gescheitert), die Firma ist inzwischen über dem Limit. Die Idempotenz-
+    //    Hülle hat keine Antwort: ihr Läuft-Merker ist älter als 60 s.
+    {
+      const ref = firmaRef(); const o = firmaBestellung(ref); const KEY = 'bestaetigung-' + ref;
+      schreibStoerung = (name, k) => name === 'firmen' && k.startsWith('nutzung:');
+      netz.length = 0;
+      const r1 = await mail.handler(extern(o, KEY));
+      schreibStoerung = null;
+      ok('[10a] erster Versuch bestätigt (200, sent 2), Bestellung completed', r1.statusCode === 200 && body(r1).sent === 2 && status(ref) === 'completed',
+        r1.statusCode + ' ' + r1.body + ', o: ' + status(ref));
+      ok('[10a] Vermerk im Monat fehlt (Voraussetzung des Falls)', !(await nutzungHat(ref)));
+      await ueberLimit(30);
+      const e = lies('idempotenz', idemId(KEY));
+      lege('idempotenz', idemId(KEY), { status: 'laeuft', t: Date.now() - 61000, inhalt: e && e.inhalt });
+      netz.length = 0;
+      const r2 = await mail.handler(extern(o, KEY));
+      const d2 = body(r2);
+      ok('[10a] Wiederholung: kein 403 firma, sondern 200 duplicate mit derselben Abholnummer',
+        r2.statusCode === 200 && d2.duplicate === true && d2.sent === 0 && d2.abholnr === body(r1).abholnr && !ist403(r2),
+        r2.statusCode + ' ' + r2.body);
+      ok('[10a] keine zweite Mail, kein zweites Telegramm', brevo().length === 0 && telegramme().length === 0, 'Brevo: ' + brevo().length + ', Tg: ' + telegramme().length);
+    }
+    // b) Erster Versuch läuft noch (frische Sperre ol:, noch kein Datensatz),
+    //    Firma über dem Limit: 202 „läuft“ statt 403
+    {
+      const ref = firmaRef(); const o = firmaBestellung(ref);
+      await ueberLimit(30);
+      lege('orders', 'ol:' + ref, { at: Date.now() - 5000 });
+      netz.length = 0;
+      const r = await mail.handler(extern(o, 'bestaetigung-' + ref));
+      const d = body(r);
+      ok('[10b] frische Sperre, Firma über dem Limit: 202 duplicate und laeuft statt 403',
+        r.statusCode === 202 && d.duplicate === true && d.laeuft === true && d.sent === 0 && Number.isInteger(d.abholnr) && !ist403(r),
+        r.statusCode + ' ' + r.body);
+      ok('[10b] nichts verschickt, nichts im Monat vermerkt', brevo().length === 0 && telegramme().length === 0 && !(await nutzungHat(ref)) && status(ref) === undefined,
+        'Brevo: ' + brevo().length + ', o: ' + status(ref));
+    }
+    // Gegenproben: der Firmencheck greift wie bisher
+    {
+      const ref = firmaRef(); const o = firmaBestellung(ref);
+      netz.length = 0;
+      const r = await mail.handler(extern(o, 'bestaetigung-' + ref));
+      ok('[10c] neue Firmenbestellung über dem Limit: 403 firma limit wie bisher, nichts verschickt',
+        ist403(r) && body(r).grund === 'limit' && brevo().length === 0 && status(ref) === undefined, r.statusCode + ' ' + r.body);
+    }
+    {
+      const ref = firmaRef(); const o = firmaBestellung(ref);
+      lege('orders', 'ol:' + ref, { at: Date.now() - 130000 });
+      netz.length = 0;
+      const r = await mail.handler(extern(o, 'bestaetigung-' + ref));
+      ok('[10d] alte Sperre (abgebrochener Lauf) ohne Datensatz: Firmencheck wie bisher (403), keine Bestellung ohne Prüfung',
+        ist403(r) && brevo().length === 0 && status(ref) === undefined, r.statusCode + ' ' + r.body);
+    }
+    {
+      const ref = firmaRef(); const o = firmaBestellung(ref);
+      offen(ref, Object.assign({}, o, { payment: 'sumup' }));
+      netz.length = 0;
+      const r = await mail.handler(extern(o, 'bestaetigung-' + ref));
+      ok('[10e] offener SumUp-Datensatz (pending) mit derselben Referenz: Firmencheck wie bisher (403)',
+        ist403(r) && brevo().length === 0 && status(ref) === 'pending', r.statusCode + ' ' + r.body);
+    }
   }
 
   console.log(`\n${n - fehler} von ${n} grün`);

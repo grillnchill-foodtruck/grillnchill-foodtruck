@@ -1374,6 +1374,31 @@ async function laeuftSchonAntwort(order, type) {
   return json(202, { sent: 0, duplicate: true, laeuft: true, type, abholnr });
 }
 
+/* Wiederholung einer Firmenbestellung (Aufgabe 4, I2). Der Firmencheck steht
+   vor der Sperre je Referenz. Hat die Idempotenz-Hülle für den Wiederholungs-
+   versuch nichts gemerkt (erster Versuch 5xx, Läuft-Merker älter als 60 s),
+   bekäme der Kunde sonst 403 firma/limit für eine Bestellung, die schon steht.
+   Der Browser wertet 403 als endgültig, und der Kunde bezahlt anders: doppelt.
+   Steht die Bestellung (o:<referenz> completed): Doppelt-Antwort. Bestätigt
+   sie gerade ein anderer Lauf (Sperre ol:<referenz> jünger als 2 Minuten):
+   202 „läuft“. Sonst null, dann greift der Firmencheck wie bisher. Eine alte
+   Sperre ohne fertigen Datensatz stammt von einem abgebrochenen Lauf; dort
+   und bei einem offenen SumUp-Datensatz bleibt der Check, damit nie eine
+   Bestellung ohne Prüfung auf die Firma geht. */
+async function firmaSchonAngenommen(order, type) {
+  const ref = String(order.reference).replace(/[^A-Za-z0-9-]/g, '').slice(0, 60);
+  try {
+    const os = blobStore('orders');
+    const rec = await os.get('o:' + ref, { type: 'json' });
+    if (rec && rec.status === 'completed') return doppeltAntwort(rec, type);
+    const sperre = await os.get('ol:' + ref, { type: 'json' });
+    if (sperre && Date.now() - (Number(sperre.at) || 0) < BESTAETIGUNG_SPERRE_MS) return laeuftSchonAntwort(order, type);
+  } catch (e) {
+    console.error('Firmenbestellung schon angenommen?', e && e.message);
+  }
+  return null;
+}
+
 // Idempotenz-Hülle siehe Dateiende (lib/idempotenz.js)
 const mailHandler = async (event) => {
   // Grundschutz: Anfragen je Absender und Größe begrenzen (lib/bremse.js)
@@ -1650,6 +1675,9 @@ const mailHandler = async (event) => {
   // dann normal bezahlen, Kubi gibt keinen Kredit ohne Deckung.
   if (order.payment === 'firma') {
     if (type !== 'order_confirmation') return json(400, { error: 'firma', grund: 'pruefung' });
+    // Wiederholung einer Bestellung, die schon steht oder gerade bestätigt wird
+    const schon = await firmaSchonAngenommen(order, type);
+    if (schon) return schon;
     let freigabe;
     try { freigabe = await firmen.bestellungFreigeben(order); } catch (e) {
       console.error('Firmenprüfung:', e.message);
