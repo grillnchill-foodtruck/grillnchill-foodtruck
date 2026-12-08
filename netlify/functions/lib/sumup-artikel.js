@@ -75,9 +75,12 @@
  * ZEIT
  * ----
  * Jede Seite und jede Welle holt ihre Frist aus frist() von sumup-jahr.js:
- * Restzeit bis zur festen Grenze von 8,5 s ab Handlerstart, höchstens
- * abrufMs, inklusive Lesen des Körpers. Liegt die Restzeit unter abrufMinMs,
- * beginnt keine neue Seite und keine neue Welle.
+ * Restzeit bis zur festen Grenze von 8,5 s ab Handlerstart abzüglich
+ * GRENZEN.speichernMs (600 ms), höchstens abrufMs, inklusive Lesen des
+ * Körpers. Liegt die Restzeit unter abrufMinMs, beginnt keine neue Seite und
+ * keine neue Welle. Die 600 ms bleiben fürs Speichern danach und, wenn ein
+ * anderer Abgleich dazwischen gespeichert hat, fürs Lesen seines Stands: Die
+ * Etappe endet so auch mit Speichern spätestens bei 8,5 s.
  *
  * ZUORDNUNG ZUR SPEISEKARTE (zuordnen; beim Auswerten, nie beim Speichern)
  * ------------------------------------------------------------------------
@@ -281,7 +284,8 @@ const gleicheCodes = (a, b) => a.length === b.length && a.every((c) => b.indexOf
  * wenn das Zählen fertig ist und nichts offen hat.
  * @param {object} c  { o, G, key, stand, z, fenster, ende, frist, zeitstempel }
  *   o: Optionen von weiter() (store, holen, merchant, apiKey, jahr, sk),
- *   stand: etag-Stand für schreiben(), z: gespeicherter Zustand nach dem Zählen
+ *   stand: etag-Stand für schreiben(), z: gespeicherter Zustand nach dem Zählen,
+ *   frist: Frist je Abruf, endet GRENZEN.speichernMs vor der Grenze der Etappe
  * @returns {Promise<{ zustand: object, konflikt?: true, pause?: true }>}
  */
 async function etappe(c) {

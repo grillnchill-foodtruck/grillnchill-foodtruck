@@ -73,12 +73,18 @@
  * produkte. Ist das Zählen noch offen, kommt er in dieser Etappe nicht dran.
  * Er nutzt die Hilfen von hier (mitFrist, listeUrl, folgeUrl, lesen,
  * schreiben, artikelName, istGutscheinOderPass, normal) und die Frist der
- * Etappe (frist), mit derselben festen Grenze von 8,5 s ab Handlerstart.
+ * Etappe, mit derselben festen Grenze von 8,5 s ab Handlerstart, abzüglich
+ * GRENZEN.speichernMs: So endet die Etappe samt Speichern (und bei Konflikt
+ * Lesen) spätestens bei 8,5 s.
  * 429 von SumUp beendet die Etappe mit pause: true (nur in der Rückgabe).
  *
  * GRENZEN (o.grenzen überschreibt einzelne Werte, nur für Tests)
  * -------
  * zeitMs, etappeMs, abrufMs, abrufMinMs: Zeitrahmen einer Etappe, siehe oben
+ * speichernMs: so viel Zeit vor etappeMs hält der Artikel-Durchgang fürs
+ *   Speichern frei (setJSON und bei Konflikt noch ein Lesen, Blobs je rund
+ *   100 bis 250 ms). Das Zählen hält nichts frei: sein letzter Abruf endet
+ *   spätestens bei 8,5 s, das Speichern danach bleibt unter 9 s.
  * seite, seitenMax, leerMax, leerZugabeMs: Seiten der Liste
  * probe, probeParallel, namenMax: Artikel-Probe beim ersten Abgleich
  * amRandMax: höchstens so viele Codes am Rand
@@ -108,6 +114,7 @@ const GRENZEN = {
   artikelParallel: 6,  // Artikel-Durchgang: Einzelabrufe je Welle
   artikelNamenMax: 200,
   haengtMax: 3,
+  speichernMs: 600,    // Artikel-Durchgang: Abrufe enden so früh vor etappeMs, dass Speichern und Lesen passen
 };
 const ARTEN = ['POS', 'CASH', 'ECOM'];
 const FEHLER = ['nicht_erlaubt', 'nicht_erreichbar', 'nicht_eingerichtet', 'reihenfolge'];
@@ -397,10 +404,13 @@ async function weiter(o) {
   // Handlerstart), höchstens abrufMs; 0, wenn es für einen sinnvollen Abruf
   // nicht mehr reicht. Darin steckt auch das Lesen des Körpers.
   const grenze = o.grenzeMs != null ? o.grenzeMs : GRENZEN.etappeMs;
-  const frist = () => {
-    const rest = grenze - (uhr() - start);
+  const fristBis = (frei) => () => {
+    const rest = grenze - frei - (uhr() - start);
     return rest < G.abrufMinMs ? 0 : Math.min(G.abrufMs, rest);
   };
+  const frist = fristBis(0);
+  // Artikel-Durchgang: speichernMs vor der Grenze frei fürs Speichern und Lesen
+  const fristArtikel = fristBis(G.speichernMs);
   // Brachte eine Seite nichts Neues (alles am Rand schon gezählt), darf die
   // Etappe kurz überziehen, damit sie nie auf derselben Seite stehen bleibt
   const zugabe = () => uhr() - start < budget + GRENZEN.leerZugabeMs;
@@ -482,7 +492,7 @@ async function weiter(o) {
   }
   // Zählen fertig und nichts offen: in derselben Etappe die Artikel
   if (z.fertig && !z.offen && !z.fehler) {
-    return sa().etappe({ o, G, key, stand, z, fenster, ende, frist, zeitstempel });
+    return sa().etappe({ o, G, key, stand, z, fenster, ende, frist: fristArtikel, zeitstempel });
   }
   return { zustand: z };
 }

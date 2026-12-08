@@ -446,7 +446,7 @@ function bestellung(datum, o) {
       const einzelAbruf = String(url).includes('/transactions?');
       if (einzelAbruf) { f.laufend++; f.maxParallel = Math.max(f.maxParallel, f.laufend); }
       try {
-      if (o.vorher) await o.vorher(String(url));
+      if (o.vorher) await o.vorher(String(url), opt);   // synchron aufgerufen: die Frist dieses Abrufs ist der jüngste Zeitgeber
       if (o.wirft) throw new Error('Netz weg');
       if (o.status) return antwortVon(o.status, { message: 'nein' });
       const h = (opt && opt.headers) || {};
@@ -1002,20 +1002,50 @@ function bestellung(datum, o) {
   P = ergE.zustand.produkte || {};
   await pruefe('5xx: nächste Etappe macht weiter, gleiche Zählung, haengt weg', () => [js(P.namen) === js(REF.namen) && P.zahlungen === REF.zahlungen && P.fehlend === 0 && P.haengt === null && P.fertig === true, JSON.stringify(P).slice(0, 250)]);
 
-  // Zeitablauf beim Einzelabruf (echte Uhr, kleine Grenze): Abbruch an der Grenze
+  /* Uhr-Attrappe samt Zeitgebern: ersetzt setTimeout und clearTimeout, solange
+     ein Lauf dauert (die Frist je Abruf in mitFrist ist ein Zeitgeber). Kein
+     echtes Warten: ausloesen() stellt die Uhr auf den Zeitgeber und löst ihn aus. */
+  const falscheUhr = () => {
+    const echt = { st: global.setTimeout, ct: global.clearTimeout };
+    const Z = { jetzt: 0, timer: [] };
+    Z.uhr = () => Z.jetzt;
+    Z.letzter = () => Z.timer[Z.timer.length - 1] || null;
+    Z.ausloesen = (t) => {
+      const i = Z.timer.indexOf(t);
+      if (i === -1) return false;
+      Z.timer.splice(i, 1);
+      Z.jetzt = Math.max(Z.jetzt, t.bei);
+      t.cb();
+      return true;
+    };
+    // Abruf, der erst mit seiner Frist endet: sind die anderen Abrufe der Welle erledigt, läuft die Frist ab
+    Z.haengt = (opt) => {
+      const t = Z.letzter();   // synchron beim Aufruf: die Frist dieses Abrufs
+      return new Promise((_, ab) => {
+        if (!t || !opt || !opt.signal) { ab(new Error('keine Frist')); return; }
+        opt.signal.addEventListener('abort', () => ab(new Error('abgebrochen')));
+        const spaeter = (n) => setImmediate(() => (n ? spaeter(n - 1) : (Z.ausloesen(t) || ab(new Error('Frist schon weg')))));
+        spaeter(5);
+      });
+    };
+    Z.mit = async (fn) => {
+      global.setTimeout = (cb, ms) => { const t = { bei: Z.jetzt + (Number(ms) || 0), cb, unref() { return t; }, ref() { return t; } }; Z.timer.push(t); return t; };
+      global.clearTimeout = (t) => { const i = Z.timer.indexOf(t); if (i !== -1) Z.timer.splice(i, 1); else if (t && t.bei === undefined) echt.ct(t); };
+      try { return await fn(); } finally { global.setTimeout = echt.st; global.clearTimeout = echt.ct; }
+    };
+    return Z;
+  };
+
+  // Zeitablauf beim Einzelabruf (Uhr-Attrappe, kein echtes Warten): Abbruch an der Frist
   stE = await ohneProbe(speicher());
-  // hängt, bis abgebrochen wird; der Zeitgeber nach 5 s hält nur den Prozess wach (der Fristzeitgeber ist unref)
-  const haengtBisAbbruch = (opt) => new Promise((_, ab) => {
-    const halt = setTimeout(() => ab(new Error('nie abgebrochen')), 5000);
-    opt.signal.addEventListener('abort', () => { clearTimeout(halt); ab(new Error('abgebrochen')); });
-  });
-  suE = attR({ einzel: (t, opt) => (t.id === truckIds[2] ? haengtBisAbbruch(opt) : null) });
+  let Zt = falscheUhr();
+  suE = attR({ vorher: (url, opt) => (new URL(url).searchParams.get('id') === truckIds[2] ? Zt.haengt(opt) : null) });
   const tZ = ECHT();
-  ergE = await lauf(stE, suE, { uhr: ECHT, grenzeMs: 700, grenzen: { abrufMinMs: 50 } });
+  ergE = await Zt.mit(() => lauf(stE, suE, { uhr: Zt.uhr, start: 0, grenzeMs: 2000 }));
   const dZ = ECHT() - tZ;
   P = ergE.zustand.produkte || {};
-  await pruefe('Zeitablauf beim Einzelabruf: Abbruch an der Grenze (0,7 s), Etappe endet davor, kein Fehler', () =>
-    [dZ < 1500 && ergE.zustand.fehler === null && P.zahlungen === 2 && P.haengt && P.haengt.n === 1, dZ + ' ms ' + JSON.stringify(P).slice(0, 200)]);
+  await pruefe('Zeitablauf beim Einzelabruf (Uhr-Attrappe): Abbruch bei 1,4 s (Grenze 2 s minus 0,6 s fürs Speichern), Etappe endet davor, kein Fehler, kein echtes Warten', () =>
+    [Zt.jetzt === 1400 && dZ < 500 && ergE.zustand.fehler === null && P.zahlungen === 2 && P.haengt && P.haengt.n === 1, Zt.jetzt + ' ms Uhr, ' + dZ + ' ms echt ' + JSON.stringify(P).slice(0, 200)]);
 
   // 429 -> pause
   stE = await ohneProbe(speicher());
@@ -1083,10 +1113,13 @@ function bestellung(datum, o) {
         JSON.stringify([ergE.zustand.fehler, artZustand(ergE.zustand)])]);
   }
   stN = await nurArtikelNeu();
-  suE = attR({ liste: (nr, url, opt) => (nr === 2 ? haengtBisAbbruch(opt) : null) });
+  Zt = falscheUhr();
+  suE = attR({ liste: (nr, url, opt) => (nr === 2 ? Zt.haengt(opt) : null) });
   const tL = ECHT();
-  ergE = await lauf(stN, suE, { uhr: ECHT, grenzeMs: 600, grenzen: { abrufMinMs: 50 } });
-  await pruefe('Artikel-Liste Zeitablauf: Abbruch an der Grenze, kein gespeicherter Fehler', () => [ECHT() - tL < 1500 && ergE.zustand.fehler === null && JSON.parse(stN.roh(KEY)).fehler === null && artZustand(ergE.zustand) === 'laeuft', (ECHT() - tL) + ' ms']);
+  ergE = await Zt.mit(() => lauf(stN, suE, { uhr: Zt.uhr, start: 0, grenzeMs: 2000 }));
+  const dL = ECHT() - tL;
+  await pruefe('Artikel-Liste Zeitablauf (Uhr-Attrappe): Abbruch bei 1,4 s (2 s minus 0,6 s), kein gespeicherter Fehler, kein echtes Warten', () =>
+    [Zt.jetzt === 1400 && dL < 500 && ergE.zustand.fehler === null && JSON.parse(stN.roh(KEY)).fehler === null && artZustand(ergE.zustand) === 'laeuft', Zt.jetzt + ' ms Uhr, ' + dL + ' ms echt']);
   ergE = (await bisArtikel(stN, attR())).r;
   await pruefe('Artikel-Liste: nach dem Aussetzer macht die nächste Etappe weiter', () => js(ergE.zustand.produkte.namen) === js(REF.namen) && ergE.zustand.produkte.fertig === true);
 
@@ -1118,6 +1151,45 @@ function bestellung(datum, o) {
   ergE = await lauf(await ohneProbe(speicher()), suE, { uhr: () => uhrE, start: 0 });
   await pruefe('Zeitbudget: kein Abruf beginnt mit weniger als 0,8 s Restzeit bis 8,5 s ab Handlerstart', () =>
     [starts.length > 8 && starts.every((s) => s <= sj.GRENZEN.etappeMs - sj.GRENZEN.abrufMinMs) && sj.GRENZEN.etappeMs === 8500 && artZustand(ergE.zustand) === 'laeuft' && suE.details.length > 6, starts.join()]);
+
+  // 8,5 s inklusive Speichern (Nachbesserung): Liste 0,1 s, Einzelabrufe antworten knapp vor ihrer
+  // Frist, jeder Zugriff auf den Speicher dauert 0,25 s. Mit Konflikt: ein anderer Abgleich
+  // speichert ab 7 s dazwischen, dann folgt auf das gescheiterte setJSON noch ein Lesen.
+  const zeitSpeicher = (Z, innen, stoerAb) => {
+    const ops = [];
+    let gestoert = false;
+    const dauert = async (art, fn) => { const r = await fn(); await null; Z.jetzt += 250; ops.push([art, Z.jetzt]); return r; };
+    return {
+      m: innen.m, roh: innen.roh, ops,
+      get: (k, o) => dauert('get', () => innen.get(k, o)),
+      getWithMetadata: (k, o) => dauert('lesen', () => innen.getWithMetadata(k, o)),
+      setJSON: (k, w, o) => {
+        if (stoerAb != null && !gestoert && Z.jetzt >= stoerAb && innen.m.has(k)) {
+          gestoert = true;
+          innen.m.set(k, { w: innen.m.get(k).w, etag: '"fremd"' });
+        }
+        return dauert('setJSON', () => innen.setJSON(k, w, o));
+      },
+    };
+  };
+  const langsam = (Z) => async (url) => {
+    const t = Z.letzter();   // Frist dieses Abrufs
+    await null;
+    if (url.includes('/history')) Z.jetzt += 100;
+    else Z.jetzt = Math.max(Z.jetzt, t.bei - 10);   // Antwort knapp vor der Frist
+  };
+  for (const [name, stoerAb] of [['ohne Konflikt', null], ['mit Konflikt und Lesen', 7000]]) {
+    const Zs = falscheUhr();
+    const stS = zeitSpeicher(Zs, await nurArtikelNeu(), stoerAb);
+    const suS = attR({ vorher: langsam(Zs) });
+    const eS = await Zs.mit(() => lauf(stS, suS, { uhr: Zs.uhr, start: 0 }));
+    const sets = stS.ops.filter((x) => x[0] === 'setJSON');
+    const letzt = Math.max(...stS.ops.map((x) => x[1]));
+    await pruefe('8,5 s inklusive Speichern (' + name + '): langsame Einzelabrufe über mehrere Wellen, letzter Speicherzugriff spätestens bei 8.500 ms', () =>
+      [suS.details.length > 12 && sets.length >= 3 && letzt <= 8500 && (stoerAb == null ? eS.konflikt !== true : eS.konflikt === true && stS.ops[stS.ops.length - 1][0] === 'lesen'),
+        'Einzelabrufe ' + suS.details.length + ', Zugriffe ' + stS.ops.map((x) => x[0] + '@' + x[1]).join(' ')]);
+  }
+  await pruefe('GRENZEN.speichernMs: 600 ms vor der Grenze bleiben fürs Speichern', () => sj.GRENZEN.speichernMs === 600);
 
   // normal(): produkte bleibt erhalten und wird geprüft
   await pruefe('normal: produkte bleibt erhalten (Version 1)', () => { const n1 = sj.normal(refRoh, 2026); return n1.v === 1 && n1.produkte && js(n1.produkte.namen) === js(REF.namen) && n1.produkte.zahlungen === REF.zahlungen && n1.produkte.fertig === true; });
