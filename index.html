@@ -2464,6 +2464,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
    Ruhig und klar: eine Aussage, ein Knopf, Tippziel mindestens 44 px. */
 .cart-warn-banner.zahl-pruef { display: block; }
 .zahl-pruef p { margin: 0 0 0.7rem; }
+.zahl-pruef .zahl-titel { display: block; margin: 0 0 0.3rem; font-weight: 800; }
 .zahl-pruef .btn { min-height: 44px; }
 /* Ausweg im Prüfzustand und beim alten ungeklärten Vorgang: Telefon und E-Mail als Mini-Knöpfe */
 .zahl-pruef .zahl-kontakt { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.7rem 0 0; }
@@ -8082,6 +8083,7 @@ var FRISTEN = {
   wallet: 25000,         // Apple Pay / Google Pay: Token an den Server
   gutschein: 10000,      // voucher-check
   pass: 20000,           // burger-pass
+  bestaetigung: 20000,   // send-email: Bestellung bar und auf Firmenrechnung, je Versuch
 };
 function fetchMitFrist(url, optionen, ms) {
   var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -12363,6 +12365,8 @@ function cartGoBack() {
     const r = inner.apply(this, arguments);
     // Prüfzustand der Online-Zahlung (Hinweis, gesperrte Knöpfe) nach jedem Aufbau
     zahlungPruefBoxSync();
+    // „Kam deine Bestellung an?“ (Barbestellung ungeklärt) übersteht den Neuaufbau
+    barUnklarZeigen(false);
     if (window.updateCartScrollEdges) requestAnimationFrame(window.updateCartScrollEdges);
     return r;
   };
@@ -13402,15 +13406,26 @@ async function submitOrder(e) {
   const sb = checkoutSubmitBtn();
   gncBusy(sb, true);
   lockCheckoutForm(true);
+  const form = e.target;
+  const pay = form.querySelector('input[name="pay"]:checked').value;
+  /* Bar und Firmenrechnung (Befund N2): Ist dieselbe Bestellung schon
+     unterwegs (Funkloch, keine Antwort), geht genau dieselbe Anfrage mit
+     derselben Referenz noch einmal raus. Der Server erkennt sie und legt
+     keine zweite Bestellung an. Deshalb vor Pause, Bestand und Gutschein:
+     Die erste Bestellung kann den Gutschein oder den letzten Artikel schon
+     verbraucht haben. */
+  const barFp = pay === 'sumup' ? '' : barFingerabdruck(form, pay);
+  if (barFp) {
+    const offen = barVorgangLesen();
+    if (offen && offen.fp === barFp) return barAbschicken(offen);
+  }
   if (SHOP_STATUS.paused) { releaseCheckout(); flashCartNotice(t('shop.paused_notice')); return; }
   const soldEntry = Object.values(cart).find(en => en && isSoldOut(en.menuId));
   if (soldEntry) { releaseCheckout(); flashCartNotice(t('shop.soldout_cart')); return; }
-  const form = e.target;
   const name = coVollerName(form['co-first'].value, form['co-last'].value);
   const phone = form['co-phone'].value;
   const email = form['co-email'] ? form['co-email'].value : '';
   const note = form['co-note'].value + (groupOrderNote ? '\n\n' + groupOrderNote : '');
-  const pay = form.querySelector('input[name="pay"]:checked').value;
   const payLabel = pay === 'sumup' ? 'Online (SumUp)' : (pay === 'firma' ? 'Firmenrechnung' : 'Bar / EC vor Ort');
   // Firmenrechnung nur mit frisch geprüftem Code (der Server prüft noch einmal)
   if (pay === 'firma' && !firmaGewaehlt()) { releaseCheckout(); flashCartNotice(t('co.firma_err')); return; }
@@ -13774,66 +13789,223 @@ async function submitOrder(e) {
     }
   }
 
-  // --- Bar / EC vor Ort → Bestellung automatisch per E-Mail an Pasquale ---
-  const orderWithRef = { ...orderData, reference: 'GNC-' + Date.now() };
-
-  // Knopf wartet schon (gncBusy oben). Bewusst KEIN Timeout/Abbruch des Requests:
-  // Bestellung auf dem Server + Fehlermeldung beim Kunden waere eine Doppelbestellung.
-  clearTimeout(checkoutHintT);
-  checkoutHintT = setTimeout(() => setCheckoutHint(t('wait.slow')), 4000);
-
-  // E-Mail an Pasquale (Owner-Notification mit Status-Buttons) + Bestätigung an Kunde
-  sendOrderConfirmationEmails(orderWithRef)
-    .then(result => {
-      releaseCheckout();
-      if (result && result.firmaFehler) {
-        // Server hat die Firmenrechnung abgelehnt: nichts bestellt, Zahlart wieder wählen
-        resetCheckoutSubmitLabel();
-        firmaAbgelehnt(result.firmaFehler, result.rest);
-        return;
-      }
-      if (result === false) {
-        // E-Mail-Versand fehlgeschlagen → Fehler anzeigen, NICHT als erfolgreich werten
-        resetCheckoutSubmitLabel();
-        showOrderError(form, orderWithRef);
-        return;
-      }
-      // Erfolg
-      commitOrderSuccess(orderWithRef, cart);
-      lastCompletedOrder = orderWithRef;
-      // Firmen-Mittag: Termin gilt nur für diese eine Gruppenbestellung
-      if (firmaCheckout) firmaCheckout.termin = null;
-      cart = {};
-      saveCart(); // Warenkorb auch persistent leeren – sonst Geister-Artikel nach Reload
-      checkoutStep = 'success';
-      if (typeof celebrateOrderSuccess === 'function') setTimeout(celebrateOrderSuccess, 350);
-      renderCart();
-    });
-  return;
+  // --- Bar / EC vor Ort und Firmenrechnung: Bestellung über send-email ---
+  // Eine Referenz je Bestellung, gespeichert mit dem fertigen Anfragekörper (Befund N2)
+  const vorgang = barVorgangAnlegen(barFp, { ...orderData, reference: 'GNC-' + Date.now() });
+  return barAbschicken(vorgang);
 }
 
-// Zeigt einen Fehler an wenn die Bestellung nicht übermittelt werden konnte
+/* ---- Barbestellung und Firmenrechnung ohne Doppel (Befunde N2, N3) ----
+   Bisher bekam jeder Tipp auf „Bestellen“ eine neue Referenz. Kam die Antwort
+   nicht an (Funkloch), war die Bestellung oft schon beim Truck, und der
+   zweite Tipp bestellte ein zweites Mal.
+   Jetzt steht die Bestellung als Vorgang in gnc_bar_vorgang_v1:
+   { reference, fp, body, at }. fp ist der Fingerabdruck dessen, was der
+   Kunde bestellt (ohne Referenz, ohne Uhrzeit), body der genaue Anfragekörper
+   an send-email. Gleicher Fingerabdruck innerhalb von 30 Minuten: dieselbe
+   Referenz und byte-gleich derselbe Körper. Der Server antwortet dann mit der
+   gespeicherten Antwort oder duplicate, nie mit einer zweiten Bestellung.
+   Jeder Versuch hat eine Frist von 20 s. Ohne Antwort, bei Netzfehler oder
+   5xx bleibt der Vorgang stehen, und der Kunde sieht „Kam deine Bestellung
+   an?“ mit „Nochmal prüfen“. Gelöscht wird er erst bei einem endgültigen
+   Ergebnis: angekommen, Firmenrechnung abgelehnt oder andere Ablehnung. */
+const BAR_VORGANG_KEY = 'gnc_bar_vorgang_v1';
+var BAR_VORGANG_MAX_MS = 30 * 60 * 1000;
+var BAR_BESCHAEFTIGT_MS = 10000;   // 409 „wird schon bearbeitet“: so lange mit Retry-After nachfragen
+var BAR_OFFEN = null;              // { vorgang, auftrag, unklar }: dieser Tab wartet auf eine Antwort
+
+/* Was der Kunde bestellt: Warenkorb (Reihenfolge egal), Abholung oder
+   Lieferung, Zahlart, Name, Telefon, E-Mail, Notiz, Adressen, Firmencode,
+   Testcode. Bewusst NICHT: Abholzeit „in 30 Minuten“ (hängt an der Uhr),
+   Rabatte, Gutschein, Treue, Summen und Zähler. Die erste Bestellung kann
+   Gutschein oder Prämie schon verbraucht haben; mit ihnen im Abdruck sähe
+   der zweite Versuch wie eine neue Bestellung aus. */
+function barFingerabdruck(form, pay) {
+  function stabil(x) {
+    if (Array.isArray(x)) return '[' + x.map(stabil).join(',') + ']';
+    if (x && typeof x === 'object') {
+      return '{' + Object.keys(x).sort().map(function (k) { return JSON.stringify(k) + ':' + stabil(x[k]); }).join(',') + '}';
+    }
+    return JSON.stringify(x === undefined ? null : x);
+  }
+  function feld(n) { return String((form[n] && form[n].value) || '').trim(); }
+  var text = stabil([
+    cart, checkoutMode, pay,
+    coVollerName(feld('co-first'), feld('co-last')), feld('co-phone'), feld('co-email'),
+    feld('co-note') + (groupOrderNote ? '\n\n' + groupOrderNote : ''),
+    checkoutMode === 'delivery' ? [feld('co-street'), feld('co-zip'), feld('co-city')] : null,
+    pay === 'firma' ? ((firmaCheckout && firmaCheckout.code) || '')
+      : [feld('co-company'), feld('co-inv-street'), feld('co-inv-zip'), feld('co-inv-city')],
+    testPromoApplied ? testOrderCode : '',
+  ]);
+  // Kurzer Abdruck statt der Kundendaten im Klartext (cyrb53, 53 Bit)
+  var h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (var i = 0; i < text.length; i++) {
+    var c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 'fp-' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36) + '-' + text.length.toString(36);
+}
+// Offener Vorgang, jünger als 30 Minuten und unverändert lesbar; sonst null
+function barVorgangLesen() {
+  try {
+    var v = JSON.parse(localStorage.getItem(BAR_VORGANG_KEY) || 'null');
+    if (!v || typeof v.reference !== 'string' || typeof v.fp !== 'string' || typeof v.body !== 'string' || typeof v.at !== 'number') return null;
+    var alter = Date.now() - v.at;
+    if (alter < 0 || alter >= BAR_VORGANG_MAX_MS) return null;
+    var b = JSON.parse(v.body);
+    if (!b || !b.order || b.order.reference !== v.reference) return null;
+    return v;
+  } catch (e) { return null; }
+}
+function barVorgangAnlegen(fp, auftrag) {
+  var v = {
+    reference: auftrag.reference, fp: fp,
+    body: JSON.stringify(bestaetigungInhalt(auftrag)),
+    at: Date.now(),
+    // nur für die Erfolgsseite, geht nicht an den Server
+    anzeige: { firmaName: auftrag.firmaName || null, loyaltyType: auftrag.loyaltyType || null },
+  };
+  try { localStorage.setItem(BAR_VORGANG_KEY, JSON.stringify(v)); } catch (e) {}
+  return v;
+}
+// Nur löschen, wenn dort noch derselbe Vorgang steht
+function barVorgangLoeschen(ref) {
+  try {
+    var v = JSON.parse(localStorage.getItem(BAR_VORGANG_KEY) || 'null');
+    if (v && v.reference !== ref) return;
+  } catch (e) {}
+  try { localStorage.removeItem(BAR_VORGANG_KEY); } catch (e) {}
+}
+// Bestelldaten für Erfolgsseite und Treue: aus genau dem gesendeten Körper
+function barAuftrag(v) {
+  var o = JSON.parse(v.body).order;
+  return Object.assign({}, o, v.anzeige || {});
+}
+/* Vorgang senden. 409 „wird schon bearbeitet“: Retry-After abwarten, gleicher
+   Schlüssel, gleicher Körper, insgesamt etwa 10 s; danach ungeklärt. */
+async function barSenden(v) {
+  var bis = Date.now() + BAR_BESCHAEFTIGT_MS;
+  for (;;) {
+    var r = await bestaetigungSenden(v.reference, v.body, FRISTEN.bestaetigung);
+    if (r.art !== 'beschaeftigt') return r;
+    if (Date.now() + r.warte <= bis) { await warteMs(r.warte); continue; }
+    return { art: 'unklar', status: r.status, daten: r.daten, zeit: true };
+  }
+}
+// Senden und Ergebnis zeigen. Wirft nie.
+async function barAbschicken(v) {
+  var auftrag = null;
+  try { auftrag = barAuftrag(v); } catch (e) {}
+  if (!auftrag) { barVorgangLoeschen(v && v.reference); BAR_OFFEN = null; resetCheckoutSubmitLabel(); return; }
+  var vorher = BAR_OFFEN && BAR_OFFEN.vorgang && BAR_OFFEN.vorgang.reference === v.reference && BAR_OFFEN.unklar;
+  BAR_OFFEN = { vorgang: v, auftrag: auftrag, unklar: !!vorher };
+  document.querySelectorAll('.order-error-box').forEach(function (e) { e.remove(); });
+  clearTimeout(checkoutHintT);
+  checkoutHintT = setTimeout(function () { setCheckoutHint(t('wait.slow')); }, 4000);
+  var r;
+  try { r = await barSenden(v); } catch (e) { r = { art: 'unklar' }; }
+  releaseCheckout();
+  try { barErgebnis(r, v, auftrag); } catch (e) { console.error('Bestellung:', e); }
+}
+function barErgebnis(r, v, auftrag) {
+  if (r.art === 'ok') {
+    // Angekommen: auch duplicate, wiedergegebene Antwort und 202 „läuft“
+    barVorgangLoeschen(v.reference);
+    BAR_OFFEN = null;
+    bestaetigungUebernehmen(auftrag, r.daten);
+    commitOrderSuccess(auftrag, auftrag.cartSnapshot || cart);
+    lastCompletedOrder = auftrag;
+    // Firmen-Mittag: Termin gilt nur für diese eine Gruppenbestellung
+    if (firmaCheckout) firmaCheckout.termin = null;
+    cart = {};
+    saveCart(); // Warenkorb auch persistent leeren, sonst Geister-Artikel nach Reload
+    checkoutStep = 'success';
+    if (typeof celebrateOrderSuccess === 'function') setTimeout(celebrateOrderSuccess, 350);
+    renderCart();
+    return;
+  }
+  if (r.art === 'firma') {
+    // Server hat die Firmenrechnung abgelehnt: nichts bestellt, Zahlart wieder wählen
+    barVorgangLoeschen(v.reference);
+    BAR_OFFEN = null;
+    resetCheckoutSubmitLabel();
+    firmaAbgelehnt((r.daten && r.daten.grund) || 'pruefung', r.daten && r.daten.rest);
+    return;
+  }
+  if (r.art === 'fehler') {
+    // Endgültig abgelehnt (andere 4xx): nichts bestellt
+    barVorgangLoeschen(v.reference);
+    BAR_OFFEN = null;
+    barUnklarWeg();
+    resetCheckoutSubmitLabel();
+    showOrderError(null, auftrag);
+    return;
+  }
+  // Ungeklärt: Vorgang bleibt, „Nochmal prüfen“ schickt ihn noch einmal
+  BAR_OFFEN = { vorgang: v, auftrag: auftrag, unklar: true };
+  resetCheckoutSubmitLabel();
+  barUnklarZeigen(true);
+}
+// Knopf „Nochmal prüfen“: dieselbe Anfrage noch einmal, nie eine neue Bestellung
+async function barNochmalPruefen(btn) {
+  if (checkoutBusy) return;
+  var v = (BAR_OFFEN && BAR_OFFEN.vorgang) || barVorgangLesen();
+  if (!v) { barUnklarWeg(); return; }
+  checkoutBusy = true;
+  if (btn) gncBusy(btn, true);
+  lockCheckoutForm(true);
+  try { await barAbschicken(v); }
+  finally { if (btn) gncBusy(btn, false); }
+}
+/* Zustand „Kam deine Bestellung an?“ über Summe und Bestellknopf (Schritt 3).
+   fokus: gerade entstanden, als Meldung vorlesen und Fokus setzen. */
+function barUnklarZeigen(fokus) {
+  var box = document.getElementById('barUnklar');
+  var knopf = checkoutSubmitBtn();
+  if (!BAR_OFFEN || !BAR_OFFEN.unklar || checkoutStep !== 'details' || !knopf || !knopf.parentNode) {
+    if (box) box.remove();
+    return;
+  }
+  if (box && box.parentNode === knopf.parentNode && !fokus) return;
+  if (box) box.remove();
+  box = document.createElement('div');
+  box.id = 'barUnklar';
+  box.className = 'cart-warn-banner zahl-pruef';
+  box.setAttribute('role', fokus ? 'alert' : 'status');
+  box.setAttribute('tabindex', '-1');
+  box.innerHTML = '<strong class="zahl-titel">' + escG(t('co.order_unsure_title')) + '</strong>'
+    + '<p>' + escG(t('co.order_unsure')) + '</p>'
+    + '<button type="button" class="btn btn-secondary btn-sm" data-on-click="barNochmalPruefen(this)">' + escG(t('co.order_check_again')) + '</button>'
+    + zahlungKontaktHtml(t('co.pay_contact'));
+  // Unter die Warnungen, über Summe, Wallet-Knöpfe und Bestellknopf
+  var warn = document.getElementById('coMinWarn');
+  var vor = (warn && warn.parentNode === knopf.parentNode && warn.nextSibling) || knopf;
+  knopf.parentNode.insertBefore(box, vor);
+  if (fokus) { try { box.focus({ preventScroll: false }); } catch (e) {} }
+}
+function barUnklarWeg() {
+  var box = document.getElementById('barUnklar');
+  if (box) box.remove();
+}
+
+/* Bestellung endgültig abgelehnt (nicht Firmenrechnung): übersetzt, mit
+   Telefon und E-Mail. Kein „nochmal tippen“: Ein neuer Versuch ist eine neue
+   Bestellung, das soll der Kunde bewusst tun. */
 function showOrderError(form, orderData) {
   const submitBtn = checkoutSubmitBtn();
-  form.querySelectorAll('.order-error-box').forEach(e => e.remove());
-
+  // Die Box sitzt in der Fußleiste, nicht im Formular: dort aufräumen
+  document.querySelectorAll('.order-error-box').forEach(e => e.remove());
   const box = document.createElement('div');
-  box.className = 'order-error-box';
-  box.style.cssText = `
-    background: rgba(224,72,72,0.12); border: 1px solid rgba(224,72,72,0.4);
-    color: #ffb0b0; padding: 1rem; border-radius: var(--radius-sm);
-    font-size: 0.88rem; margin: 1rem 0; line-height: 1.5;
-  `;
-  box.innerHTML = `
-    <strong style="color: var(--color-error); display:block; margin-bottom:0.4rem;">⚠️ Bestellung konnte nicht übermittelt werden</strong>
-    <div style="color: var(--color-cream-dim); font-size: 0.85rem;">
-      Bitte klick erneut auf „Bestellung aufgeben" oder ruf uns direkt an:
-      <a href="tel:+4915118540604" style="color: var(--color-orange-bright); font-weight: 600;">+49&nbsp;151&nbsp;18&nbsp;54&nbsp;06&nbsp;04</a>.
-      Du erreichst uns auch per E-Mail unter
-      <a href="mailto:info@grillnchill-foodtruck.de" style="color: var(--color-orange-bright); font-weight: 600;">info@grillnchill-foodtruck.de</a>.
-    </div>
-  `;
-  if (submitBtn) submitBtn.parentNode.insertBefore(box, submitBtn);
+  box.className = 'order-error-box cart-warn-banner zahl-pruef ist-fehler';
+  box.setAttribute('role', 'alert');
+  box.innerHTML = '<strong class="zahl-titel">' + escG(t('ang.err_title')) + '</strong>'
+    + '<p>' + escG(t('co.order_failed_call')) + '</p>'
+    + zahlungKontaktHtml('');
+  if (submitBtn && submitBtn.parentNode) submitBtn.parentNode.insertBefore(box, submitBtn);
   window.__lastOrderData = orderData;
 }
 
@@ -19326,11 +19498,12 @@ function abholnrAngekommen(order) {
   if (checkoutStep === 'success' && lastCompletedOrder === order) renderCart();
 }
 
-// E-Mail-Versand via Netlify Function.
-// Rückgabe: false bei Fehler, { firmaFehler, rest } bei abgelehnter Firmenrechnung, sonst true
-async function sendOrderConfirmationEmails(orderData) {
-  if (!orderData.email) return true; // Keine E-Mail = kein Versand, aber kein Fehler
-  const payload = {
+/* Anfragekörper an send-email (order_confirmation). Eine Whitelist: was hier
+   fehlt, kommt beim Mailversand nicht an. Für die Barbestellung wird der
+   Körper einmal gebaut und gespeichert (gnc_bar_vorgang_v1), damit jeder
+   weitere Versuch byte-gleich ist. */
+function bestaetigungInhalt(orderData) {
+  return {
     type: 'order_confirmation',
     order: {
       reference: orderData.reference || ('GNC-' + Date.now()),
@@ -19385,34 +19558,59 @@ async function sendOrderConfirmationEmails(orderData) {
       firmaCode: orderData.firmaCode || null,
     },
   };
+}
+/* Körper an send-email schicken. Gleiche Bestellung = gleicher Schlüssel
+   (bestaetigung-<Referenz>): Neuladen der Erfolgsseite oder ein zweiter
+   Aufruf verschickt keine zweite Bestätigung und legt keine zweite Bestellung
+   an. frist in ms über fetchMitFrist, 0 = ohne Frist.
+   Liefert { art, status, daten, warte, zeit, netz }. art:
+   'ok'           2xx, auch duplicate, wiedergegebene Antwort, 202 „läuft“
+   'firma'        403 error firma: Firmenrechnung abgelehnt
+   'beschaeftigt' 409: derselbe Schlüssel läuft noch (warte: Retry-After in ms)
+   'unklar'       Zeitablauf, Netzfehler, 5xx, 408, 422, 425, 429: angekommen oder nicht, offen
+   'fehler'       andere 4xx: endgültig abgelehnt
+   Wirft nie. */
+async function bestaetigungSenden(ref, body, frist) {
+  const url = '/.netlify/functions/send-email';
+  const optionen = {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, ref ? { 'Idempotency-Key': 'bestaetigung-' + ref } : {}),
+    body,
+  };
+  let res;
   try {
-    const res = await fetch('/.netlify/functions/send-email', {
-      method: 'POST',
-      // Gleiche Bestellung = gleicher Schlüssel: Neuladen der Erfolgsseite
-      // oder ein zweiter Aufruf verschickt keine zweite Bestätigung
-      headers: Object.assign({ 'Content-Type': 'application/json' },
-        orderData.reference ? { 'Idempotency-Key': 'bestaetigung-' + orderData.reference } : {}),
-      body: JSON.stringify(payload),
-    });
-    if (res.status === 403) {
-      const fd = await res.clone().json().catch(() => null);
-      if (fd && fd.error === 'firma') return { firmaFehler: fd.grund || 'pruefung', rest: fd.rest };
-    }
-    if (!res.ok) {
-      console.warn('E-Mail-Versand fehlgeschlagen:', res.status);
-      return false;
-    }
-    const data = await res.json().catch(() => null);
-    if (data && data.statusUrl) orderData.statusUrl = data.statusUrl;
-    if (data && Number.isInteger(data.abholnr)) {
-      orderData.abholnr = data.abholnr;
-      abholnrAngekommen(orderData);
-    }
-    return true;
+    res = frist ? await fetchMitFrist(url, optionen, frist) : await fetch(url, optionen);
   } catch (e) {
-    console.warn('E-Mail-Versand fehlgeschlagen:', e);
-    return false;
+    console.warn('E-Mail-Versand ohne Antwort:', e);
+    return { art: 'unklar', status: 0, daten: null, zeit: istZeitlimit(e), netz: !istZeitlimit(e) };
   }
+  const s = res.status;
+  const daten = await res.json().catch(() => null);
+  if (res.ok) return { art: 'ok', status: s, daten };
+  if (s === 403 && daten && daten.error === 'firma') return { art: 'firma', status: s, daten };
+  if (s === 409) return { art: 'beschaeftigt', status: s, daten, warte: wartezeitAus(res, daten) };
+  console.warn('E-Mail-Versand fehlgeschlagen:', s);
+  if (s >= 500 || s === 408 || s === 422 || s === 425 || s === 429) return { art: 'unklar', status: s, daten };
+  return { art: 'fehler', status: s, daten };
+}
+// Antwort von send-email übernehmen: Status-Link und Abholnummer
+function bestaetigungUebernehmen(orderData, data) {
+  if (data && data.statusUrl) orderData.statusUrl = data.statusUrl;
+  if (data && Number.isInteger(data.abholnr)) {
+    orderData.abholnr = data.abholnr;
+    abholnrAngekommen(orderData);
+  }
+}
+
+// E-Mail-Versand nach der Online-Zahlung (zahlungRueckkehrPruefen), ohne Frist wie bisher.
+// Rückgabe: false bei Fehler, { firmaFehler, rest } bei abgelehnter Firmenrechnung, sonst true
+async function sendOrderConfirmationEmails(orderData) {
+  if (!orderData.email) return true; // Keine E-Mail = kein Versand, aber kein Fehler
+  const r = await bestaetigungSenden(orderData.reference, JSON.stringify(bestaetigungInhalt(orderData)), 0);
+  if (r.art === 'firma') return { firmaFehler: (r.daten && r.daten.grund) || 'pruefung', rest: r.daten && r.daten.rest };
+  if (r.art !== 'ok') return false;
+  bestaetigungUebernehmen(orderData, r.daten);
+  return true;
 }
 
 // Nur Owner-Benachrichtigung (z. B. sofort bei Online-Zahlung, bevor der Kunde zu SumUp geht).

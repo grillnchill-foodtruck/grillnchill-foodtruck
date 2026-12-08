@@ -722,7 +722,7 @@ function miniDom() {
     const so = funktion(HTML, 'submitOrder') || '';
     const sperre = so.indexOf('zahlungGesperrt()');
     ok('H1 submitOrder prüft die Sperre, bevor irgendein Bestellweg startet',
-      sperre > 0 && sperre < so.indexOf('checkoutBusy = true') && sperre < so.indexOf("if (pay === 'sumup')") && sperre < so.indexOf('sendOrderConfirmationEmails('));
+      sperre > 0 && sperre < so.indexOf('checkoutBusy = true') && sperre < so.indexOf("if (pay === 'sumup')") && sperre < so.indexOf('barAbschicken('));
     ok('H2 gesperrt: Prüfzustand zeigen statt bestellen', /if \(zahlungGesperrt\(\)\) \{[^}]*zahlungPruefungZeigen\(\);[^}]*return;/.test(so));
     const ucs = funktion(HTML, 'updateCheckoutSummary') || '';
     // Gesperrt, aber antippbar (aria-disabled): ein Tipp zeigt den Prüfzustand (Brief Punkt 2)
