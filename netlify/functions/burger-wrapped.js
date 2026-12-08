@@ -1,0 +1,211 @@
+/**
+ * burger-wrapped.js
+ * ----------------------------------------------------------------------------
+ * „Burger Wrapped“: Jahresrückblick aus Sicht des Trucks fürs Admin-Tool.
+ *
+ *   GET  ?jahr=2026                  -> Daten und Folien
+ *   POST { jahr, eingaben: {...} }   -> Kubis Truck-Zahlen speichern, Antwort wie GET
+ *
+ *   -> { ok, jahr, stand,
+ *        basis:    { ab, bis, bestellungen },   nur für die Anzeige im Admin-Tool
+ *        shop:     { burger, burgerTop, wochentag, liefern, beilagen, dipTop, doppelt },
+ *        google:   { rating, total } | null,
+ *        eingaben: { burger, pommes, tage, events, km, orte, highlight, geaendertAm },
+ *        folien:   [ { id, ...werte, gross, text, ... } ] }
+ *
+ * jahr: laufendes Jahr (Berlin) oder Vorjahr. Ohne jahr gilt vom 1. bis
+ * 15. Januar das Vorjahr, sonst das laufende Jahr.
+ *
+ * ZUGRIFF: admin und superadmin. Sitzung über die Kopfzeile x-gnc-sitzung
+ * (wie backup-list.js), Personal am Truck bekommt 403.
+ *
+ * DATEN
+ * -----
+ * Stückzahlen und Anteile aus lib/tageswerte.js. Bestell-Datensätze werden
+ * nach 90 Tagen gelöscht, frühe Tage gibt es nur noch als Tageswert
+ * tag:v1:<Tag> im Store 'cockpit'. Ein Nachrechnen davor ergäbe 0 und
+ * schriebe Hunderte leere Einträge. Deshalb beginnt die Auswertung am
+ * frühesten Tag, für den es einen Tageswert oder eine Bestellung gibt, und
+ * endet gestern (heute ist nie fertig).
+ *
+ * Google: nur der Zwischenspeicher aus lib/google-bewertungen.js, nie die API.
+ * Kubis Zahlen: Store 'cockpit', Schlüssel wrapped:eingaben:<jahr>.
+ * Kein Umsatz, keine Kundendaten, kein Name des Ändernden in der Antwort.
+ * ----------------------------------------------------------------------------
+ */
+
+const { getStore } = require('@netlify/blobs');
+const { pruefeSperre, meldeErgebnis } = require('./lib/auth-guard');
+const { passwortAusSitzung, nachweis } = require('./lib/admin-sitzung');
+const { mitglied } = require('./lib/team-passwort');
+const { schutz } = require('./lib/bremse');
+const tw = require('./lib/tageswerte');
+const bw = require('./lib/burger-wrapped');
+const google = require('./lib/google-bewertungen');
+
+const SK = require('../../speisekarte.js');
+
+function store(name) {
+  const opts = { name, consistency: 'strong' };
+  if (process.env.NETLIFY_BLOBS_SITE_ID && process.env.NETLIFY_BLOBS_TOKEN) {
+    opts.siteID = process.env.NETLIFY_BLOBS_SITE_ID;
+    opts.token = process.env.NETLIFY_BLOBS_TOKEN;
+  }
+  return getStore(opts);
+}
+
+async function authRole(pw) {
+  if (!pw) return null;
+  const admin = process.env.ADMIN_PASSWORD || '';
+  if (admin && pw === admin) return { role: 'superadmin', name: 'Kubi' };
+  try {
+    const t = store('team');
+    const { blobs } = await t.list({ prefix: 'u:' });
+    const { key, u } = (await mitglied(t, pw, blobs)) || {};
+    if (u) return { role: u.role === 'admin' ? 'admin' : 'staff', name: u.name || key.slice(2) };
+  } catch (e) {}
+  return null;
+}
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, x-gnc-sitzung',
+};
+const json = (code, body) => ({
+  statusCode: code,
+  headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS },
+  body: JSON.stringify(body),
+});
+
+const EINGABEN_KEY = (jahr) => 'wrapped:eingaben:' + jahr;
+
+async function auditLog(who, action, detail) {
+  try {
+    const at = new Date().toISOString();
+    await store('audit').setJSON('a:' + at + '_' + Math.random().toString(36).slice(2, 7), {
+      at,
+      name: (who && who.name) || '?',
+      role: (who && who.role) || '?',
+      action,
+      detail: String(detail || '').slice(0, 300),
+    });
+  } catch (e) { /* Protokoll ist Zugabe */ }
+}
+
+/**
+ * Erster Tag mit Stückzahlen im Jahr: frühester Tageswert tag:v1:<jahr>-…
+ * im Store 'cockpit' oder früheste Bestellung o:GNC-<ms> im Store 'orders'.
+ */
+async function ersterTag(jahr) {
+  const tage = [];
+  try {
+    const { blobs } = await store('cockpit').list({ prefix: 'tag:v1:' + jahr + '-' });
+    for (const b of blobs) {
+      const d = String(b.key).slice('tag:v1:'.length);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d)) tage.push(d);
+    }
+  } catch (e) { console.error('burger-wrapped: cockpit-Liste', e.message); }
+  try {
+    const { blobs } = await store('orders').list({ prefix: 'o:GNC-' });
+    for (const b of blobs) {
+      const ms = tw.keyZeit(b.key);
+      if (!ms) continue;
+      const d = tw.berlinDate(ms);
+      if (d.slice(0, 4) === String(jahr)) tage.push(d);
+    }
+  } catch (e) { console.error('burger-wrapped: orders-Liste', e.message); }
+  tage.sort();
+  return tage[0] || null;
+}
+
+/** Alles für ein Jahr zusammentragen. jetzt in ms (Tests setzen ihn fest). */
+async function sammle(jahr, jetzt) {
+  const sk = SK;
+  const heute = tw.berlinDate(jetzt);
+  const gestern = tw.plusTage(heute, -1);
+  const jahresEnde = jahr + '-12-31';
+  const bis = gestern < jahresEnde ? gestern : jahresEnde;
+
+  let basis = { ab: null, bis: null, bestellungen: 0 };
+  let shop = bw.kennzahlen([], sk).shop;
+  try {
+    const ab = await ersterTag(jahr);
+    if (ab && ab <= bis) {
+      const werte = await tw.liesTage(tw.tageVonBis(ab, bis), { jetzt, sk });
+      const k = bw.kennzahlen(Object.keys(werte).sort().map((d) => werte[d]), sk);
+      basis = { ab, bis, bestellungen: k.basis.bestellungen };
+      shop = k.shop;
+    }
+  } catch (e) {
+    console.error('burger-wrapped: Tageswerte', e.message);
+    basis.fehler = true;
+  }
+
+  let g = null;
+  try {
+    const c = await google.leseCache('de');
+    if (c && typeof c.rating === 'number' && typeof c.total === 'number') g = { rating: c.rating, total: c.total };
+  } catch (e) {}
+
+  let roh = null;
+  try { roh = await store('cockpit').get(EINGABEN_KEY(jahr), { type: 'json' }); } catch (e) {}
+  const eingaben = bw.eingabenFuerAntwort(roh);
+
+  return {
+    ok: true,
+    jahr,
+    stand: new Date(jetzt).toISOString(),
+    basis,
+    shop,
+    google: g,
+    eingaben,
+    folien: bw.folien({ jahr, basis, shop, google: g, eingaben }),
+  };
+}
+
+exports.handler = async (event) => {
+  if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
+  const halt = await schutz(event, { name: 'burger-wrapped', max: 60, maxKB: 8 });
+  if (halt) return halt;
+  if (event.httpMethod !== 'GET' && event.httpMethod !== 'POST') return json(405, { error: 'method_not_allowed' });
+
+  const p = event.queryStringParameters || {};
+  let body = {};
+  if (event.httpMethod === 'POST') {
+    try { body = JSON.parse(event.body || '{}') || {}; } catch (e) { return json(400, { error: 'invalid_json' }); }
+    if (typeof body !== 'object' || Array.isArray(body)) return json(400, { error: 'invalid_json' });
+  }
+
+  const gesperrt = await pruefeSperre(event);
+  if (gesperrt) return gesperrt;
+  const who = await authRole(await passwortAusSitzung(nachweis(event, body.password)));
+  await meldeErgebnis(event, !!who);
+  if (!who) return json(401, { error: 'unauthorized' });
+  if (who.role !== 'superadmin' && who.role !== 'admin') {
+    return json(403, { error: 'forbidden', hint: 'Das Burger Wrapped ist nur für Admins.' });
+  }
+
+  const jetzt = Date.now();
+  const heute = tw.berlinDate(jetzt);
+  const jahr = bw.jahrAus(event.httpMethod === 'POST' ? body.jahr : p.jahr, heute);
+  if (!jahr) return json(400, { error: 'bad_jahr', hint: 'Erlaubt sind ' + bw.erlaubteJahre(heute).join(' und ') + '.' });
+
+  try {
+    if (event.httpMethod === 'POST') {
+      const r = bw.pruefeEingaben(body.eingaben);
+      if (!r.ok) return json(400, { error: r.error, feld: r.feld });
+      const neu = { ...r.eingaben, geaendertVon: who.name, geaendertAm: new Date(jetzt).toISOString() };
+      await store('cockpit').setJSON(EINGABEN_KEY(jahr), neu);
+      const belegt = bw.FELDER.filter((f) => r.eingaben[f] !== null).length + (r.eingaben.highlight ? 1 : 0);
+      await auditLog(who, 'Burger Wrapped', 'Truck-Zahlen ' + jahr + ' gespeichert (' + belegt + ' von 7 Feldern)');
+    }
+    return json(200, await sammle(jahr, jetzt));
+  } catch (e) {
+    console.error('burger-wrapped:', e);
+    return json(500, { error: 'server_error' });
+  }
+};
+
+// Für Tests
+exports._intern = { ersterTag, sammle };
