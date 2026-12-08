@@ -1219,15 +1219,33 @@ function bestellung(datum, o) {
     const pS = w.e.zustand.produkte || {};
     await pruefe('Alle Einzelabrufe 500: wie die Browser-Schleife Halt nach drei Schritten ohne Fortschritt, nichts übersprungen, fehlend 0', () =>
       [w.halt && w.schritte === 3 && pS.fehlend === 0 && pS.zahlungen === 0 && w.e.zustand.fehler === null, JSON.stringify({ halt: w.halt, schritte: w.schritte, zahlungen: pS.zahlungen, fehlend: pS.fehlend })]);
-    await pruefe('Alle Einzelabrufe 500: haengt.n steigt nicht über haengtMax (1, 2, 3, bleibt 3)', async () => {
+    await pruefe('Alle Einzelabrufe 500: haengt bleibt leer, solange nichts antwortet (auch in der vierten Etappe)', async () => {
       const e4 = await lauf(stS, suS);
-      const n4 = e4.zustand.produkte.haengt && e4.zustand.produkte.haengt.n;
-      return [w.hs.join() === '1,2,3' && n4 === sj.GRENZEN.haengtMax && e4.zustand.produkte.fehlend === 0, w.hs.join() + ' dann ' + n4];
+      const h4 = e4.zustand.produkte.haengt;
+      return [w.hs.length === 3 && w.hs.every((n) => n === null) && h4 === null && e4.zustand.produkte.fehlend === 0, JSON.stringify(w.hs) + ' dann ' + JSON.stringify(h4)];
     });
     const eS = (await bisArtikel(stS, attR())).r;
     await pruefe('Alle Einzelabrufe 500: antwortet SumUp wieder, laufen die Artikel normal zu Ende (gleiche Zählung, fehlend 0)', () =>
       [artZustand(eS.zustand) === 'fertig' && js(eS.zustand.produkte.namen) === js(REF.namen) && eS.zustand.produkte.fehlend === 0 && eS.zustand.produkte.zahlungen === REF.zahlungen,
         JSON.stringify(eS.zustand.produkte).slice(0, 200)]);
+  }
+
+  /* Fünfte Nachbesserung: Etappen, in denen sonst nichts antwortet (Störung), zählen nicht für
+     haengt. Nach drei gestörten Etappen scheitert die erste Zahlung einmal, der Rest antwortet:
+     Sie gilt noch nicht als fehlend, erst nach drei Etappen mit Antworten. */
+  {
+    const stH = await nurArtikelNeu();
+    const gestoert = attR({ einzel: async () => antwortVon(500, {}) });
+    for (let k = 0; k < 3; k++) await lauf(stH, gestoert);
+    const suH = attR({ einzel: async (t) => (t.id === truckIds[0] ? antwortVon(500, {}) : null) });
+    const eH = await lauf(stH, suH);
+    const pH = eH.zustand.produkte || {};
+    await pruefe('Nach drei gestörten Etappen scheitert die erste Zahlung einmal (Rest antwortet): noch nicht fehlend, haengt n 1', () =>
+      [pH.fehlend === 0 && pH.zahlungen === 0 && (pH.haengt || {}).n === 1 && eH.zustand.fehler === null, JSON.stringify([pH.zahlungen, pH.fehlend, pH.haengt && pH.haengt.n])]);
+    const hH = [];
+    for (let k = 0; k < 2; k++) hH.push((await lauf(stH, suH)).zustand.produkte || {});
+    await pruefe('Danach zählt sie erst in der dritten Etappe mit Antworten als fehlend (n 2, dann übersprungen)', () =>
+      [(hH[0].haengt || {}).n === 2 && hH[0].fehlend === 0 && hH[1].fehlend === 1 && hH[1].haengt === null, JSON.stringify(hH.map((h) => [h.zahlungen, h.fehlend, h.haengt && h.haengt.n]))]);
   }
 
   // Unerwartete 4xx (Schnittstelle geändert): harter Fehler abgelehnt, kein Aussetzer
@@ -1316,7 +1334,7 @@ function bestellung(datum, o) {
     const w2 = await wieBrowser(await kopie(), attR({ einzel: async (t) => ([neu1.id, neu2.id].includes(t.id) ? antwortVon(500, {}) : null) }), 10, morgen);
     const p2 = w2.e.zustand.produkte || {};
     await pruefe('Zwei offene Zahlungen scheitern beide: kein Überspringen, fehlend 0, die Schleife hält an', () =>
-      [w2.halt && w2.schritte === 4 && w2.hs.join() === '1,2,3,3' && p2.fehlend === 0 && p2.zahlungen === REF.zahlungen && p2.offen === true && artZustand(w2.e.zustand) === 'laeuft' && w2.e.zustand.fehler === null,
+      [w2.halt && w2.schritte === 4 && w2.hs.every((n) => n === null) && p2.fehlend === 0 && p2.zahlungen === REF.zahlungen && p2.offen === true && artZustand(w2.e.zustand) === 'laeuft' && w2.e.zustand.fehler === null,
         JSON.stringify({ halt: w2.halt, schritte: w2.schritte, hs: w2.hs, zahlungen: p2.zahlungen - REF.zahlungen, fehlend: p2.fehlend, offen: p2.offen, art: artZustand(w2.e.zustand) })]);
     weg(neu1, neu2);
   }

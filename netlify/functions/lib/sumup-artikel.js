@@ -58,19 +58,20 @@
  *                        gespeicherten Fehler; die nächste Etappe macht dort
  *                        weiter. Scheitert dieselbe Zahlung (gleicher
  *                        transaction_code) als erste offene in GRENZEN.haengtMax
- *                        (3) Etappen hintereinander, zählt sie als fehlend;
- *                        die Ergebnisse dahinter aus derselben Welle zählen
- *                        mit, dann endet die Etappe. Übersprungen wird nur,
- *                        wenn in derselben Etappe ein anderer Einzelabruf
- *                        geantwortet hat (ok oder 404), oder wenn sie die
- *                        letzte offene Zahlung bis zum Zähl-Zeiger ist: keine
- *                        Truck-Zahlung mehr dahinter auf der Seite und keine
- *                        Folgeseite, die Liste dieser Etappe hat also
- *                        geantwortet. Dann läuft die Etappe bis zum Ende der
+ *                        (3) Etappen, zählt sie als fehlend; die Ergebnisse
+ *                        dahinter aus derselben Welle zählen mit, dann endet
+ *                        die Etappe. Mitgezählt (haengt.n) wird eine Etappe
+ *                        nur, wenn in ihr ein anderer Einzelabruf geantwortet
+ *                        hat (ok oder 404), oder wenn die Zahlung die letzte
+ *                        offene bis zum Zähl-Zeiger ist: keine Truck-Zahlung
+ *                        mehr dahinter auf der Seite und keine Folgeseite, die
+ *                        Liste dieser Etappe hat also geantwortet. Dann läuft
+ *                        die Etappe nach dem Überspringen bis zum Ende der
  *                        Liste weiter; der Schaden bleibt auf diese eine
  *                        Zahlung begrenzt. Scheitert sonst alles (eine
  *                        Störung bei SumUp), bleibt die Zahlung stehen,
- *                        haengt.n steigt nicht über haengtMax, und die
+ *                        haengt bleibt, wie es ist (eine Störung macht keine
+ *                        Zahlung schneller zu fehlend), und die
  *                        Browser-Schleife hält nach drei Schritten ohne
  *                        Fortschritt an.
  *   401/403              Fehler nicht_erlaubt, gespeichert (wie beim Zählen)
@@ -512,14 +513,15 @@ async function etappe(c) {
           ruecken(e);
           continue;
         }
-        // Netz, Zeitablauf, 5xx, 408: die erste offene Zahlung scheitert. Übersprungen wird sie
-        // nur, wenn in dieser Etappe ein anderer Einzelabruf geantwortet hat; scheitert
-        // alles, ist SumUp gestört und nicht diese eine Zahlung (n bleibt bei haengtMax).
+        // Netz, Zeitablauf, 5xx, 408: die erste offene Zahlung scheitert. Die Etappe zählt für
+        // haengt nur, wenn in ihr ein anderer Einzelabruf geantwortet hat; scheitert alles,
+        // ist SumUp gestört und nicht diese eine Zahlung (haengt bleibt, wie es ist).
         // Ausnahme: Ist sie die letzte offene Zahlung bis zum Zähl-Zeiger, gibt es keinen
         // anderen Abruf mehr; ohne sie bliebe der Durchgang für immer offen
         const letzte = !naechste && x === letzterTruck;
+        if (!antwort && !letzte) { stopp = 'fehler'; break; }
         const n = Math.min(P.haengt && P.haengt.code === e.code ? P.haengt.n + 1 : 1, G.haengtMax);
-        if (n >= G.haengtMax && (antwort || letzte)) {
+        if (n >= G.haengtMax) {
           console.error('sumup-artikel: eine Zahlung scheitert zum ' + n + '. Mal, sie zählt als fehlend');
           P.zahlungen++;
           P.fehlend++;
