@@ -1195,12 +1195,12 @@ function bestellung(datum, o) {
      übersprungen. Ablauf wie die Browser-Schleife in admin-wrapped.js (markeVon, Halt
      nach drei Schritten ohne Fortschritt), Start mit fertigem Zählen. */
   const markeWie = (su) => su.anzahl + '|' + su.bis + '|' + (su.artikel ? su.artikel.zahlungen : '');
-  const wieBrowser = async (st, holen, max) => {
+  const wieBrowser = async (st, holen, max, extra) => {
     let letzt = markeWie(sj.fuerAntwort(JSON.parse(st.roh(KEY)), { sk: SK })), gleich = 0, schritte = 0, halt = false, e = null;
     const hs = [];
     while (schritte < (max || 30)) {
       schritte++;
-      e = await lauf(st, holen);
+      e = await lauf(st, holen, extra);
       hs.push(e.zustand.produkte && e.zustand.produkte.haengt ? e.zustand.produkte.haengt.n : null);
       const su = sj.fuerAntwort(e.zustand, { sk: SK, pause: e.pause === true });
       const nochOffen = su.zustand === 'laeuft' || (su.zustand === 'fertig' && su.artikel.zustand === 'laeuft');
@@ -1285,6 +1285,34 @@ function bestellung(datum, o) {
   suE = attR();
   await lauf(stRef, suE);
   await pruefe('Eingeholt: nächste Etappe ohne Listenabruf und Einzelabruf für Artikel', () => [suE.aufrufe.filter((u) => u.includes('/history')).length === 1 && suE.details.length === 0, suE.aufrufe.length + ' Abrufe']);
+
+  /* Vierte Nachbesserung: Die letzte offene Zahlung bis zum Zähl-Zeiger darf nach haengtMax
+     Etappen übersprungen werden, auch wenn kein anderer Einzelabruf antwortet (die Liste hat
+     geantwortet). Scheitern zwei offene Zahlungen, bleibt es beim Halt der Schleife.
+     Auf Kopien des Referenzstands, am nächsten Tag kommen neue Zahlungen dazu. */
+  {
+    const kopie = async () => { const st = speicher(); await st.setJSON(KEY, JSON.parse(stRef.roh(KEY))); return st; };
+    const morgen = { jetzt: JETZT + 86400000 };
+    const weg = (...ts) => { for (const t of ts) R.splice(R.indexOf(t), 1); };
+    const neu1 = zahlung('2026-12-08T09:00:00Z', 'POS');
+    const neuE = zahlung('2026-12-08T09:05:00Z', 'ECOM', { text: 'Grilln Chill Bestellung' });
+    R.push(neu1, neuE);
+    const w1 = await wieBrowser(await kopie(), attR({ einzel: async (t) => (t.id === neu1.id ? antwortVon(500, {}) : null) }), 10, morgen);
+    const p1 = w1.e.zustand.produkte || {};
+    await pruefe('Letzte offene Zahlung scheitert immer (nur ECOM dahinter): nach drei Etappen fehlend 1, fertig, die Schleife endet ohne Halt', () =>
+      [!w1.halt && w1.schritte === 3 && w1.hs.join() === '1,2,' && p1.fehlend === 1 && p1.zahlungen === REF.zahlungen + 1 && p1.fertig === true && p1.offen === false && p1.haengt === null
+        && artZustand(w1.e.zustand) === 'fertig' && w1.e.zustand.fehler === null && js(p1.namen) === js(REF.namen),
+        JSON.stringify({ halt: w1.halt, schritte: w1.schritte, hs: w1.hs, zahlungen: p1.zahlungen - REF.zahlungen, fehlend: p1.fehlend, fertig: p1.fertig, fehler: w1.e.zustand.fehler })]);
+    weg(neuE);
+    const neu2 = zahlung('2026-12-08T09:30:00Z', 'POS');
+    R.push(neu2);
+    const w2 = await wieBrowser(await kopie(), attR({ einzel: async (t) => ([neu1.id, neu2.id].includes(t.id) ? antwortVon(500, {}) : null) }), 10, morgen);
+    const p2 = w2.e.zustand.produkte || {};
+    await pruefe('Zwei offene Zahlungen scheitern beide: kein Überspringen, fehlend 0, die Schleife hält an', () =>
+      [w2.halt && w2.schritte === 4 && w2.hs.join() === '1,2,3,3' && p2.fehlend === 0 && p2.zahlungen === REF.zahlungen && p2.offen === true && artZustand(w2.e.zustand) === 'laeuft' && w2.e.zustand.fehler === null,
+        JSON.stringify({ halt: w2.halt, schritte: w2.schritte, hs: w2.hs, zahlungen: p2.zahlungen - REF.zahlungen, fehlend: p2.fehlend, offen: p2.offen, art: artZustand(w2.e.zustand) })]);
+    weg(neu1, neu2);
+  }
 
   // Neue Zahlungen am nächsten Tag: Artikel holen nur das Neue
   const neuT = zahlung('2026-12-08T10:00:00Z', 'POS');

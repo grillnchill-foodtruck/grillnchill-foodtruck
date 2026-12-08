@@ -108,7 +108,8 @@
  *   bei SumUp, dann wären die Zahlen zu niedrig, und Kubis Eingabe gilt.
  * haengtMax: so oft darf dieselbe Zahlung als erste offene scheitern, dann
  *   zählt sie als fehlend (nur, wenn in der Etappe ein anderer Einzelabruf
- *   geantwortet hat; sonst bleibt n bei haengtMax). Gekoppelt an die Browser-Schleife in
+ *   geantwortet hat oder sie die letzte offene Zahlung bis zum Zähl-Zeiger
+ *   ist; sonst bleibt n bei haengtMax). Gekoppelt an die Browser-Schleife in
  *   admin-wrapped.js (sumupLos): Die hält beim dritten Schritt ohne
  *   Fortschritt an („dreimal nichts dazu“) und wartet nach einem Schritt ohne
  *   Fortschritt 2 s. Ohne Fortschritt bleiben höchstens haengtMax - 1

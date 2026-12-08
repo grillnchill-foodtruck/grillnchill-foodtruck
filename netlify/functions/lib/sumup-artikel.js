@@ -62,7 +62,13 @@
  *                        die Ergebnisse dahinter aus derselben Welle zählen
  *                        mit, dann endet die Etappe. Übersprungen wird nur,
  *                        wenn in derselben Etappe ein anderer Einzelabruf
- *                        geantwortet hat (ok oder 404). Scheitert alles (eine
+ *                        geantwortet hat (ok oder 404), oder wenn sie die
+ *                        letzte offene Zahlung bis zum Zähl-Zeiger ist: keine
+ *                        Truck-Zahlung mehr dahinter auf der Seite und keine
+ *                        Folgeseite, die Liste dieser Etappe hat also
+ *                        geantwortet. Dann läuft die Etappe bis zum Ende der
+ *                        Liste weiter; der Schaden bleibt auf diese eine
+ *                        Zahlung begrenzt. Scheitert sonst alles (eine
  *                        Störung bei SumUp), bleibt die Zahlung stehen,
  *                        haengt.n steigt nicht über haengtMax, und die
  *                        Browser-Schleife hält nach drei Schritten ohne
@@ -457,6 +463,11 @@ async function etappe(c) {
       const truck = t.payment_type !== 'ECOM' && !sj.istGutscheinOderPass(t.product_summary);
       reihe.push({ ms, code, truck, id: truck && typeof t.id === 'string' && t.id ? t.id : null });
     }
+    const naechste = schluss ? null : sj.folgeUrl(o.merchant, daten.links);
+    // Index der letzten Truck-Zahlung dieser Seite; ohne Folgeseite ist sie die letzte offene
+    // Zahlung bis zum Zähl-Zeiger
+    let letzterTruck = -1;
+    reihe.forEach((e, x) => { if (e.truck) letzterTruck = x; });
 
     // Wellen: höchstens artikelParallel Einzelabrufe gleichzeitig
     let i = 0, stopp = null;
@@ -489,15 +500,18 @@ async function etappe(c) {
         if (r.art === 'verboten' || r.art === 'pause' || r.art === 'abgelehnt') { stopp = r.art; break; }
         // Netz, Zeitablauf, 5xx, 408: die erste offene Zahlung scheitert. Übersprungen wird sie
         // nur, wenn in dieser Etappe ein anderer Einzelabruf geantwortet hat; scheitert
-        // alles, ist SumUp gestört und nicht diese eine Zahlung (n bleibt bei haengtMax)
+        // alles, ist SumUp gestört und nicht diese eine Zahlung (n bleibt bei haengtMax).
+        // Ausnahme: Ist sie die letzte offene Zahlung bis zum Zähl-Zeiger, gibt es keinen
+        // anderen Abruf mehr; ohne sie bliebe der Durchgang für immer offen
+        const letzte = !naechste && x === letzterTruck;
         const n = Math.min(P.haengt && P.haengt.code === e.code ? P.haengt.n + 1 : 1, G.haengtMax);
-        if (n >= G.haengtMax && antwort) {
+        if (n >= G.haengtMax && (antwort || letzte)) {
           console.error('sumup-artikel: eine Zahlung scheitert zum ' + n + '. Mal, sie zählt als fehlend');
           P.zahlungen++;
           P.fehlend++;
           P.haengt = null;
           ruecken(e);
-          uebersprungen = true;
+          if (!letzte) uebersprungen = true;   // die letzte: weiter bis zum Ende der Liste
           continue;
         }
         if (!P.haengt || P.haengt.code !== e.code || P.haengt.n !== n) { P.haengt = { code: e.code, n }; geaendert = true; }
@@ -521,7 +535,6 @@ async function etappe(c) {
     if (stopp) return aufhoeren();
 
     // Seite vollständig
-    const naechste = schluss ? null : sj.folgeUrl(o.merchant, daten.links);
     P.offen = !!naechste;
     if (!naechste) P.fertig = true;
     const konflikt = await speichern();
