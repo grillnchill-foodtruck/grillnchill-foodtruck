@@ -6,7 +6,10 @@
 
    Daten: netlify/functions/burger-wrapped.js (nur admin und superadmin).
    Die Folien samt Texten kommen fertig vom Server; hier wird nur
-   gezeichnet. Jede Folie entsteht mit EINER Funktion (zeichne) auf einem
+   gezeichnet. Der SumUp-Abgleich läuft in Etappen: „Mit SumUp
+   abgleichen“ ruft POST { sumup: 'weiter' } so lange, bis der Stand
+   nicht mehr „laeuft“; danach werden die Folien neu geladen.
+   Jede Folie entsteht mit EINER Funktion (zeichne) auf einem
    Canvas, für jedes Format. Story-Ansicht, Vorschau-Raster, große
    Vorschau, Teilen und PNG-Download zeigen genau diese Bilder.
 
@@ -62,7 +65,7 @@
   };
   /* Glutschein je Folie an anderer Stelle (Anteile von Breite und Höhe) */
   var GLUT = [[0.5, -0.08], [1.04, 0.22], [-0.05, 0.78], [0.96, 1.04], [0.06, 0.04], [0.5, 1.1], [1.02, 0.6], [-0.02, 0.32]];
-  var ZAHL_IDS = { start: 1, burger: 1, pommes: 1, tage: 1, events: 1, km: 1, orte: 1, liefern: 1, beilage: 1, doppelt: 1, google: 1 };
+  var ZAHL_IDS = { start: 1, bestellungen: 1, burger: 1, pommes: 1, tage: 1, stunde: 1, events: 1, km: 1, orte: 1, liefern: 1, beilage: 1, doppelt: 1, bar: 1, google: 1 };
   var NIE_HELL = { start: 1, ende: 1, nummer1: 1 };
 
   var $ = function (id) { return document.getElementById(id); };
@@ -140,6 +143,108 @@
     else if (b.ab) basisZeile('Shop-Folien zählen Online-Bestellungen ab ' + datum(b.ab) + '.');
     else basisZeile('Noch keine Online-Bestellungen in ' + d.jahr + '.');
     formFuellen(false);
+    sumupZeile();
+    sumupAuto();
+  }
+
+  /* ------------------------------------------------------------------
+     SUMUP-ABGLEICH: Zeile in der Karte, Etappen bis fertig
+     ------------------------------------------------------------------ */
+  var MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+  var SU = { aktiv: false, auto: false, hinweis: null, gleich: 0, letzt: null, nachladen: false };
+  var SU_TEXT = {
+    nicht_erlaubt: 'SumUp erlaubt das Lesen der Zahlungen mit dem hinterlegten Schlüssel nicht.',
+    nicht_erreichbar: 'SumUp gerade nicht erreichbar. Später noch mal.',
+  };
+  function tagMonat(ymd) {
+    var m = /^\d{4}-(\d{2})-(\d{2})$/.exec(ymd || '');
+    return m ? Number(m[2]) + '.\u00A0' + MONATE[Number(m[1]) - 1] : '';   // Tag und Monat nie getrennt
+  }
+  function berlinTag(t) {
+    try { return new Date(t).toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' }); } catch (e) { return ''; }
+  }
+
+  function sumupZeile() {
+    var box = $('wrSumup');
+    if (!box) return;
+    var s = D && D.sumup;
+    box.hidden = !s;
+    if (!s) return;
+    var t, fehler = false, probe = '';
+    var eingelesen = s.anzahl ? zahlFmt(s.anzahl) + ' Zahlungen eingelesen' + (s.bis ? ', bis ' + tagMonat(s.bis) : '') : 'SumUp wird gelesen';
+    if (SU.hinweis) { t = SU.hinweis; fehler = true; }
+    else if (SU.aktiv) t = eingelesen;
+    else if (s.zustand === 'fehler') { t = SU_TEXT[s.fehler] || SU_TEXT.nicht_erreichbar; fehler = true; }
+    else if (s.zustand === 'laeuft') t = eingelesen + '. Noch nicht fertig.';
+    else if (s.zustand === 'fertig') {
+      t = 'SumUp: ' + zahlFmt(s.anzahl) + ' Zahlungen' + (s.bis ? ' bis ' + tagMonat(s.bis) : '')
+        + (typeof s.bar === 'number' ? ' · davon bar ' + s.bar + '\u202F%' : '');
+      var p = s.probe;
+      if (p && p.geprueft > 0) {
+        probe = 'Artikel in SumUp: ' + (p.mitProdukten > 0
+          ? 'ja' + (p.beispiele && p.beispiele.length ? ', z. B. ' + p.beispiele.slice(0, 3).join(', ') : '')
+          : 'nein');
+      }
+    } else t = 'Noch nicht mit SumUp abgeglichen.';
+    $('wrSumupStand').textContent = t;
+    $('wrSumupStand').classList.toggle('wr-fehler', fehler);
+    $('wrSumupProbe').textContent = probe;
+    if (SU.aktiv) box.setAttribute('aria-busy', 'true'); else box.removeAttribute('aria-busy');
+    busy($('wrSumupBtn'), SU.aktiv);
+  }
+
+  /* Eine Etappe nach der anderen, bis der Stand nicht mehr „laeuft“.
+     Schließen oder Abmelden bricht harmlos ab, der Stand bleibt. */
+  function sumupLos() {
+    if (SU.aktiv || !D || !D.sumup || !admin()) return;
+    var meine = seq, jahr = D.jahr;
+    SU.aktiv = true; SU.hinweis = null; SU.gleich = 0; SU.letzt = null;
+    sumupZeile();
+    var ende = function (hinweis) { SU.aktiv = false; SU.hinweis = hinweis || null; sumupZeile(); };
+    var schritt = function () {
+      fetch(API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-gnc-sitzung': sitzung() },
+        body: JSON.stringify({ jahr: jahr, sumup: 'weiter' }),
+      }).then(function (res) {
+        if (meine !== seq) return null;
+        if (res.status === 429) {
+          if (typeof window.sperreGemeldet === 'function') window.sperreGemeldet(res);
+          ende('Zu viele Anfragen. Gleich noch mal.');
+          return null;
+        }
+        return res.json().catch(function () { return null; }).then(function (d) {
+          if (meine !== seq) return;
+          if (!res.ok || !d || !d.ok || !d.sumup) { ende(res.status === 401 ? 'Bitte neu anmelden.' : SU_TEXT.nicht_erreichbar); return; }
+          if (D && D.jahr === jahr) D.sumup = d.sumup;
+          if (d.sumup.zustand !== 'laeuft') {
+            ende();
+            if (d.sumup.zustand === 'fertig') { if (S.offen) SU.nachladen = true; else laden(true); }
+            return;
+          }
+          // Kommt dreimal nichts dazu, lieber anhalten als endlos fragen
+          var marke = d.sumup.anzahl + '|' + d.sumup.bis;
+          SU.gleich = marke === SU.letzt ? SU.gleich + 1 : 0;
+          SU.letzt = marke;
+          if (SU.gleich >= 3) { ende(SU_TEXT.nicht_erreichbar); return; }
+          sumupZeile();
+          setTimeout(function () { if (meine === seq && SU.aktiv) schritt(); }, 250);
+        });
+      }).catch(function () {
+        if (meine === seq) ende('Keine Verbindung. Der Stand bleibt, bitte später noch mal.');
+      });
+    };
+    schritt();
+  }
+
+  /* Einmal am Tag von selbst weiter, wenn schon einmal abgeglichen wurde */
+  function sumupAuto() {
+    var s = D && D.sumup;
+    if (SU.auto || SU.aktiv || !s || !s.aktualisiert) return;
+    if (!(s.anzahl > 0 || s.zustand === 'fertig') || s.fehler === 'nicht_erlaubt') return;
+    if (berlinTag(s.aktualisiert) === berlinTag(Date.now())) return;
+    SU.auto = true;
+    sumupLos();
   }
 
   /* ------------------------------------------------------------------
@@ -771,6 +876,8 @@
     ['wrBildA', 'wrBildB'].forEach(function (id) { var c = $(id); c.width = 0; c.height = 0; c.classList.remove('vorne'); });
     var o = S.opener && S.opener.isConnected ? S.opener : $('wrAnsehen');
     if (o) { try { o.focus({ preventScroll: true }); } catch (e) { o.focus(); } }
+    // Abgleich während der Story fertig geworden: jetzt die neuen Folien holen
+    if (SU.nachladen) { SU.nachladen = false; laden(true); }
   }
 
   function fortschrittBauen() {
@@ -1141,6 +1248,7 @@
   function verbinden() {
     if (!$('wrCard')) return;
     $('wrAnsehen').addEventListener('click', function () { storyAuf($('wrAnsehen')); });
+    $('wrSumupBtn').addEventListener('click', sumupLos);
     $('wrEintragen').addEventListener('click', function () { formAuf(); });
     $('wrForm').addEventListener('submit', speichern);
     $('wrForm').addEventListener('input', function (e) {
@@ -1212,6 +1320,9 @@
     X.dateien = {};
     RES.bild = {};
     formGeaendert = false;
+    SU.aktiv = false; SU.auto = false; SU.hinweis = null; SU.nachladen = false;
+    busy($('wrSumupBtn'), false);
+    if ($('wrSumup')) $('wrSumup').hidden = true;
     karte(false);
     if ($('wrTitel')) $('wrTitel').textContent = 'Burger Wrapped';
     basisZeile('');

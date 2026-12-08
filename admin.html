@@ -893,6 +893,18 @@
   .wr-basis{font-size:.76rem;line-height:1.45;color:var(--faint);margin:.75rem 0 0}
   .wr-basis:empty{display:none}
   .wr-basis.wr-fehler{color:var(--amber)}
+  /* SumUp-Stand: Text links, Knopf rechts; auf schmalen Handys untereinander */
+  .wr-sumup{display:flex;flex-wrap:wrap;align-items:center;gap:.65rem 1rem;margin-top:.9rem;padding-top:.9rem;border-top:1px solid var(--border)}
+  .wr-sumup[hidden]{display:none}
+  .wr-sumup-text{flex:1 1 240px;min-width:0}
+  .wr-sumup-text p{margin:0;font-size:.84rem;line-height:1.45;color:var(--cream);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  .wr-sumup-text p.wr-fehler{color:var(--amber)}
+  .wr-sumup-text .wr-sumup-probe{margin-top:.2rem;font-size:.76rem;color:var(--dim)}
+  .wr-sumup-probe:empty{display:none}
+  .wr-sumup .btn-ghost{flex:0 0 auto;min-height:44px;padding:.6rem 1.05rem;color:var(--cream);border-color:var(--border-hi);font-size:.84rem;transition:transform .1s,border-color .15s}
+  .wr-sumup .btn-ghost:active{transform:scale(.97)}
+  @media (hover:hover) and (pointer:fine){ .wr-sumup .btn-ghost:not(:disabled):hover{border-color:var(--ember-hi)} }
+  @media (max-width:430px){ .wr-sumup .btn-ghost{flex:1 1 100%;min-height:48px} }
   .wr-form{margin-top:1rem;padding-top:1rem;border-top:1px solid var(--border)}
   .wr-form[hidden]{display:none}
   .wr-felder{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:.75rem;margin-bottom:.95rem}
@@ -988,7 +1000,7 @@
     .wr-story,.wr-gross{animation:none}
     .wr-rahmen,.wr-rahmen.gedrueckt{transition:none;transform:none}
     .wr-bild{transition:opacity .12s linear}
-    .wr-knoepfe .btn-ghost:active,.wr-formate button:active,.wr-vorschau:active,.wr-zu:active{transform:none}
+    .wr-knoepfe .btn-ghost:active,.wr-sumup .btn-ghost:active,.wr-formate button:active,.wr-vorschau:active,.wr-zu:active{transform:none}
     .wr-warte span{animation-duration:1.6s}
   }
   </style>
@@ -1667,6 +1679,13 @@
           <button type="button" class="btn-ghost" id="wrEintragen" aria-expanded="false" aria-controls="wrForm">Truck-Zahlen eintragen</button>
         </div>
         <p class="wr-basis" id="wrBasis" aria-live="polite"></p>
+        <div class="wr-sumup" id="wrSumup" hidden>
+          <div class="wr-sumup-text">
+            <p id="wrSumupStand" aria-live="polite"></p>
+            <p class="wr-sumup-probe" id="wrSumupProbe"></p>
+          </div>
+          <button type="button" class="btn-ghost" id="wrSumupBtn">Mit SumUp abgleichen</button>
+        </div>
         <form class="wr-form" id="wrForm" hidden novalidate>
           <div class="wr-felder">
           <div class="field"><label for="wrF_burger">Burger gesamt</label><input type="text" id="wrF_burger" inputmode="numeric" autocomplete="off" maxlength="12" aria-describedby="wrF_burger_fehler"><p class="wr-feldfehler" id="wrF_burger_fehler" aria-live="polite"></p></div>
