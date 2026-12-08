@@ -32,11 +32,13 @@
  *     fertig, offen }
  * Katalogname: der Name nach artikelName() beginnt mit einer Nummer (bis
  * drei Ziffern), einem Strich (Bindestrich, Halbgeviertstrich U+2013,
- * Geviertstrich U+2014) und dann einem Buchstaben, oder zuordnen ordnet ihn
+ * Geviertstrich U+2014) und dann einem Buchstaben oder einer Zahl mit
+ * Buchstabe direkt dahinter („21 - 4er Wings“), oder zuordnen ordnet ihn
  * der Speisekarte zu (MENU oder ALIAS, Nummer vorn weg, so auch
- * „09 \u2014 6er Nuggets“). Punkt und Doppelpunkt sind kein Trenner:
- * „12:30 Abholung Lisa“ oder „1. Runde Paul“ sind Freitext mit möglichen
- * Personendaten. Alles andere (Individueller Betrag,
+ * „01. Classic Burger“ oder „Pommes“). Punkt und Doppelpunkt sind kein
+ * Trenner: „12:30 Abholung Lisa“ oder „1. Runde Paul“ sind Freitext mit
+ * möglichen Personendaten, „12 - 30 Abholung“ (Zahl ohne Buchstaben) ebenso.
+ * Alles andere (Individueller Betrag,
  * frei getippte Texte, die Namen oder Notizen enthalten können) zählt nur
  * als Stück unter andere. Höchstens GRENZEN.artikelNamenMax (200) verschiedene Namen, darüber
  * hinaus andere. Keine IDs, keine Beträge, keine Beschreibungen. Ein
@@ -122,11 +124,12 @@
  * Umbenennungen in der Speisekarte: zuordnen vergleicht Namen, nicht
  * Nummern. Heißt ein Gericht in speisekarte.js anders als in der Kasse,
  * landet der alte Kassenname unter unbekannt, bis ALIAS ihn kennt. Namen,
- * die nur über die Speisekarte als Katalogname gelten (Strich und dann eine
- * Ziffer, etwa „09 \u2014 6er Nuggets“), hängen an der Speisekarte: passt so ein
- * Name nach einer Umbenennung nicht mehr, zählen neue Zahlungen ihn unter
- * andere, und normalProdukte lässt den gespeicherten Eintrag beim nächsten
- * Lesen ganz weg. Ein ALIAS-Eintrag für den alten Namen verhindert beides.
+ * die nur über die Speisekarte als Katalogname gelten (ohne Nummer wie
+ * „Pommes“ oder mit Punkt oder Doppelpunkt wie „01. Classic Burger“), hängen
+ * an der Speisekarte: passt so ein Name nach einer Umbenennung nicht mehr,
+ * zählen neue Zahlungen ihn unter andere, und normalProdukte lässt den
+ * gespeicherten Eintrag beim nächsten Lesen ganz weg. Ein ALIAS-Eintrag für
+ * den alten Namen verhindert beides.
  * ----------------------------------------------------------------------------
  */
 
@@ -136,9 +139,10 @@ const bw = require('./burger-wrapped');
 let SK = null;
 try { SK = require('../../../speisekarte.js'); } catch (e) { SK = null; }
 
-// Katalogname: Nummer, Strich (Bindestrich, U+2013, U+2014), dann ein Buchstabe. Punkt und
-// Doppelpunkt zählen nicht: „12:30 Abholung Lisa“ oder „1. Runde Paul“ sind Freitext.
-const KATALOG = /^\d{1,3}\s*[-\u2013\u2014]\s*\p{L}/u;
+// Katalogname: Nummer, Strich (Bindestrich, U+2013, U+2014), dann ein Buchstabe oder eine
+// Zahl mit Buchstabe direkt dahinter („21 - 4er Wings“). Punkt und Doppelpunkt zählen nicht:
+// „12:30 Abholung Lisa“ oder „1. Runde Paul“ sind Freitext, „12 - 30 Abholung“ ebenso.
+const KATALOG = /^\d{1,3}\s*[-\u2013\u2014]\s*(?:\p{L}|\d+\p{L})/u;
 const NUMMER = /^\d{1,3}\s*[-\u2013\u2014.:]\s*/;
 const UNBEKANNT_MAX = 10;   // so viele nicht zugeordnete Namen in der Antwort
 /* 4xx, die kein Aussetzer sind (400, 405, 410, 422 ...): vermutlich eine geänderte
@@ -196,8 +200,8 @@ function verzeichnis(sk) {
 }
 
 /** Name aus dem SumUp-Katalog? Sonst zählt er nur als Stück unter andere.
-    Nummer, Strich und Buchstabe (KATALOG) oder ein Name, den zuordnen der
-    Speisekarte zuordnet (idVon, auch „09 \u2014 6er Nuggets“ über ALIAS). */
+    Nummer, Strich und Buchstabe oder Zahl mit Buchstabe (KATALOG) oder ein
+    Name, den zuordnen der Speisekarte zuordnet (idVon, so auch „01. Classic Burger“). */
 function istKatalogname(name, sk) {
   const n = sj.artikelName(name);
   if (!n) return false;

@@ -843,11 +843,13 @@ function bestellung(datum, o) {
   const FREI = 'Ohne Zwiebeln für Max';
 
   /* ---- Katalogname und Zuordnung (rein) ---- */
-  await pruefe('Katalogname: Nummer, Strich (-, U+2013, U+2014), dann ein Buchstabe, oder ein Name, den zuordnen der Speisekarte zuordnet', () =>
-    [NAME.classic, NAME.crispy, NAME.kubis, NAME.pommes, '01\u2014Classic Burger', '205 - Artikel', '12 - Äpfel', NAME.kola, 'Pommes', 'Süßkartoffelpommes', 'Cheeseburger (Veggie/Vegan)',
-      NAME.nug6, NAME.nug9, '01. Classic Burger', '1: Pommes'].every((x) => sa.istKatalogname(x, SK)));
-  await pruefe('Katalogname: Punkt und Doppelpunkt sind kein Trenner, nach dem Strich muss ein Buchstabe folgen (Freitext mit Namen)', () => {
-    const nein = ['12:30 Abholung Lisa', '1. Runde Paul', '2: Lisa', '12 - 5 Euro', '3 - (Max)', '12. Classic Burger für Paul'];
+  await pruefe('Katalogname: Nummer, Strich (-, U+2013, U+2014), dann ein Buchstabe oder eine Zahl mit Buchstabe direkt dahinter, oder ein Name, den zuordnen der Speisekarte zuordnet', () => {
+    const ja = [NAME.classic, NAME.crispy, NAME.kubis, NAME.pommes, '01\u2014Classic Burger', '205 - Artikel', '12 - Äpfel', NAME.kola, 'Pommes', 'Süßkartoffelpommes', 'Cheeseburger (Veggie/Vegan)',
+      NAME.nug6, NAME.nug9, '01. Classic Burger', '1: Pommes', '21 - 4er Wings', '20 \u2014 20er Nuggets'];
+    return [ja.every((x) => sa.istKatalogname(x, SK)), ja.filter((x) => !sa.istKatalogname(x, SK)).join(' | ')];
+  });
+  await pruefe('Katalogname: Punkt und Doppelpunkt sind kein Trenner, nach dem Strich muss ein Buchstabe oder eine Zahl mit Buchstabe folgen (Freitext mit Namen)', () => {
+    const nein = ['12:30 Abholung Lisa', '1. Runde Paul', '2: Lisa', '12 - 5 Euro', '12 - 30 Abholung', '3 - (Max)', '12. Classic Burger für Paul'];
     return [nein.every((x) => !sa.istKatalogname(x, SK)), nein.filter((x) => sa.istKatalogname(x, SK)).join(' | ')];
   });
   await pruefe('Katalogname: Individueller Betrag, frei getippter Text, Nummer ohne Trenner, vier Ziffern, Trenner ohne Name nicht', () =>
@@ -974,6 +976,16 @@ function bestellung(datum, o) {
     const eK = await lauf(stK, sumupAttrappe([t], { produkte: () => [{ name: '12:30 Abholung Lisa', quantity: 1 }, { name: '1. Runde Paul', quantity: 2 }, { name: NAME.classic, quantity: 1 }] }));
     const pK = eK.zustand.produkte || {};
     return [js(pK.namen) === js({ [NAME.classic]: 1 }) && pK.andere === 3 && !/Lisa|Paul/.test(stK.roh(KEY)), JSON.stringify(pK.namen) + ' andere ' + pK.andere];
+  });
+  await pruefe('Zahl nach dem Strich: „21 - 4er Wings“ zählt und steht unter unbekannt, „20 \u2014 20er Nuggets“ zählt bei den Nuggets (ALIAS), „12 - 30 Abholung“ nur unter andere', async () => {
+    const t = zahlung('2026-03-04T10:00:00Z', 'POS');
+    const stZ = await ohneProbe(speicher());
+    const eZ = await lauf(stZ, sumupAttrappe([t], { produkte: () => [{ name: '21 - 4er Wings', quantity: 2 }, { name: '20 \u2014 20er Nuggets', quantity: 1 }, { name: '12 - 30 Abholung', quantity: 1 }] }));
+    const pZ = eZ.zustand.produkte || {};
+    const a = sj.fuerAntwort(eZ.zustand, { sk: SK }).artikel || {};
+    const zu = sa.zuordnen(pZ.namen || {}, SK);
+    return [js(pZ.namen) === js({ '21 - 4er Wings': 2, '20 \u2014 20er Nuggets': 1 }) && pZ.andere === 1 && (a.unbekannt || []).join() === '4er Wings' && zu.nuggets === 1,
+      JSON.stringify([pZ.namen, pZ.andere, a.unbekannt, zu.nuggets])];
   });
   await pruefe('Artikel: mitArtikeln, ohneArtikel, fehlend', () => REF.mitArtikeln === erwMit && REF.ohneArtikel === truckIds.length - erwMit && REF.fehlend === 0 && REF.haengt === null);
   await pruefe('Artikel: ECOM, Gutschein, Pass, Catering, REFUND und FAILED ohne Einzelabruf', () => !suRef.details.some((id) => ohneEinzel.includes(id)));
