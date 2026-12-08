@@ -1216,6 +1216,18 @@ function bestellung(datum, o) {
   }
   await pruefe('GRENZEN.speichernMs: 600 ms vor der Grenze bleiben fürs Speichern', () => sj.GRENZEN.speichernMs === 600);
 
+  // Kopplung haengtMax <-> Browser-Schleife (zweite Nachbesserung): Die Schleife in admin-wrapped.js
+  // hält nach höchstens drei Schritten ohne Fortschritt an; eine Zahlung, die immer scheitert, muss
+  // vorher als fehlend zählen (höchstens haengtMax - 1 Schritte ohne Fortschritt)
+  await pruefe('GRENZEN.haengtMax höchstens 3', () => [sj.GRENZEN.haengtMax <= 3, String(sj.GRENZEN.haengtMax)]);
+  await pruefe('Admin-Skript hält nach höchstens drei Schritten ohne Fortschritt an, nicht vor haengtMax', () => {
+    const quelle = require('fs').readFileSync(path.join(W, 'admin-wrapped.js'), 'utf8');
+    const halt = quelle.match(/if \(SU\.gleich >= (\d+)\) \{ ende\(/g) || [];
+    const n = halt.length === 1 ? Number(halt[0].match(/\d+/)[0]) : NaN;
+    const zaehlt = /SU\.gleich = still \? SU\.gleich \+ 1 : 0;/.test(quelle);
+    return [n <= 3 && sj.GRENZEN.haengtMax <= n && zaehlt, 'Halt bei ' + n + ', haengtMax ' + sj.GRENZEN.haengtMax + ', Zähler ' + zaehlt];
+  });
+
   // Zweite Nachbesserung: auch das Zählen hält 8,5 s samt Speichern ein, und ohne Restzeit
   // beginnt der Artikel-Durchgang nicht (er speichert dann nichts zusätzlich). Zählseiten
   // dauern 0,73 s, die sechste und letzte beginnt bei 5,15 s und antwortet knapp vor ihrer Frist.

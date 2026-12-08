@@ -101,7 +101,8 @@
  *   Fortschritt an („dreimal nichts dazu“) und wartet nach einem Schritt ohne
  *   Fortschritt 2 s. Ohne Fortschritt bleiben höchstens haengtMax - 1
  *   Schritte, haengtMax darf also nicht über 3 steigen, sonst hält die
- *   Schleife an, bevor die Zahlung als fehlend zählt.
+ *   Schleife an, bevor die Zahlung als fehlend zählt. werkzeug/wrapped-test.js
+ *   prüft beide Seiten (haengtMax und die Zahl im Admin-Skript).
  * ----------------------------------------------------------------------------
  */
 

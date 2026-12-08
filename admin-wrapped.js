@@ -319,7 +319,7 @@
           // scheitert, zählt dort in der dritten Etappe als fehlend; bis dahin gibt es höchstens
           // zwei Schritte ohne Fortschritt, hier hält erst der dritte an (auch der erste Schritt
           // zählt, verglichen mit dem geladenen Stand). Steigt haengtMax über 3, hält diese
-          // Schleife an, bevor die Zahlung übersprungen wird.
+          // Schleife an, bevor die Zahlung übersprungen wird; werkzeug/wrapped-test.js prüft das.
           // Nach einem Schritt ohne Fortschritt 2 s warten statt 250 ms: So zählt eine Zahlung
           // nicht schon nach 1 bis 2 s Aussetzer bei SumUp als fehlend.
           var marke = markeVon(su);
