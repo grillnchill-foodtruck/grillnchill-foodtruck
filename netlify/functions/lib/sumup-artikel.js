@@ -3,8 +3,8 @@
  * ----------------------------------------------------------------------------
  * Burger Wrapped, Teil E: die Artikel der Truck-Zahlungen aus SumUp zählen.
  * Zweiter Durchgang im Jahresabgleich von lib/sumup-jahr.js: weiter() ruft
- * etappe(), sobald das Zählen in einer Etappe fertig ist und nichts offen
- * hat. Dazu die Zuordnung der Kassennamen zur Speisekarte (zuordnen) und die
+ * etappe(), sobald das Zählen in einer Etappe fertig ist, nichts offen hat
+ * und die Frist der Etappe noch einen Abruf zulässt. Dazu die Zuordnung der Kassennamen zur Speisekarte (zuordnen) und die
  * Werte für Antwort und Folien. Getestet in werkzeug/wrapped-test.js mit
  * fetch-Attrappen.
  *
@@ -74,13 +74,15 @@
  *
  * ZEIT
  * ----
- * Jede Seite und jede Welle holt ihre Frist aus frist() von sumup-jahr.js:
- * Restzeit bis zur festen Grenze von 8,5 s ab Handlerstart abzüglich
- * GRENZEN.speichernMs (600 ms), höchstens abrufMs, inklusive Lesen des
- * Körpers. Liegt die Restzeit unter abrufMinMs, beginnt keine neue Seite und
- * keine neue Welle. Die 600 ms bleiben fürs Speichern danach und, wenn ein
- * anderer Abgleich dazwischen gespeichert hat, fürs Lesen seines Stands: Die
- * Etappe endet so auch mit Speichern spätestens bei 8,5 s.
+ * Jede Seite und jede Welle holt ihre Frist aus frist() von sumup-jahr.js,
+ * derselben wie beim Zählen: Restzeit bis zur festen Grenze von 8,5 s ab
+ * Handlerstart abzüglich GRENZEN.speichernMs (600 ms), höchstens abrufMs,
+ * inklusive Lesen des Körpers. Liegt die Restzeit unter abrufMinMs, beginnt
+ * keine neue Seite und keine neue Welle (und weiter() ruft etappe() gar nicht
+ * erst auf). Nach dem letzten Abruf folgt höchstens ein Speichern und, wenn
+ * ein anderer Abgleich dazwischen gespeichert hat, das Lesen seines Stands:
+ * Die 600 ms reichen dafür, die Etappe endet so auch mit Speichern
+ * spätestens bei 8,5 s.
  *
  * ZUORDNUNG ZUR SPEISEKARTE (zuordnen; beim Auswerten, nie beim Speichern)
  * ------------------------------------------------------------------------
@@ -242,10 +244,12 @@ function normalProdukte(roh, sk, grenzen) {
   return p;
 }
 
-/** 'nie' | 'laeuft' | 'fertig' | 'fehler' */
+/** 'nie' | 'laeuft' | 'fertig' | 'fehler'. Ohne produkte „laeuft“, sobald das
+    Zählen fertig ist: Der Artikel-Durchgang beginnt in der nächsten Etappe. */
 function zustandVon(z) {
   const p = z && z.produkte;
-  if (!p) return 'nie';
+  // Zählen fertig, Artikel noch nicht begonnen (in der Etappe blieb keine Zeit): laeuft
+  if (!p) return z && z.fertig && !z.offen && !z.fehler ? 'laeuft' : 'nie';
   if (z.fehler) return 'fehler';
   return p.fertig && !p.offen ? 'fertig' : 'laeuft';
 }
@@ -463,7 +467,7 @@ const truckVon = (z) => { const a = z && z.anzahl; return a ? (a.POS || 0) + (a.
     die Platzhalter. Keine Codes, keine IDs. z: normalisierter Zustand */
 function fuerAntwort(z, sk) {
   const p = z && z.produkte;
-  if (!p) return { zustand: 'nie', fertig: false, gilt: false, zahlungen: 0, truck: truckVon(z), burger: 0, pommes: 0, unbekannt: [] };
+  if (!p) return { zustand: zustandVon(z), fertig: false, gilt: false, zahlungen: 0, truck: truckVon(z), burger: 0, pommes: 0, unbekannt: [] };
   const zu = zuordnen(p.namen, sk);
   const burger = Object.keys(zu.burger).reduce((s, id) => s + zu.burger[id], 0);
   return {

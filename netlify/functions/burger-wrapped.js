@@ -7,7 +7,8 @@
  *   POST { jahr, eingaben: {...} }   -> Kubis Truck-Zahlen speichern, Antwort wie GET
  *   POST { jahr, sumup: 'weiter' }   -> eine Etappe SumUp-Abgleich (harte Grenze 8,5 s ab Handlerstart;
  *                                       nach 5,5 s beginnt keine neue Seite mehr;
- *                                       danach in derselben Etappe die Artikel)
+ *                                       danach in derselben Etappe die Artikel,
+ *                                       wenn noch ein Abruf passt)
  *                                       -> { ok, jahr, sumup }
  *
  *   -> { ok, jahr, stand,
@@ -191,7 +192,7 @@ async function sammle(jahr, jetzt) {
 exports.handler = async (event) => {
   const t0 = Date.now();
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
-  // 120 je 10 min: der Abgleich ruft Etappe um Etappe (je bis 9 s plus kurze
+  // 120 je 10 min: der Abgleich ruft Etappe um Etappe (je bis 8,5 s plus kurze
   // Pause), der Artikel-Durchgang braucht rund 70 davon am Stück; mit 60 hielte
   // die Bremse den Dauerlauf knapp an. Laden und Speichern kommen dazu.
   const halt = await schutz(event, { name: 'burger-wrapped', max: 120, maxKB: 8 });

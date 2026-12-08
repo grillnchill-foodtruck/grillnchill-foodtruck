@@ -37,9 +37,11 @@
  *
  * ETAPPEN UND DOPPELTES ZÄHLEN
  * ----------------------------
- * Eine Etappe beginnt nach GRENZEN.zeitMs keine neue Seite mehr (und
- * nach etappeMs, 8,5 s ab Handlerstart, keinen Abruf mehr) und speichert nach
- * jeder Seite. Innerhalb der Etappe folgt sie links rel=next; jede neue Etappe
+ * Eine Etappe beginnt nach GRENZEN.zeitMs keine neue Seite mehr und
+ * speichert nach jeder Seite. Jeder Abruf endet spätestens
+ * GRENZEN.speichernMs vor etappeMs (8,5 s ab Handlerstart): So endet die
+ * Etappe samt Speichern (und bei Konflikt Lesen) spätestens bei 8,5 s, beim
+ * Zählen wie im Artikel-Durchgang. Innerhalb der Etappe folgt sie links rel=next; jede neue Etappe
  * beginnt mit oldest_time = bis und überspringt Zahlungen mit
  * timestamp === bis, deren transaction_code in amRand steht. Gespeichert wird
  * mit etag (getWithMetadata + onlyIfMatch, beim ersten Mal onlyIfNew). Laufen
@@ -70,21 +72,22 @@
  * Ist das Zählen in einer Etappe fertig und hat nichts offen (fertig, nicht
  * offen, kein fehler), holt in derselben Etappe ein zweiter Durchgang für
  * jede gezählte Truck-Zahlung die Artikel einzeln ab und zählt sie unter
- * produkte. Ist das Zählen noch offen, kommt er in dieser Etappe nicht dran.
+ * produkte. Ist das Zählen noch offen, kommt er in dieser Etappe nicht dran,
+ * ebenso wenig, wenn die Frist der Etappe (siehe oben) keinen Abruf mehr
+ * zulässt: Dann speichert er nichts, die nächste Etappe beginnt mit ihm.
  * Er nutzt die Hilfen von hier (mitFrist, listeUrl, folgeUrl, lesen,
- * schreiben, artikelName, istGutscheinOderPass, normal) und die Frist der
- * Etappe, mit derselben festen Grenze von 8,5 s ab Handlerstart, abzüglich
- * GRENZEN.speichernMs: So endet die Etappe samt Speichern (und bei Konflikt
- * Lesen) spätestens bei 8,5 s.
+ * schreiben, artikelName, istGutscheinOderPass, normal) und dieselbe Frist.
+ * Bringt das Zählen neue Zahlungen, setzt es produkte.offen in seinem
+ * eigenen Speichern: Die Artikel gelten dann als „laeuft“, auch wenn in der
+ * Etappe keine Zeit mehr für sie bleibt.
  * 429 von SumUp beendet die Etappe mit pause: true (nur in der Rückgabe).
  *
  * GRENZEN (o.grenzen überschreibt einzelne Werte, nur für Tests)
  * -------
  * zeitMs, etappeMs, abrufMs, abrufMinMs: Zeitrahmen einer Etappe, siehe oben
- * speichernMs: so viel Zeit vor etappeMs hält der Artikel-Durchgang fürs
- *   Speichern frei (setJSON und bei Konflikt noch ein Lesen, Blobs je rund
- *   100 bis 250 ms). Das Zählen hält nichts frei: sein letzter Abruf endet
- *   spätestens bei 8,5 s, das Speichern danach bleibt unter 9 s.
+ * speichernMs: so viel Zeit vor etappeMs halten Zählen und Artikel-Durchgang
+ *   fürs Speichern frei (setJSON und bei Konflikt noch ein Lesen, Blobs je
+ *   rund 100 bis 250 ms): Kein Abruf endet später als 7,9 s.
  * seite, seitenMax, leerMax, leerZugabeMs: Seiten der Liste
  * probe, probeParallel, namenMax: Artikel-Probe beim ersten Abgleich
  * amRandMax: höchstens so viele Codes am Rand
@@ -111,7 +114,7 @@ const GRENZEN = {
   seite: 100,          // limit je Seite
   seitenMax: 60,       // Sicherung gegen endlose Links
   leerMax: 3,          // Seiten ohne Neues, die über das Zeitbudget hinaus noch geholt werden ...
-  leerZugabeMs: 500,   // ... aber nur in dieser Zugabe (zeitMs + leerZugabeMs + abrufMs <= 9 s)
+  leerZugabeMs: 500,   // ... aber nur in dieser Zugabe (und nie über die Frist der Etappe hinaus)
   probe: 20,           // Einzelabrufe beim ersten Abgleich
   probeParallel: 4,
   namenMax: 15,
@@ -119,7 +122,7 @@ const GRENZEN = {
   artikelParallel: 6,  // Artikel-Durchgang: Einzelabrufe je Welle
   artikelNamenMax: 200,
   haengtMax: 3,        // höchstens 3: gekoppelt an „dreimal nichts dazu“ in admin-wrapped.js
-  speichernMs: 600,    // Artikel-Durchgang: Abrufe enden so früh vor etappeMs, dass Speichern und Lesen passen
+  speichernMs: 600,    // jeder Abruf endet so früh vor etappeMs, dass Speichern und Lesen passen
 };
 const ARTEN = ['POS', 'CASH', 'ECOM'];
 const FEHLER = ['nicht_erlaubt', 'nicht_erreichbar', 'nicht_eingerichtet', 'reihenfolge'];
@@ -407,17 +410,16 @@ async function weiter(o) {
   const jetzt = o.jetzt != null ? o.jetzt : Date.now();
   const key = KEY(o.jahr);
   const zeitUebrig = () => uhr() - start < budget;
-  // Frist für den nächsten Abruf: Restzeit der Etappe (feste Obergrenze ab
-  // Handlerstart), höchstens abrufMs; 0, wenn es für einen sinnvollen Abruf
-  // nicht mehr reicht. Darin steckt auch das Lesen des Körpers.
+  // Frist für den nächsten Abruf: Restzeit bis speichernMs vor der festen
+  // Grenze der Etappe (ab Handlerstart), höchstens abrufMs; 0, wenn es für
+  // einen sinnvollen Abruf nicht mehr reicht. Darin steckt auch das Lesen des
+  // Körpers. Die speichernMs danach bleiben fürs Speichern und Lesen, beim
+  // Zählen wie im Artikel-Durchgang.
   const grenze = o.grenzeMs != null ? o.grenzeMs : GRENZEN.etappeMs;
-  const fristBis = (frei) => () => {
-    const rest = grenze - frei - (uhr() - start);
+  const frist = () => {
+    const rest = grenze - G.speichernMs - (uhr() - start);
     return rest < G.abrufMinMs ? 0 : Math.min(G.abrufMs, rest);
   };
-  const frist = fristBis(0);
-  // Artikel-Durchgang: speichernMs vor der Grenze frei fürs Speichern und Lesen
-  const fristArtikel = fristBis(G.speichernMs);
   const nOpt = { sk: o.sk, grenzen: G };
   // Brachte eine Seite nichts Neues (alles am Rand schon gezählt), darf die
   // Etappe kurz überziehen, damit sie nie auf derselben Seite stehen bleibt
@@ -486,6 +488,10 @@ async function weiter(o) {
       return fehler('reihenfolge');   // z ist der Stand vor dieser Seite
     }
     zuletztNeu = sz.neu;
+    // Neue Zahlungen: die Artikel haben sie noch nicht, also „laeuft“. Steht in
+    // diesem Speichern, damit danach kein zweites nötig ist (die Etappe kann
+    // enden, bevor der Artikel-Durchgang drankommt).
+    if (sz.neu && k.produkte && !k.produkte.offen) k.produkte.offen = true;
     if (kandidaten.length) await probeHolen(k, kandidaten, o, zeitUebrig, frist);
     const naechste = sz.ende ? null : folgeUrl(o.merchant, daten.links);   // Jahresende erreicht: fertig
     k.offen = !!naechste;
@@ -498,9 +504,11 @@ async function weiter(o) {
     z = k;
     url = naechste;
   }
-  // Zählen fertig und nichts offen: in derselben Etappe die Artikel
-  if (z.fertig && !z.offen && !z.fehler) {
-    return sa().etappe({ o, G, key, stand, z, fenster, ende, frist: fristArtikel, zeitstempel });
+  // Zählen fertig und nichts offen: in derselben Etappe die Artikel, aber nur,
+  // wenn noch ein Abruf passt; sonst nichts mehr speichern, die nächste
+  // Etappe beginnt mit ihnen (zustandVon in sumup-artikel.js sagt „laeuft“)
+  if (z.fertig && !z.offen && !z.fehler && frist() > 0) {
+    return sa().etappe({ o, G, key, stand, z, fenster, ende, frist, zeitstempel });
   }
   return { zustand: z };
 }

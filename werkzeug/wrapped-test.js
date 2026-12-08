@@ -628,15 +628,15 @@ function bestellung(datum, o) {
     opt.signal.addEventListener('abort', () => { clearTimeout(t); ab(new Error('abgebrochen')); });
   }) });
   const tKoerper = ECHT();
-  erg = await lauf(st, langsamerKoerper, { uhr: ECHT, grenzeMs: 1000 });
+  erg = await lauf(st, langsamerKoerper, { uhr: ECHT, grenzeMs: 1600 });
   const dauerKoerper = ECHT() - tKoerper;
-  ok('Zeitrahmen: langsamer Körper wird nach der Restzeit (1 s) abgebrochen, nicht nach 3 s', dauerKoerper < 1500 && erg.zustand.fehler === 'nicht_erreichbar', dauerKoerper + ' ms ' + erg.zustand.fehler);
+  ok('Zeitrahmen: langsamer Körper wird nach der Restzeit (Grenze 1,6 s minus 0,6 s fürs Speichern = 1 s) abgebrochen, nicht nach 3 s', dauerKoerper < 1500 && erg.zustand.fehler === 'nicht_erreichbar', dauerKoerper + ' ms ' + erg.zustand.fehler);
   su = sumupAttrappe(A);
-  erg = await lauf(speicher(), su, { uhr: () => 7800, start: 0, budgetMs: 99999, grenzeMs: 8500 });
-  ok('Zeitrahmen: unter 0,8 s Restzeit keine neue Seite', su.aufrufe.length === 0 && erg.zustand.anzahl.POS === 0, su.aufrufe.length + ' Abrufe');
+  erg = await lauf(speicher(), su, { uhr: () => 7200, start: 0, budgetMs: 99999, grenzeMs: 8500 });
+  ok('Zeitrahmen: unter 0,8 s Restzeit (bis 7,9 s) keine neue Seite', su.aufrufe.length === 0 && erg.zustand.anzahl.POS === 0, su.aufrufe.length + ' Abrufe');
   su = sumupAttrappe(A);
-  erg = await lauf(speicher(), su, { uhr: () => 7600, start: 0, budgetMs: 99999, grenzeMs: 8500 });
-  ok('Zeitrahmen: ab 0,8 s Restzeit wird noch abgerufen', su.aufrufe.length >= 1, su.aufrufe.length + ' Abrufe');
+  erg = await lauf(speicher(), su, { uhr: () => 7100, start: 0, budgetMs: 99999, grenzeMs: 8500 });
+  ok('Zeitrahmen: ab 0,8 s Restzeit (bis 7,9 s) wird noch abgerufen', su.aufrufe.length >= 1, su.aufrufe.length + ' Abrufe');
 
 
   // Schlimmster Fall einer Etappe: letzte Seite beginnt am Ende der Zugabe und
@@ -1155,13 +1155,14 @@ function bestellung(datum, o) {
   ergE = await lauf(await ohneProbe(speicher()), sumupAttrappe([zahlung('2026-10-20T10:00:00Z', 'POS')], { produkte: () => viele }));
   await pruefe('200-Namen-Grenze: 200 Namen, der Rest unter andere', () => [ergE.zustand.produkte && Object.keys(ergE.zustand.produkte.namen).length === 200 && ergE.zustand.produkte.andere === 5, ergE.zustand.produkte && Object.keys(ergE.zustand.produkte.namen).length]);
 
-  // Zeitbudget mit Uhr-Attrappe: kein Abruf beginnt nach 7,7 s (Restzeit unter 0,8 s bis 8,5 s)
+  // Zeitbudget mit Uhr-Attrappe: kein Abruf beginnt nach 7,1 s (Restzeit unter 0,8 s bis 7,9 s,
+  // also 0,6 s vor der Grenze von 8,5 s)
   uhrE = 0;
   const starts = [];
   suE = attR({ vorher: async () => { starts.push(uhrE); await null; uhrE += 300; } });
   ergE = await lauf(await ohneProbe(speicher()), suE, { uhr: () => uhrE, start: 0 });
-  await pruefe('Zeitbudget: kein Abruf beginnt mit weniger als 0,8 s Restzeit bis 8,5 s ab Handlerstart', () =>
-    [starts.length > 8 && starts.every((s) => s <= sj.GRENZEN.etappeMs - sj.GRENZEN.abrufMinMs) && sj.GRENZEN.etappeMs === 8500 && artZustand(ergE.zustand) === 'laeuft' && suE.details.length > 6, starts.join()]);
+  await pruefe('Zeitbudget: kein Abruf beginnt mit weniger als 0,8 s Restzeit bis 7,9 s ab Handlerstart (8,5 s minus 0,6 s)', () =>
+    [starts.length > 8 && starts.every((s) => s <= sj.GRENZEN.etappeMs - sj.GRENZEN.speichernMs - sj.GRENZEN.abrufMinMs) && sj.GRENZEN.etappeMs === 8500 && artZustand(ergE.zustand) === 'laeuft' && suE.details.length > 6, starts.join()]);
 
   // 8,5 s inklusive Speichern (Nachbesserung): Liste 0,1 s, Einzelabrufe antworten knapp vor ihrer
   // Frist, jeder Zugriff auf den Speicher dauert 0,25 s. Mit Konflikt: ein anderer Abgleich
@@ -1201,6 +1202,75 @@ function bestellung(datum, o) {
         'Einzelabrufe ' + suS.details.length + ', Zugriffe ' + stS.ops.map((x) => x[0] + '@' + x[1]).join(' ')]);
   }
   await pruefe('GRENZEN.speichernMs: 600 ms vor der Grenze bleiben fürs Speichern', () => sj.GRENZEN.speichernMs === 600);
+
+  // Zweite Nachbesserung: auch das Zählen hält 8,5 s samt Speichern ein, und ohne Restzeit
+  // beginnt der Artikel-Durchgang nicht (er speichert dann nichts zusätzlich). Zählseiten
+  // dauern 0,73 s, die sechste und letzte beginnt bei 5,15 s und antwortet knapp vor ihrer Frist.
+  const zaehlLangsam = (Z, letzte) => {
+    let n = 0;
+    return async (url) => {
+      const t = Z.letzter();   // Frist dieses Abrufs
+      await null;
+      if (!url.includes('/history')) { Z.jetzt = Math.max(Z.jetzt, t.bei - 10); return; }
+      n++;
+      if (n === letzte) Z.jetzt = Math.max(Z.jetzt, t.bei - 10); else Z.jetzt += 730;
+    };
+  };
+  for (const [name, stoerAb] of [['ohne Konflikt', null], ['mit Konflikt und Lesen', 7000]]) {
+    const Zz = falscheUhr();
+    const stZ = zeitSpeicher(Zz, await ohneProbe(speicher()), stoerAb);
+    const suZ = attR({ vorher: zaehlLangsam(Zz, 6) });
+    const eZ = await Zz.mit(() => lauf(stZ, suZ, { uhr: Zz.uhr, start: 0 }));
+    const sets = stZ.ops.filter((x) => x[0] === 'setJSON').length;
+    const letzt = Math.max(...stZ.ops.map((x) => x[1]));
+    const info = 'Listenabrufe ' + listenAbrufe(suZ.aufrufe) + ', Zugriffe ' + stZ.ops.map((x) => x[0] + '@' + x[1]).join(' ');
+    if (stoerAb == null) {
+      await pruefe('Zählen: letzte Zählseite langsam, letzter Speicherzugriff spätestens bei 8.500 ms, danach kein Artikel-Durchgang und kein zusätzliches Speichern', () =>
+        [letzt <= 8500 && listenAbrufe(suZ.aufrufe) === 6 && suZ.details.length === 0 && sets === 6 && eZ.zustand.fertig === true && eZ.zustand.produkte === null, info]);
+      await pruefe('Zählen fertig, Artikel noch nicht begonnen: Artikel „laeuft“ (abgeleitet, nichts gespeichert), damit der Browser weiterfragt', () =>
+        [sa.zustandVon(eZ.zustand) === 'laeuft' && sj.fuerAntwort(eZ.zustand, { sk: SK }).artikel.zustand === 'laeuft' && JSON.parse(stZ.roh(KEY)).produkte == null,
+          sa.zustandVon(eZ.zustand) + ' ' + JSON.stringify(JSON.parse(stZ.roh(KEY)).produkte)]);
+      const eW = (await bisArtikel(stZ, attR())).r;
+      await pruefe('Zählen fertig ohne Restzeit: die nächste Etappe holt die Artikel, gleiche Zählung', () =>
+        [artZustand(eW.zustand) === 'fertig' && js(eW.zustand.produkte.namen) === js(REF.namen) && eW.zustand.produkte.zahlungen === REF.zahlungen, artZustand(eW.zustand)]);
+    } else {
+      await pruefe('Zählen: letzte Zählseite langsam, mit Konflikt und Lesen, letzter Speicherzugriff spätestens bei 8.500 ms', () =>
+        [letzt <= 8500 && eZ.konflikt === true && stZ.ops[stZ.ops.length - 1][0] === 'lesen', info]);
+    }
+  }
+  await pruefe('Zählen ohne Rest: kein Zählabruf endet später als 0,6 s vor der Grenze (Uhr-Attrappe, Grenze 3 s)', async () => {
+    const Zg = falscheUhr();
+    const suG = attR({ vorher: zaehlLangsam(Zg, 1) });
+    const stG = await ohneProbe(speicher());
+    await Zg.mit(() => lauf(stG, suG, { uhr: Zg.uhr, start: 0, grenzeMs: 3000 }));
+    return [Zg.jetzt === 2390 && listenAbrufe(suG.aufrufe) === 1, Zg.jetzt + ' ms'];
+  });
+
+  // Neue Zahlungen beim Zählen, aber keine Zeit mehr für die Artikel: Das Zählen setzt
+  // produkte.offen in seinem eigenen Speichern, kein zweites Speichern
+  {
+    const neuO = zahlung('2026-12-08T10:00:00Z', 'POS');
+    PR.set(neuO.id, [{ name: NAME.kubis, quantity: 2 }]);
+    R.push(neuO);
+    const Zo = falscheUhr();
+    const innen = speicher();
+    await innen.setJSON(KEY, refRoh);
+    const stO = zeitSpeicher(Zo, innen, null);
+    const suO = attR({ vorher: zaehlLangsam(Zo, 1) });
+    const eO = await Zo.mit(() => lauf(stO, suO, { uhr: Zo.uhr, start: 0, grenzeMs: 3000, jetzt: JETZT + 86400000 }));
+    const pO = eO.zustand.produkte || {};
+    const sets = stO.ops.filter((x) => x[0] === 'setJSON').length;
+    const letzt = Math.max(...stO.ops.map((x) => x[1]));
+    await pruefe('Neue Zahlung, keine Zeit für Artikel: ein Speichern, produkte.offen gesetzt, Artikel „laeuft“, Grenze gehalten', () =>
+      [sets === 1 && letzt <= 3000 && pO.offen === true && pO.zahlungen === REF.zahlungen && suO.details.length === 0 && sa.zustandVon(eO.zustand) === 'laeuft'
+        && eO.zustand.anzahl.POS === refRoh.anzahl.POS + 1 && JSON.parse(innen.roh(KEY)).produkte.offen === true,
+        'Zugriffe ' + stO.ops.map((x) => x[0] + '@' + x[1]).join(' ') + ' ' + JSON.stringify({ offen: pO.offen, z: sa.zustandVon(eO.zustand) })]);
+    const eN = (await bisArtikel(stO, attR(), { jetzt: JETZT + 86400000 })).r;
+    await pruefe('Neue Zahlung: die nächste Etappe holt sie nach, Artikel wieder „fertig“', () =>
+      [artZustand(eN.zustand) === 'fertig' && eN.zustand.produkte.namen[NAME.kubis] === REF.namen[NAME.kubis] + 2 && eN.zustand.produkte.zahlungen === REF.zahlungen + 1,
+        artZustand(eN.zustand) + ' ' + JSON.stringify(eN.zustand.produkte && eN.zustand.produkte.namen[NAME.kubis])]);
+    R.pop();
+  }
 
   // artikelName stabil: ein langer Name übersteht Speichern und Lesen
   await pruefe('artikelName: Name mit Leerzeichen an der 40-Zeichen-Grenze übersteht Speichern und Lesen (normalProdukte verwirft ihn nicht)', async () => {
