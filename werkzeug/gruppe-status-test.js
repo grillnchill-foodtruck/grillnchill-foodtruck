@@ -166,10 +166,11 @@ const gespeichert = (id) => JSON.parse(daten.get('groups|g:' + id));
       saveCart() { ctx.localStorage.setItem(ctx.CART_STORE_KEY_WERT, JSON.stringify(ctx.cart)); },
       renderCart() {}, renderMenu() {}, updateCartUI() {}, openCart() { ctx.aufrufe.push('openCart'); },
       flashCartNotice() {},
+      wkStandMerken() {},   // Stand für den Abgleich mit anderen Tabs (Aufgabe 4), hier ohne Belang
     };
     vm.createContext(ctx);
     const teile = [konstante('CART_STORE_KEY'), konstante('LAST_ORDER_KEY'), konstante('WK_MAX_MENGE'),
-      quelle('wkEintragOk'), quelle('cartKey'), quelle('menuCartKey'), quelle('loadCart'), quelle('getLastOrder'),
+      quelle('wkEintragOk'), quelle('cartKey'), quelle('menuCartKey'), quelle('korbAusSpeicher'), quelle('loadCart'), quelle('getLastOrder'),
       quelle('restoreCartSnapshot'), quelle('repeatLastOrder'), quelle('fillCartFromItems'),
       'CART_STORE_KEY_WERT = CART_STORE_KEY; this.setCart = (c) => { cart = c; }; this.getCart = () => cart;'];
     vm.runInContext(teile.join('\n'), ctx);

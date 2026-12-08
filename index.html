@@ -8201,6 +8201,7 @@ const CUSTOMER_STORE_KEY = 'gnc_customer_v1';
 const PENDING_STORE_KEY = 'gnc_pending_v1';
 function saveCart() {
   try { localStorage.setItem(CART_STORE_KEY, JSON.stringify(cart)); } catch (e) {}
+  wkStandMerken();
 }
 /* Warenkorb-Einträge aus dem Speicher (loadCart), dem Konto („Nochmal
    bestellen“), der letzten Bestellung und aus Dauerbestellungen prüfen, bevor
@@ -8216,18 +8217,94 @@ function wkEintragOk(key, entry) {
     && Number.isInteger(entry.qty) && entry.qty >= 1 && entry.qty <= WK_MAX_MENGE
     && MENU.some(m => m.id === entry.menuId);
 }
-function loadCart() {
+// Warenkorb aus dem Speicher, geprüft. null: kein (lesbarer) Eintrag
+function korbAusSpeicher() {
   try {
-    const s = localStorage.getItem(CART_STORE_KEY);
-    if (s) {
-      const c = JSON.parse(s);
-      if (c && typeof c === 'object' && !Array.isArray(c)) {
-        const sauber = {};
-        Object.keys(c).forEach(key => { if (wkEintragOk(key, c[key])) sauber[key] = c[key]; });
-        cart = sauber;
-      }
-    }
-  } catch (e) {}
+    var s = localStorage.getItem(CART_STORE_KEY);
+    if (!s) return null;
+    var c = JSON.parse(s);
+    if (!c || typeof c !== 'object' || Array.isArray(c)) return null;
+    var sauber = {};
+    Object.keys(c).forEach(function (key) { if (wkEintragOk(key, c[key])) sauber[key] = c[key]; });
+    return sauber;
+  } catch (e) { return null; }
+}
+function loadCart() {
+  var c = korbAusSpeicher();
+  if (c) cart = c;
+  wkStandMerken();
+}
+
+/* ---- Warenkorb nach Zurück und im zweiten Tab (Befunde D2, E8) ----
+   Der Warenkorb liegt in localStorage und gilt für alle Tabs. Eine Seite aus
+   dem bfcache (Zurück-Taste) oder ein zweiter Tab hat aber ihren eigenen
+   Stand im Speicher und zeigte Artikel, die längst bestellt sind. Ein zweites
+   „Bestellen“ dort wäre eine Doppelbestellung.
+   WK_STAND: wann diese Seite den Warenkorb zuletzt gelesen oder geschrieben
+   hat und welche laufende Bestellung (gnc_active_order_v1) sie dabei kannte.
+   warenkorbAbgleichen() holt den Stand aus dem Speicher. Ist er leer und gibt
+   es eine jüngere Bestellung, kommt deren Erfolgsseite, sonst der gespeicherte
+   Warenkorb. Läuft hier gerade eine Bestellung oder Zahlung, bleibt alles. */
+var WK_STAND = null;   // { at, ref }
+function wkStandMerken() {
+  var a = null;
+  try { a = getActiveOrder(); } catch (e) {}
+  WK_STAND = { at: Date.now(), ref: a ? a.ref : null };
+}
+// Bestellung von anderswo (anderer Tab, neue Seite nach SumUp), jünger als der Stand dieser Seite
+function wkNeuereBestellung() {
+  var a = null;
+  try { a = getActiveOrder(); } catch (e) {}
+  if (!a || !WK_STAND) return null;
+  return (a.ref !== WK_STAND.ref && a.at > WK_STAND.at) ? a : null;
+}
+// Daten für die Erfolgsseite aus gnc_active_order_v1 (Zahlart und Summe kennt sie nicht)
+function wkBestellungAus(a) {
+  return {
+    reference: a.ref, mode: a.mode === 'delivery' ? 'delivery' : 'pickup',
+    abholnr: Number.isInteger(a.nr) ? a.nr : null,
+    statusUrl: '/s/' + encodeURIComponent(a.ref) + '?k=' + encodeURIComponent(a.k),
+    ohneDetails: true,   // Abholzeit und Vorbestellung unbekannt: die Statusseite zeigt sie
+  };
+}
+// Gleicher Inhalt, Reihenfolge egal
+function wkGleich(a, b) {
+  var ka = Object.keys(a || {}), kb = Object.keys(b || {});
+  if (ka.length !== kb.length) return false;
+  return ka.every(function (k) {
+    return Object.prototype.hasOwnProperty.call(b, k) && JSON.stringify(a[k]) === JSON.stringify(b[k]);
+  });
+}
+function wkNeuZeichnen() {
+  try { renderMenu(); } catch (e) {}
+  try { renderCart(); } catch (e) {}
+  try { updateCartUI(); } catch (e) {}
+}
+/* o.bestellt: Der Online-Vorgang (gnc_pending_v1) ist anderswo abgeschlossen.
+   Liefert true, wenn sich etwas geändert hat. */
+function warenkorbAbgleichen(o) {
+  o = o || {};
+  // Eigene Bestellung, Zahlung oder offenes Bezahl-Widget: nicht dazwischenfunken
+  if (checkoutBusy || KASSE_W || zahlungLaeuftJetzt()) return false;
+  var gespeichert = korbAusSpeicher() || {};
+  var neu = wkNeuereBestellung();
+  if (neu && Object.keys(cart).length && (o.bestellt || !Object.keys(gespeichert).length)) {
+    // Inzwischen bestellt: Erfolgsseite statt Kasse mit den alten Artikeln
+    cart = {};
+    try { localStorage.setItem(CART_STORE_KEY, '{}'); } catch (e) {}
+    lastCompletedOrder = wkBestellungAus(neu);
+    checkoutStep = 'success';
+    wkStandMerken();
+    wkNeuZeichnen();
+    return true;
+  }
+  if (wkGleich(cart, gespeichert)) { wkStandMerken(); return false; }
+  cart = gespeichert;
+  // Abhol- oder Lieferwahl und Kasse für den neuen Inhalt neu bestätigen
+  if (checkoutStep === 'options' || checkoutStep === 'details') checkoutStep = 'cart';
+  wkStandMerken();
+  wkNeuZeichnen();
+  return true;
 }
 function saveCustomerData() {
   try {
@@ -12398,7 +12475,7 @@ function renderCart() {
     const card = `
       <div class="success-card">
         ${o.reference ? `<div class="success-row"><span class="label">${t('co.s_order_no')}</span><span class="value">#${escHtml(o.reference)}</span></div>` : ''}
-        <div class="success-row"><span class="label">${t('co.s_payment')}</span><span class="value">${o.payment === 'firma' ? escHtml(t('co.s_pay_firma').replace('{firma}', o.firmaName || '')) : (paidOnline ? t('co.s_pay_online') : t('co.s_pay_onsite'))}</span></div>
+        ${o.payment ? `<div class="success-row"><span class="label">${t('co.s_payment')}</span><span class="value">${o.payment === 'firma' ? escHtml(t('co.s_pay_firma').replace('{firma}', o.firmaName || '')) : (paidOnline ? t('co.s_pay_online') : t('co.s_pay_onsite'))}</span></div>` : ''}
         ${o.loyaltyDiscount > 0 ? `<div class="success-row"><span class="label">${loyaltyLineLabel(o.loyaltyType)}</span><span class="value">− ${formatPrice(o.loyaltyDiscount)}</span></div>` : ''}
         ${o.tip > 0 ? `<div class="success-row"><span class="label">${t('co.s_tip')}</span><span class="value">${formatPrice(o.tip)}</span></div>` : ''}
         ${o.total != null ? `<div class="success-row"><span class="label">${t('co.s_total')}</span><span class="value">${formatPrice(o.total)}</span></div>` : ''}
@@ -12406,9 +12483,10 @@ function renderCart() {
       </div>`;
 
     // Adressblock: Abholung → Truck-Adresse · Lieferung → Kundenadresse
-    let addr;
-    if (isDelivery) {
-      const a = o.deliveryAddress || {};
+    // Ohne bekannte Adresse (Erfolgsseite aus einem anderen Tab, D2) kein leerer Block
+    let addr = '';
+    if (isDelivery && o.deliveryAddress) {
+      const a = o.deliveryAddress;
       addr = `
         <div class="success-addr">
           <span class="addr-label">${t('co.s_delivery_label')}</span>
@@ -12419,7 +12497,7 @@ function renderCart() {
             ${o.phone ? `<br>${escHtml(o.phone)}` : ''}
           </div>
         </div>`;
-    } else {
+    } else if (!isDelivery) {
       addr = `
         <div class="success-addr">
           <span class="addr-label">${t('co.s_pickup_label')}</span>
@@ -12438,11 +12516,11 @@ function renderCart() {
         </div>
         <h3 class="success-title">${t('co.success_thanks')}</h3>
         <p class="success-lead">${t('co.success_body')}</p>
-        <p class="success-when">
+        ${o.ohneDetails ? '' : `<p class="success-when">
           ${o.isPreorder && o.scheduledFor
             ? t('co.preorder_slot') + ': ' + escHtml(o.scheduledFor)
             : (isDelivery ? t('co.success_delivery') : t('co.success_pickup'))}
-        </p>
+        </p>`}
         ${Number.isInteger(o.abholnr) ? `<div class="success-nr">
           <span class="success-nr-label">${isDelivery ? t('co.day_no') : t('co.pickup_no')}</span>
           <span class="success-nr-wert">${escHtml(t('co.pickup_nr').replace('{n}', o.abholnr))}</span>
@@ -13718,6 +13796,7 @@ async function submitOrder(e) {
             reference: data.reference, checkoutId: data.id, order: dataWithRef,
             cartSnapshot: { ...cart }, zahlweg: 'applepay', seit: Date.now(),
           }));
+          kasseTabMerken(data.reference);
         } catch (e) {}
         clearTimeout(checkoutHintT);
         applePayZahlen(data, Number(data.betrag) > 0 ? Number(data.betrag) : amountToCharge);
@@ -13731,6 +13810,7 @@ async function submitOrder(e) {
             reference: data.reference, checkoutId: data.id, order: dataWithRef,
             cartSnapshot: { ...cart }, zahlweg: 'googlepay', seit: Date.now(),
           }));
+          kasseTabMerken(data.reference);
         } catch (e) {}
         clearTimeout(checkoutHintT);
         googlePayZahlen(data, Number(data.betrag) > 0 ? Number(data.betrag) : amountToCharge);
@@ -13744,6 +13824,7 @@ async function submitOrder(e) {
             reference: data.reference, checkoutId: data.id, order: dataWithRef,
             cartSnapshot: { ...cart }, zahlweg: 'widget', seit: Date.now(),
           }));
+          kasseTabMerken(data.reference);
         } catch (e) {}
         clearTimeout(checkoutHintT);
         kasseWidgetZeigen(data, kasseAnfrage, dataWithRef, amountToCharge);
@@ -13767,6 +13848,7 @@ async function submitOrder(e) {
           cartSnapshot: { ...cart },
           seit: Date.now(),   // ab wann der Vorgang offen ist (24-Stunden-Grenze der Sperre)
         }));
+        kasseTabMerken(data.reference);   // dieser Tab hat die Kasse angelegt (E8)
       } catch(e) {}
 
       // Weiterleitung steht unmittelbar bevor: nicht entsperren, die Seite navigiert weg
@@ -18709,6 +18791,7 @@ async function kasseWidgetRueckfall() {
         reference: d.reference, checkoutId: d.id || null,
         order: Object.assign({}, w.auftrag, { reference: d.reference }), cartSnapshot: w.korb, seit: Date.now(),
       }));
+      kasseTabMerken(d.reference);
     } catch (e) {}
     try { if (w.karte && typeof w.karte.unmount === 'function') w.karte.unmount(); } catch (e) {}
     window.location.href = d.hosted_checkout_url;
@@ -19053,6 +19136,27 @@ var zahlungPrueftSichtbar = 0;    // sichtbare Prüfungen (Warte-Ebene), für di
 var ZAHLUNG_TAKT_MS = 15000, ZAHLUNG_TAKT_DAUER_MS = 180000, ZAHLUNG_URTEIL_MS = 12000;
 var ZAHLUNG_ALT = null;           // { ref, seit }: über 24 h alt und ungeklärt, Hinweis statt Sperre
 var ZAHLUNG_SPERRE_MAX_MS = 24 * 60 * 60 * 1000;   // so lange sperrt ein ungeklärter Vorgang höchstens
+/* Zweiter Tab (Befund E8): Tab A ist mit seiner Kasse gerade bei SumUp oder im
+   Widget, Tab B lädt neu. Die Selbstheilung in B fand den Vorgang PENDING,
+   hielt ihn für einen Rückzieher und stornierte die Kasse, die in A gerade
+   bezahlt wurde. Jetzt merkt sich der Tab, der eine Kasse anlegt, deren
+   Referenz in sessionStorage (gilt nur für diesen Tab, übersteht aber die
+   Weiterleitung zu SumUp). Ein Vorgang ohne Merker und ohne Rücksprung, der
+   jünger als 15 Minuten ist, gehört einem anderen Tab: nicht stornieren,
+   nichts aufreißen. Älter als 15 Minuten: wie bisher. */
+var ZAHLUNG_FREMD_MS = 15 * 60 * 1000;
+var KASSE_TAB_KEY = 'gnc_kasse_tab_v1';
+function kasseTabMerken(ref) {
+  try { sessionStorage.setItem(KASSE_TAB_KEY, String(ref || '')); } catch (e) {}
+}
+// Im Zweifel (kein sessionStorage) fremd: lieber nicht stornieren
+function vorgangFremdUndJung(p) {
+  if (!p || !p.reference || typeof p.seit !== 'number') return false;
+  if (Math.abs(Date.now() - p.seit) >= ZAHLUNG_FREMD_MS) return false;
+  var eigen = null;
+  try { eigen = sessionStorage.getItem(KASSE_TAB_KEY); } catch (e) { eigen = null; }
+  return eigen !== p.reference;
+}
 
 function zahlungGesperrt() { return !!ZAHLUNG_PRUEFUNG; }
 
@@ -19340,6 +19444,11 @@ async function zahlungRueckkehrPruefen(o) {
     return;
   }
 
+  /* Kasse eines anderen Tabs, jünger als 15 Minuten (E8): prüfen ja, aber
+     nicht stornieren und nichts aufreißen. Vor pendingZeitstempel, damit ein
+     alter Eintrag ohne seit nicht plötzlich als jung gilt. */
+  const fremd = offen && !vonUrl && !o.nachBezahlt && !pending.zurueck && vorgangFremdUndJung(pending);
+
   /* Sperre ZUERST, vor jedem await: Solange geprüft wird, bestellt niemand
      (auch nicht bar). Auch bei der Selbstheilung ohne ?payment=. */
   if (offen) zahlungPruefungSperren(pending);
@@ -19376,7 +19485,7 @@ async function zahlungRueckkehrPruefen(o) {
      neu geladen: still prüfen, den Warenkorb nicht jedes Mal aufreißen. */
   const stillZurueck = !vonUrl && !o.nachBezahlt && !o.knopf && !!(pending && pending.zurueck);
   const stillAlt = alt && !vonUrl && !o.nachBezahlt && !o.knopf;
-  const zeigen = !o.leise && !stillZurueck && !stillAlt;
+  const zeigen = !o.leise && !stillZurueck && !stillAlt && !(fremd && !o.knopf);
   if (zeigen) {
     o.sichtbar = true; zahlungPrueftSichtbar++;
     if (o.nachBezahlt) gncWaitOverlay(t('co.pay_paid_before'), '');
@@ -19417,6 +19526,13 @@ async function zahlungRueckkehrPruefen(o) {
       gncWaitHide();
       if (o.knopf) renderCart(); else openCart({ fokus: 'zahlPruef' });
     }
+    return;
+  }
+
+  if (verdict === 'backedout' && fremd) {
+    // Kasse eines anderen Tabs, dort wird vielleicht gerade bezahlt: liegen lassen
+    zahlungPruefungBeenden();
+    if (zeigen) gncWaitHide();
     return;
   }
 
@@ -19475,6 +19591,7 @@ async function zahlungRueckkehrPruefen(o) {
   raeumeAuf();
   zahlungPruefungBeenden();
   if (stillZurueck || stillAlt) return;   // längst zurückgezogener oder alter Versuch ist nur abgelaufen
+  if (fremd && !o.knopf) return;          // Versuch eines anderen Tabs: dort kommt der Hinweis
   if (o.leise || o.knopf) {
     // Aus dem Prüfzustand: Kasse steht schon, nur der Hinweis
     if (zeigen) gncWaitHide();
@@ -19707,11 +19824,35 @@ passRueckkehr();   // Paket bezahlen: Burger-Pass-Kauf, Links aus den Erinnerung
    Kunde nach einem Rückzieher nie wieder zur Zahlung. */
 window.addEventListener('pageshow', (e) => {
   try { resetCheckoutSubmitLabel(); } catch (err) {}
+  /* Seite aus dem bfcache (Befund D2): Sie zeigt noch den Warenkorb von
+     vorher, auch wenn inzwischen bestellt wurde (z. B. nach der Rückkehr von
+     SumUp in einer neuen Seite). Erst den Warenkorb aus dem Speicher holen,
+     dann die Zahlung prüfen. Nach dem Entsperren oben, sonst sähe der
+     Abgleich die alte Sperre „Bestellung läuft“. */
+  if (e.persisted) { try { warenkorbAbgleichen(); } catch (err) {} }
   if (e.persisted) { try { handlePaymentReturn(); } catch (err) {} }
   // Zurück von der Statusseite: Die App blendet ihre Glas-Leiste bei jedem
   // Seitenwechsel aus. Kommt die Seite aus dem Zwischenspeicher, läuft kein
   // Skript neu, also hier die Leiste wieder anmelden.
   if (e.persisted && typeof window.gncNativeResync === 'function') { try { window.gncNativeResync(); } catch (err) {} }
+});
+/* Anderer Tab hat Warenkorb oder Online-Vorgang geändert (Befund E8). Das
+   Ereignis kommt nur in den ANDEREN Tabs an, nie im schreibenden.
+   - gnc_cart_v1: Warenkorb neu laden; inzwischen bestellt: Erfolgsseite.
+   - gnc_pending_v1: nur zahlungPruefungAnstossen(). Nie handlePaymentReturn()
+     ohne leise: Das könnte die Kasse des anderen Tabs stornieren, während
+     dort gerade bezahlt wird. Ist der Vorgang weg und gibt es eine jüngere
+     Bestellung, war er erfolgreich: Erfolgsseite und Warenkorb leer wie bei D2. */
+window.addEventListener('storage', function (e) {
+  try {
+    if (e.storageArea && e.storageArea !== localStorage) return;
+    if (e.key === CART_STORE_KEY || e.key === null) warenkorbAbgleichen();
+    else if (e.key === PENDING_STORE_KEY) {
+      zahlungPruefungAnstossen();
+      if (!e.newValue && wkNeuereBestellung()) warenkorbAbgleichen({ bestellt: true });
+      zahlungPruefBoxSync();
+    }
+  } catch (err) { console.error('Abgleich mit anderem Tab:', err); }
 });
 
 /* ====================================================================

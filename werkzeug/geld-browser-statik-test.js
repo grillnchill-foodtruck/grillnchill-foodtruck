@@ -388,7 +388,9 @@ function miniDom() {
     'zahlungPruefungUngeklaert', 'zahlungTaktStarten', 'zahlungPruefungTakt', 'zahlungPruefungBeenden', 'zahlungJetztPruefen',
     'vorgangStornieren', 'pendingAendern', 'istZeitlimit',
     // Nachbesserung: Zeitstempel, 24-Stunden-Grenze, Hinweis statt Sperre
-    'var ZAHLUNG_ALT', 'var ZAHLUNG_SPERRE_MAX_MS', 'pendingZeitstempel', 'pendingZuAlt', 'zahlungAltSetzen', 'zahlungUnklarZeigen'];
+    'var ZAHLUNG_ALT', 'var ZAHLUNG_SPERRE_MAX_MS', 'pendingZeitstempel', 'pendingZuAlt', 'zahlungAltSetzen', 'zahlungUnklarZeigen',
+    // Aufgabe 4 (E8): Kasse eines anderen Tabs erkennen
+    'var ZAHLUNG_FREMD_MS', 'var KASSE_TAB_KEY', 'vorgangFremdUndJung', 'kasseTabMerken'];
   function rueckkehrWelt(o) {
     const { code, fehlt } = teile(HTML, D_TEILE);
     if (fehlt.length) return { fehlt };
