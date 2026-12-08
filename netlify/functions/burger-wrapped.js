@@ -5,12 +5,15 @@
  *
  *   GET  ?jahr=2026                  -> Daten und Folien
  *   POST { jahr, eingaben: {...} }   -> Kubis Truck-Zahlen speichern, Antwort wie GET
+ *   POST { jahr, sumup: 'weiter' }   -> eine Etappe SumUp-Abgleich (höchstens ~6 s)
+ *                                       -> { ok, jahr, sumup }
  *
  *   -> { ok, jahr, stand,
  *        basis:    { ab, bis, bestellungen },   nur für die Anzeige im Admin-Tool
  *        shop:     { burger, burgerTop, wochentag, liefern, beilagen, dipTop, doppelt },
  *        google:   { rating, total } | null,
  *        eingaben: { burger, pommes, tage, events, km, orte, highlight, geaendertAm },
+ *        sumup:    { zustand, fehler, anzahl, bis, bar, probe, aktualisiert },
  *        folien:   [ { id, ...werte, gross, text, ... } ] }
  *
  * jahr: laufendes Jahr (Berlin) oder Vorjahr. Ohne jahr gilt vom 1. bis
@@ -30,6 +33,10 @@
  *
  * Google: nur der Zwischenspeicher aus lib/google-bewertungen.js, nie die API.
  * Kubis Zahlen: Store 'cockpit', Schlüssel wrapped:eingaben:<jahr>.
+ * SumUp: lib/sumup-jahr.js, Zustand unter wrapped:sumup:<jahr>. GET liest nur
+ * den gespeicherten Stand; abgeglichen wird nur auf POST { sumup: 'weiter' },
+ * der Browser ruft so lange weiter, bis der Stand nicht mehr „laeuft“. Der
+ * Schlüssel SUMUP_API_KEY bleibt auf dem Server.
  * Kein Umsatz, keine Kundendaten, kein Name des Ändernden in der Antwort.
  * ----------------------------------------------------------------------------
  */
@@ -42,6 +49,7 @@ const { schutz } = require('./lib/bremse');
 const tw = require('./lib/tageswerte');
 const bw = require('./lib/burger-wrapped');
 const google = require('./lib/google-bewertungen');
+const sj = require('./lib/sumup-jahr');
 
 const SK = require('../../speisekarte.js');
 
@@ -151,6 +159,10 @@ async function sammle(jahr, jetzt) {
   try { roh = await store('cockpit').get(EINGABEN_KEY(jahr), { type: 'json' }); } catch (e) {}
   const eingaben = bw.eingabenFuerAntwort(roh);
 
+  // SumUp: nur der gespeicherte Stand, hier kein Abgleich
+  let su = null;
+  try { su = await store('cockpit').get(sj.KEY(jahr), { type: 'json' }); } catch (e) { console.error('burger-wrapped: SumUp-Stand', e.message); }
+
   return {
     ok: true,
     jahr,
@@ -159,11 +171,13 @@ async function sammle(jahr, jetzt) {
     shop,
     google: g,
     eingaben,
-    folien: bw.folien({ jahr, basis, shop, google: g, eingaben }),
+    sumup: sj.fuerAntwort(su),
+    folien: bw.folien({ jahr, basis, shop, google: g, eingaben, sumup: sj.auswertung(su) }),
   };
 }
 
 exports.handler = async (event) => {
+  const t0 = Date.now();
   if (event.httpMethod === 'OPTIONS') return { statusCode: 204, headers: CORS, body: '' };
   const halt = await schutz(event, { name: 'burger-wrapped', max: 60, maxKB: 8 });
   if (halt) return halt;
@@ -191,6 +205,20 @@ exports.handler = async (event) => {
   if (!jahr) return json(400, { error: 'bad_jahr', hint: 'Erlaubt sind ' + bw.erlaubteJahre(heute).join(' und ') + '.' });
 
   try {
+    // Eigener Weg vor dem Speichern: eine Etappe SumUp-Abgleich, keine eingaben
+    if (event.httpMethod === 'POST' && body.sumup !== undefined) {
+      if (body.sumup !== 'weiter') return json(400, { error: 'bad_sumup' });
+      const r = await sj.weiter({
+        jahr,
+        store: store('cockpit'),
+        holen: (url, o) => fetch(url, o),
+        merchant: process.env.SUMUP_MERCHANT_CODE || '',
+        apiKey: process.env.SUMUP_API_KEY || '',
+        jetzt,
+        start: t0,
+      });
+      return json(200, { ok: true, jahr, sumup: sj.fuerAntwort(r.zustand) });
+    }
     if (event.httpMethod === 'POST') {
       // Ohne eingaben-Objekt nichts schreiben (sonst wären alle Felder leer)
       const r = bw.pruefeEingaben(body.eingaben);

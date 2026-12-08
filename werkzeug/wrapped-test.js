@@ -13,6 +13,13 @@
  * Rollen (ohne Sitzung 401, staff 403, admin und superadmin 200), erster Tag
  * aus 'cockpit' und 'orders' (kein Nachrechnen davor), keine Personendaten,
  * kein Umsatz und kein Google-Abruf in der Antwort.
+ *
+ * Teil D (lib/sumup-jahr.js): SumUp nur über fetch-Attrappen. Seitenwechsel
+ * über links, Abschluss, Fortsetzen ohne Doppelzählung am Zeitrand, etag-
+ * Konflikt, Gutscheine und Pässe ausgenommen, REFUND und Status ignoriert,
+ * 401/403 und andere Fehler, Zeitbudget mit falscher Uhr (kein Warten),
+ * Berlin-Zeit an Sommerzeit- und Jahresgrenze, Artikel-Probe, keine IDs,
+ * Mails oder Beträge im Zustand und in der Antwort, neue Folien.
  * ----------------------------------------------------------------------------
  */
 
@@ -24,11 +31,27 @@ const F = path.join(W, 'netlify', 'functions');
 const daten = new Map();
 const lesen = [];
 const kaputt = new Set();   // Stores, deren list() scheitert
+const etags = new Map();
+let etagNr = 0;
 const store = (name) => ({
   async get(k, o) { lesen.push(name + '|' + k); const v = daten.get(name + '|' + k); return v === undefined ? null : (o && o.type === 'json' ? JSON.parse(v) : v); },
-  async setJSON(k, v) { daten.set(name + '|' + k, JSON.stringify(v)); },
-  async set(k, v) { daten.set(name + '|' + k, String(v)); },
-  async delete(k) { daten.delete(name + '|' + k); },
+  async getWithMetadata(k) {
+    lesen.push(name + '|' + k);
+    const v = daten.get(name + '|' + k);
+    if (v === undefined) return null;
+    if (!etags.has(name + '|' + k)) etags.set(name + '|' + k, '"e' + (++etagNr) + '"');
+    return { data: JSON.parse(v), etag: etags.get(name + '|' + k), metadata: {} };
+  },
+  async setJSON(k, v, o) {
+    const key = name + '|' + k;
+    if (o && o.onlyIfNew && daten.has(key)) return { modified: false };
+    if (o && o.onlyIfMatch && (!daten.has(key) || etags.get(key) !== o.onlyIfMatch)) return { modified: false };
+    daten.set(key, JSON.stringify(v));
+    etags.set(key, '"e' + (++etagNr) + '"');
+    return { modified: true, etag: etags.get(key) };
+  },
+  async set(k, v) { daten.set(name + '|' + k, String(v)); etags.delete(name + '|' + k); },
+  async delete(k) { daten.delete(name + '|' + k); etags.delete(name + '|' + k); },
   async list({ prefix } = {}) { if (kaputt.has(name)) throw new Error('list kaputt'); return { blobs: [...daten.keys()].filter((k) => k.startsWith(name + '|' + (prefix || ''))).sort().map((k) => ({ key: k.slice(name.length + 1) })) }; },
 });
 const orig = Module._resolveFilename;
@@ -56,6 +79,7 @@ const bw = require(F + '/lib/burger-wrapped.js');
 const zf = require(F + '/lib/zweifaktor.js');
 const team = require(F + '/team.js');
 const wrapped = require(F + '/burger-wrapped.js');
+const sj = require(F + '/lib/sumup-jahr.js');
 
 let fehler = 0, n = 0;
 const ok = (name, b, info) => { n++; console.log((b ? '✅ ' : '❌ ') + name + (b || info === undefined ? '' : '\n   ' + info)); if (!b) fehler++; };
@@ -176,7 +200,7 @@ function bestellung(datum, o) {
     eingaben: { burger: 6480, pommes: 4120, tage: 142, events: 23, km: 9860, orte: 17, highlight: 'Erstes Festival auf dem Kesselbrink' },
   });
   const ids = (d) => bw.folien(d).map((f) => f.id).join();
-  const ALLE = 'start,burger,pommes,tage,events,km,orte,nummer1,wochentag,liefern,beilage,doppelt,google,highlight,ende';
+  const ALLE = 'start,burger,pommes,tage,wochentag,events,km,orte,nummer1,liefern,beilage,doppelt,google,highlight,ende';
   ok('Folien: alle 15 in fester Reihenfolge', ids(voll()) === ALLE, ids(voll()));
   const fl = bw.folien(voll());
   const f = (id, d) => (d || fl).find((x) => x.id === id);
@@ -303,7 +327,7 @@ function bestellung(datum, o) {
   ok('Shop: doppelt = Double Patty + Kubis Special', nah(r.d.shop.doppelt.anteil, (erwartet.cheese + erwartet.kubis) / burgerSumme));
   ok('Google aus dem Zwischenspeicher: 4,9 aus 312, ohne Rezensionen', r.d.google && r.d.google.rating === 4.9 && r.d.google.total === 312 && !/Heike|Lecker/.test(r.roh));
   ok('Kein Abruf bei Google oder sonst im Netz', abrufe.length === 0, abrufe.join());
-  ok('Folien ohne Eingaben: start, Shop-Folien, google, ende', r.d.folien.map((x) => x.id).join() === 'start,nummer1,wochentag,liefern,beilage,doppelt,google,ende', r.d.folien.map((x) => x.id).join());
+  ok('Folien ohne Eingaben: start, Shop-Folien, google, ende', r.d.folien.map((x) => x.id).join() === 'start,wochentag,nummer1,liefern,beilage,doppelt,google,ende', r.d.folien.map((x) => x.id).join());
   ok('Antwort ohne Personendaten (Name, Mail, Telefon, Anschrift)', !/Ayşe|Yılmaz|ayse@|0171|Gütersloher|deliveryAddress|email|phone/i.test(r.roh));
   ok('Antwort ohne Umsatz und Beträge', !/revenue|umsatz|total"?:\s*\d+\.\d|brutto|12\.5/i.test(r.roh.replace(/"total":312/, '')));
   ok('Antwort schnell genug (unter 2 s im Test)', dauer < 2000, dauer + ' ms');
@@ -317,7 +341,7 @@ function bestellung(datum, o) {
   ip++;
   r = await get(tokenAdmin, { jahr: '2025' });
   ok('Vorjahr 2025: erlaubt, nur der Tageswert vom 30.12.2025 (Sucuk, alles Lieferung)', r.s === 200 && r.d.jahr === 2025 && r.d.basis.ab === '2025-12-30' && r.d.basis.bis === '2025-12-31'
-    && r.d.folien.map((x) => x.id).join() === 'start,nummer1,wochentag,google,ende' && r.d.folien[1].gross === 'Sucuk Burger', r.d.folien && r.d.folien.map((x) => x.id).join());
+    && r.d.folien.map((x) => x.id).join() === 'start,wochentag,nummer1,google,ende' && r.d.folien[2].gross === 'Sucuk Burger', r.d.folien && r.d.folien.map((x) => x.id).join());
 
   /* ---- 7. Eingaben speichern ---------------------------------------------- */
   ip++;
@@ -347,7 +371,7 @@ function bestellung(datum, o) {
   ok('POST für 2024 -> 400, nichts gespeichert', r.s === 400 && !daten.has('cockpit|wrapped:eingaben:2024'));
   ip++;
   r = await post(wrapped, { jahr: 2026, eingaben: { burger: '', pommes: null, tage: 0, events: 0, km: 0, orte: 0, highlight: '' } }, null, { 'x-gnc-sitzung': tokenKubi });
-  ok('Felder leeren: nur noch Shop-Folien', r.s === 200 && r.d.folien.map((x) => x.id).join() === 'start,nummer1,wochentag,liefern,beilage,doppelt,google,ende');
+  ok('Felder leeren: nur noch Shop-Folien', r.s === 200 && r.d.folien.map((x) => x.id).join() === 'start,wochentag,nummer1,liefern,beilage,doppelt,google,ende');
   ok('Leeren als Superadmin: Name „Kubi“ gemerkt', JSON.parse(daten.get('cockpit|wrapped:eingaben:2026')).geaendertVon === 'Kubi');
 
   /* ---- 8. Jahr-Vorgabe im Januar über die Function ------------------------ */
@@ -388,6 +412,339 @@ function bestellung(datum, o) {
     ok('Liste ' + name + ' scheitert: basis.fehler, kein späterer Starttag, Truck-Folien bleiben', r.s === 200 && r.d.basis && r.d.basis.fehler === true && r.d.basis.ab === null
       && r.d.folien.map((x) => x.id).join() === 'start,burger,tage,google,ende', r.s + ' ' + JSON.stringify(r.d.basis) + ' ' + (r.d.folien || []).map((x) => x.id).join());
   }
+
+  /* ==== 11. TEIL D: SUMUP (lib/sumup-jahr.js) ============================== */
+  const SCHLUESSEL = 'test-schluessel-geheim';
+  const antwortVon = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body, text: async () => JSON.stringify(body) });
+  let tnr = 0;
+  /* Zahlung wie in der SumUp-Liste, mit allem, was nie gespeichert werden darf */
+  const zahlung = (iso, art, o) => {
+    o = o || {};
+    tnr++;
+    return { id: 'tx-id-' + tnr + '-geheim', transaction_code: 'TC' + String(tnr).padStart(6, '0'), amount: 47.11, currency: 'EUR',
+      timestamp: iso, status: o.status || 'SUCCESSFUL', payment_type: art, type: o.type || 'PAYMENT',
+      product_summary: o.text || 'Classic Burger, Pommes', entry_mode: 'contactless', user: 'kubi.kasse@example.com', card_type: 'VISA' };
+  };
+  /* SumUp-Attrappe: Liste aufsteigend mit oldest_time/newest_time/oldest_ref,
+     Seiten über links (rel next, nur Querystring), Einzelabruf mit products.
+     Status- und Typfilter beachtet sie absichtlich nicht. */
+  function sumupAttrappe(alle, o) {
+    o = o || {};
+    const seite = o.seite || 3;
+    const f = async (url, opt) => {
+      f.aufrufe.push(String(url));
+      if (o.vorher) await o.vorher(String(url));
+      if (o.wirft) throw new Error('Netz weg');
+      if (o.status) return antwortVon(o.status, { message: 'nein' });
+      const h = (opt && opt.headers) || {};
+      if (h.Authorization !== 'Bearer ' + SCHLUESSEL) return antwortVon(401, {});
+      const u = new URL(url);
+      if (u.origin !== 'https://api.sumup.com') return antwortVon(404, {});
+      if (u.pathname === '/v2.1/merchants/MTEST/transactions/history') {
+        const q = u.searchParams;
+        let liste = alle.slice().sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+        if (!o.ohneZeitfilter && q.get('oldest_time')) liste = liste.filter((t) => Date.parse(t.timestamp) >= Date.parse(q.get('oldest_time')));
+        if (!o.ohneZeitfilter && q.get('newest_time')) liste = liste.filter((t) => Date.parse(t.timestamp) <= Date.parse(q.get('newest_time')));
+        if (q.get('oldest_ref')) liste = liste.slice(liste.findIndex((t) => t.id === q.get('oldest_ref')) + 1);
+        const teil = liste.slice(0, seite);
+        const links = liste.length > seite ? [{ rel: 'next', href: 'limit=' + seite + '&order=ascending&oldest_ref=' + teil[teil.length - 1].id }] : [];
+        return antwortVon(200, { items: teil, links });
+      }
+      if (u.pathname === '/v2.1/merchants/MTEST/transactions') {
+        f.details.push(u.searchParams.get('id'));
+        const t = alle.find((x) => x.id === u.searchParams.get('id'));
+        if (!t) return antwortVon(404, {});
+        return antwortVon(200, Object.assign({}, t, { products: o.produkte ? o.produkte(t) : [] }));
+      }
+      return antwortVon(404, {});
+    };
+    f.aufrufe = [];
+    f.details = [];
+    return f;
+  }
+  /* Speicher mit etag für die reine Logik */
+  const speicher = () => {
+    const m = new Map();
+    let v = 0;
+    return {
+      m,
+      roh: (k) => (m.get(k) || {}).w,
+      async get(k) { const e = m.get(k); return e ? JSON.parse(e.w) : null; },
+      async getWithMetadata(k) { const e = m.get(k); return e ? { data: JSON.parse(e.w), etag: e.etag, metadata: {} } : null; },
+      async setJSON(k, w, o) {
+        o = o || {};
+        const e = m.get(k);
+        if (o.onlyIfNew && e) return { modified: false };
+        if (o.onlyIfMatch && (!e || e.etag !== o.onlyIfMatch)) return { modified: false };
+        const etag = '"s' + (++v) + '"';
+        m.set(k, { w: JSON.stringify(w), etag });
+        return { modified: true, etag };
+      },
+    };
+  };
+  const JETZT = Date.parse('2026-12-08T11:00:00Z');
+  const lauf = (st, holen, extra) => sj.weiter(Object.assign({ jahr: 2026, store: st, holen, merchant: 'MTEST', apiKey: SCHLUESSEL, jetzt: JETZT }, extra || {}));
+  const bisFertig = async (st, holen, extra, max) => {
+    let r = null, n = 0;
+    for (; n < (max || 40); n++) { r = await lauf(st, holen, extra); if (sj.zustandVon(r.zustand) !== 'laeuft') break; }
+    return { r, etappen: n + 1 };
+  };
+  const zaehlwerte = (z) => JSON.stringify({ a: z.anzahl, t: z.tage, s: z.stunden, w: z.wochentage });
+
+  /* Datensatz A: Seitenrand mitten in drei Zahlungen derselben Sekunde */
+  const A = [
+    zahlung('2026-08-14T10:15:00Z', 'POS'),                                                          // 1  Fr 12:15
+    zahlung('2026-08-14T10:20:00Z', 'CASH'),                                                         // 2  Fr 12:20
+    zahlung('2026-08-14T10:20:00Z', 'POS'),                                                          // 3  gleiche Zeit
+    zahlung('2026-08-14T10:20:00Z', 'CASH'),                                                         // 4  gleiche Zeit, nächste Seite
+    zahlung('2026-08-14T16:05:00Z', 'ECOM', { text: 'Grilln Chill Bestellung' }),                    // 5  online
+    zahlung('2026-08-15T11:00:00Z', 'ECOM', { text: 'Grilln Chill Geschenkgutschein 50 EUR - Ayşe Yılmaz' }),
+    zahlung('2026-08-15T11:05:00Z', 'ECOM', { text: 'Grilln Chill Burger-Pass 4 Menues - Max Muster' }),
+    zahlung('2026-08-15T11:06:00Z', 'ECOM', { text: 'Grilln Chill Burger-Pass 4 Menues' }),
+    zahlung('2026-08-15T11:30:00Z', 'POS', { type: 'REFUND' }),
+    zahlung('2026-08-15T11:31:00Z', 'POS', { status: 'FAILED' }),
+    zahlung('2026-08-15T11:32:00Z', 'CASH', { status: 'REFUNDED' }),
+    zahlung('2026-08-15T11:40:00Z', 'POS'),                                                          // 12 Sa 13:40
+    zahlung('2026-08-15T11:45:00Z', 'MOTO'),                                                         // 13 sonst
+    zahlung('2026-08-21T10:10:00Z', 'POS'),                                                          // 14 Fr 12:10
+  ];
+  ok('Gutschein und Pass erkannt, Bestellung und Catering nicht', sj.istGutscheinOderPass('Grilln Chill Geschenkgutschein 50 EUR') && sj.istGutscheinOderPass('Grilln Chill Geschenkgutschein 25 EUR - Ayşe')
+    && sj.istGutscheinOderPass('Grilln Chill Burger-Pass 4 Menues') && sj.istGutscheinOderPass('Grilln Chill Burger-Pass 4 Menues - Max Muster') && sj.istGutscheinOderPass('Grilln Chill Mein Pass 10 Menues')
+    && !sj.istGutscheinOderPass('Grilln Chill Bestellung') && !sj.istGutscheinOderPass('Classic Burger, Pommes') && !sj.istGutscheinOderPass('Grilln Chill Catering-Anzahlung A-1') && !sj.istGutscheinOderPass(null));
+
+  let st = speicher();
+  let su = sumupAttrappe(A);
+  let erg = await lauf(st, su);
+  let z = erg.zustand;
+  const KEY = 'wrapped:sumup:2026';
+  ok('SumUp: Schlüssel wrapped:sumup:2026, Version 1', sj.KEY(2026) === KEY && st.m.has(KEY) && z.v === 1);
+  ok('SumUp: Seitenwechsel über links (5 Seiten), danach fertig', su.aufrufe.filter((u) => u.includes('/history')).length === 5 && z.fertig === true && sj.zustandVon(z) === 'fertig', su.aufrufe.length + ' ' + JSON.stringify(z.anzahl));
+  const erste = new URL(su.aufrufe[0]);
+  ok('SumUp: Abfrage aufsteigend, 100 je Seite, nur erfolgreiche Zahlungen, Jahr in Berlin-Zeit', erste.searchParams.get('order') === 'ascending' && erste.searchParams.get('limit') === '100'
+    && erste.searchParams.getAll('statuses[]').join() === 'SUCCESSFUL' && erste.searchParams.getAll('types[]').join() === 'PAYMENT'
+    && erste.searchParams.get('oldest_time') === '2025-12-31T23:00:00.000Z' && erste.searchParams.get('newest_time') === '2026-12-08T11:00:00.000Z', su.aufrufe[0]);
+  ok('SumUp: Zählung nach Zahlart (Gutschein, Pässe, REFUND, FAILED, REFUNDED nicht)', JSON.stringify(z.anzahl) === '{"POS":4,"CASH":2,"ECOM":1,"sonst":1}', JSON.stringify(z.anzahl));
+  ok('SumUp: Tage [gesamt, truck] in Berlin-Zeit', JSON.stringify(z.tage) === '{"2026-08-14":[5,4],"2026-08-15":[2,2],"2026-08-21":[1,1]}', JSON.stringify(z.tage));
+  ok('SumUp: Stunden nur Truck (12 Uhr: 5, 13 Uhr: 2, online um 18 Uhr nicht)', z.stunden.length === 24 && z.stunden[12] === 5 && z.stunden[13] === 2 && z.stunden[18] === 0 && z.stunden.reduce((a, b) => a + b, 0) === 7);
+  ok('SumUp: Wochentage gesamt (Freitag 6, Samstag 2)', z.wochentage.length === 7 && z.wochentage[5] === 6 && z.wochentage[6] === 2 && z.wochentage.reduce((a, b) => a + b, 0) === 8);
+  ok('SumUp: bis = letzte Zahlung, amRand = ihr Code, produkte null', z.bis === '2026-08-21T10:10:00.000Z' && z.amRand.join() === 'TC000014' && z.produkte === null);
+  const REFERENZ = zaehlwerte(z);
+  const gespeichert = st.roh(KEY);
+  ok('SumUp: Zustand ohne IDs, Mails, Beträge, Beschreibungen, Kartentyp', !/tx-id|geheim|@|47\.11|4711|Classic Burger, Pommes|Ayşe|Max Muster|VISA|contactless|amount|product_summary|Grilln Chill|history|oldest_ref/.test(gespeichert), gespeichert.slice(0, 300));
+  ok('SumUp: Zustand ohne weiter-Link (oldest_ref wäre eine SumUp-Kennung)', !('weiter' in z) || z.weiter === null || z.weiter === false);
+  const oeff = sj.fuerAntwort(z);
+  ok('SumUp öffentlich: nur Zählwerte und Zustand', oeff.zustand === 'fertig' && oeff.anzahl === 8 && oeff.bis === '2026-08-21' && oeff.bar === 29 && oeff.fehler === null
+    && !/TC0|tx-id|@|47\.11|amRand|stunden|tage/.test(JSON.stringify(oeff)), JSON.stringify(oeff));
+  ok('SumUp öffentlich: ohne Zustand „nie“', sj.fuerAntwort(null).zustand === 'nie' && sj.fuerAntwort(null).anzahl === 0);
+
+  // Ein späterer Abgleich holt nur das Neue, ab bis
+  const vorher = su.aufrufe.length;
+  A.push(zahlung('2026-11-06T17:00:00Z', 'CASH'));   // Fr 18:00
+  erg = await lauf(st, su, { jetzt: JETZT + 3600000 });
+  const neueAbfrage = new URL(su.aufrufe[vorher]);
+  ok('SumUp: späterer Abgleich beginnt bei bis und zählt nur das Neue', neueAbfrage.searchParams.get('oldest_time') === '2026-08-21T10:10:00.000Z'
+    && erg.zustand.anzahl.CASH === 3 && erg.zustand.anzahl.POS === 4 && erg.zustand.tage['2026-11-06'][1] === 1 && erg.zustand.tage['2026-08-21'][0] === 1, su.aufrufe[vorher] + ' ' + JSON.stringify(erg.zustand.anzahl));
+  A.pop();
+
+  // Abbruch nach jeder Seite (falsche Uhr, 1 s je Abruf, Budget 1 s): gleiche Zählung
+  let uhrSu = 0;
+  const t0su = ECHT();
+  st = speicher();
+  su = sumupAttrappe(A, { vorher: async () => { uhrSu += 1000; } });
+  const budget = { uhr: () => uhrSu, budgetMs: 1000 };
+  erg = await lauf(st, su, Object.assign({ start: uhrSu }, budget));
+  ok('Zeitbudget: erste Etappe endet nach einer Seite, Zustand „läuft“', su.aufrufe.length === 1 && erg.zustand.fertig === false && sj.zustandVon(erg.zustand) === 'laeuft'
+    && sj.fuerAntwort(erg.zustand).zustand === 'laeuft' && erg.zustand.amRand.join() === 'TC000002,TC000003', su.aufrufe.length + ' ' + JSON.stringify(erg.zustand.amRand));
+  const etappen = [];
+  for (let i = 0; i < 20 && sj.zustandVon(erg.zustand) === 'laeuft'; i++) {
+    erg = await lauf(st, su, Object.assign({ start: uhrSu }, budget));
+    etappen.push(erg.zustand.anzahl.CASH + erg.zustand.anzahl.POS);
+  }
+  ok('Fortsetzen über oldest_time = bis: Rand mit gleicher Sekunde nicht doppelt', su.aufrufe.some((u, i) => i > 0 && new URL(u).searchParams.get('oldest_time') === '2026-08-14T10:20:00.000Z') && etappen[0] === 4, etappen.join());
+  ok('Fortsetzen: nach ' + (etappen.length + 1) + ' Etappen gleiche Zählung wie in einem Lauf', zaehlwerte(erg.zustand) === REFERENZ && erg.zustand.fertig === true, zaehlwerte(erg.zustand));
+  ok('Zeitbudget: kein echtes Warten', ECHT() - t0su < 1500, (ECHT() - t0su) + ' ms');
+  erg = await lauf(st, su, { start: 0, uhr: () => 5000, budgetMs: 1000 });
+  ok('Zeitbudget schon verbraucht: kein Abruf, Stand unverändert', zaehlwerte(erg.zustand) === REFERENZ);
+
+  // Eine Seite ohne Neues: kurze Zugabe über das Budget, aber nie endlos
+  st = speicher();
+  await lauf(st, sumupAttrappe([A[0]]));
+  let klebrig = 0;
+  uhrSu = 0;
+  const klebt = async () => { klebrig++; uhrSu += 1000; return antwortVon(200, { items: [A[0]], links: [{ rel: 'next', href: 'limit=1&oldest_ref=x' }] }); };
+  erg = await lauf(st, klebt, { uhr: () => uhrSu, start: 0, budgetMs: 1000 });
+  ok('Seite ohne Neues: höchstens 1,5 s Zugabe, dann Schluss, nichts doppelt', klebrig === 3 && erg.zustand.anzahl.POS === 1 && sj.zustandVon(erg.zustand) === 'laeuft', klebrig + ' Abrufe');
+
+  // etag: zwei gleichzeitige Abgleiche zählen nicht doppelt
+  st = speicher();
+  su = sumupAttrappe(A);
+  let [e1, e2] = await Promise.all([lauf(st, su), lauf(st, su)]);
+  ok('etag: zwei Erstläufe gleichzeitig, einer verliert und bekommt den Stand', (e1.konflikt === true) !== (e2.konflikt === true), JSON.stringify([e1.konflikt, e2.konflikt]));
+  ok('etag: Zählung trotzdem einfach', zaehlwerte(JSON.parse(st.roh(KEY))) === REFERENZ, st.roh(KEY).slice(0, 200));
+  st = speicher();
+  uhrSu = 0;
+  su = sumupAttrappe(A, { vorher: async () => { uhrSu += 1000; } });
+  await lauf(st, su, Object.assign({ start: 0 }, budget));
+  // Während Lauf B auf SumUp wartet, rechnet Lauf A alles fertig und speichert
+  let andere = null;
+  su = sumupAttrappe(A, { vorher: async () => { if (!andere) { andere = lauf(st, sumupAttrappe(A)); await andere; } } });
+  const verlierer = await lauf(st, su);
+  ok('etag: Fortsetzung gleichzeitig (onlyIfMatch), Verlierer bekommt den gespeicherten Stand', verlierer.konflikt === true && (await andere).konflikt !== true && JSON.stringify(verlierer.zustand) === st.roh(KEY));
+  ok('etag: Fortsetzung gleichzeitig zählt einfach', zaehlwerte(JSON.parse(st.roh(KEY))) === REFERENZ);
+
+  // Fehler
+  for (const [status, code] of [[401, 'nicht_erlaubt'], [403, 'nicht_erlaubt'], [500, 'nicht_erreichbar'], [429, 'nicht_erreichbar']]) {
+    st = speicher();
+    erg = await lauf(st, sumupAttrappe(A, { status }));
+    ok('SumUp ' + status + ' -> fehler ' + code + ', gespeichert, nichts gezählt', erg.zustand.fehler === code && sj.zustandVon(erg.zustand) === 'fehler' && sj.fuerAntwort(erg.zustand).fehler === code
+      && JSON.parse(st.roh(KEY)).fehler === code && JSON.stringify(erg.zustand.anzahl) === '{"POS":0,"CASH":0,"ECOM":0,"sonst":0}');
+  }
+  erg = await lauf(speicher(), sumupAttrappe(A, { wirft: true }));
+  ok('SumUp nicht erreichbar (Netzfehler) -> nicht_erreichbar', erg.zustand.fehler === 'nicht_erreichbar');
+  erg = await lauf(speicher(), sumupAttrappe(A), { apiKey: '' });
+  ok('Ohne Schlüssel kein Abruf -> nicht_erreichbar', erg.zustand.fehler === 'nicht_erreichbar');
+  st = speicher();
+  await lauf(st, sumupAttrappe(A, { status: 503 }));
+  erg = await lauf(st, sumupAttrappe(A));
+  ok('Nach einem Fehler: nächster Lauf räumt den Fehler weg und zählt', erg.zustand.fehler === null && zaehlwerte(erg.zustand) === REFERENZ);
+
+  // Berlin-Zeit an Jahres- und Sommerzeitgrenze; Fenster prüft die Logik selbst
+  const B = [
+    zahlung('2025-12-31T22:59:59Z', 'POS'),   // 31.12.2025 23:59:59 Berlin
+    zahlung('2025-12-31T23:00:00Z', 'POS'),   // 01.01.2026 00:00 Berlin (Donnerstag)
+    zahlung('2026-03-29T00:30:00Z', 'POS'),   // 01:30 MEZ (Sonntag)
+    zahlung('2026-03-29T01:30:00Z', 'POS'),   // 03:30 MESZ
+    zahlung('2026-10-25T00:30:00Z', 'POS'),   // 02:30 MESZ
+    zahlung('2026-10-25T01:30:00Z', 'CASH'),  // 02:30 MEZ
+  ];
+  z = (await lauf(speicher(), sumupAttrappe(B, { ohneZeitfilter: true, seite: 10 }))).zustand;
+  ok('Berlin 2026: 31.12.2025 23:59 nicht, 01.01.2026 00:00 ja', z.tage['2025-12-31'] === undefined && JSON.stringify(z.tage['2026-01-01']) === '[1,1]' && z.stunden[0] === 1 && z.wochentage[4] === 1, JSON.stringify(z.tage));
+  ok('Berlin 2026: Sommerzeit-Beginn 01:30 und 03:30, Ende zweimal 02:30', JSON.stringify(z.tage['2026-03-29']) === '[2,2]' && z.stunden[1] === 1 && z.stunden[3] === 1 && z.stunden[2] === 2 && JSON.stringify(z.tage['2026-10-25']) === '[2,2]' && z.wochentage[0] === 4, JSON.stringify(z.stunden));
+  su = sumupAttrappe(B, { ohneZeitfilter: true, seite: 10 });
+  z = (await sj.weiter({ jahr: 2025, store: speicher(), holen: su, merchant: 'MTEST', apiKey: SCHLUESSEL, jetzt: JETZT })).zustand;
+  ok('Berlin 2025: nur 31.12.2025 23:59, Mittwoch 23 Uhr; Fenster bis 31.12. 24:00', JSON.stringify(z.tage) === '{"2025-12-31":[1,1]}' && z.stunden[23] === 1 && z.wochentage[3] === 1 && z.fertig === true
+    && new URL(su.aufrufe[0]).searchParams.get('oldest_time') === '2024-12-31T23:00:00.000Z' && new URL(su.aufrufe[0]).searchParams.get('newest_time') === '2025-12-31T22:59:59.999Z', su.aufrufe[0]);
+
+  // Artikel-Probe: höchstens 20 Einzelabrufe, über das Jahr verteilt, höchstens 15 Namen
+  const C = [];
+  for (let i = 0; i < 61; i++) C.push(zahlung(new Date(Date.parse('2026-01-03T11:00:00Z') + i * 5.6 * 86400000).toISOString(), i % 3 ? 'POS' : 'CASH'));
+  C.push(zahlung('2026-06-01T10:00:00Z', 'ECOM', { text: 'Grilln Chill Bestellung' }));
+  su = sumupAttrappe(C, { seite: 25, produkte: (t) => (Number(t.transaction_code.slice(2)) % 4 === 0 ? [] : [{ name: 'Artikel ' + (Number(t.transaction_code.slice(2)) % 23), quantity: 2, price: 9.5, id: 'prod-geheim' }, { name: '  Pommes\u0007 <b>', quantity: 1 }]) });
+  st = speicher();
+  z = (await lauf(st, su)).zustand;
+  const monate = new Set(su.details.map((id) => C.find((t) => t.id === id).timestamp.slice(0, 7)));
+  const geprobt = su.details.map((id) => C.find((t) => t.id === id));
+  ok('Probe: 20 Einzelabrufe, nur Truck-Zahlungen, über mindestens 10 Monate verteilt', su.details.length === 20 && geprobt.every((t) => t.payment_type !== 'ECOM') && monate.size >= 10, su.details.length + ' ' + [...monate].join());
+  ok('Probe: geprüft, mit Produkten, höchstens 15 Namen', z.probe && z.probe.geprueft === 20 && z.probe.mitProdukten === geprobt.filter((t) => Number(t.transaction_code.slice(2)) % 4 !== 0).length
+    && Object.keys(z.probe.beispiele).length <= 15 && z.probe.beispiele.Pommes >= 1, JSON.stringify(z.probe));
+  ok('Probe: Namen ohne Steuerzeichen und spitze Klammern, ohne Preise und IDs', !/prod-geheim|9\.5|price|<|\u0007/.test(st.roh(KEY)));
+  ok('Probe öffentlich: Namen nach Häufigkeit, höchstens 15', (() => { const p = sj.fuerAntwort(z).probe; return p && p.geprueft === 20 && Array.isArray(p.beispiele) && p.beispiele.length <= 15 && p.beispiele[0] === 'Pommes'; })(), JSON.stringify(sj.fuerAntwort(z).probe));
+  const nDetails = su.details.length;
+  C.push(zahlung('2026-12-07T12:00:00Z', 'POS'));
+  await lauf(st, su, { jetzt: JETZT + 60000 });
+  ok('Probe nur beim ersten Abgleich des Jahres', su.details.length === nDetails);
+  st = speicher();
+  su = sumupAttrappe(C.slice(0, 20), { seite: 25, produkte: () => [] });
+  z = (await lauf(st, su)).zustand;
+  ok('Probe ohne Artikel: mitProdukten 0, öffentlich „nein“ ableitbar', z.probe.geprueft > 0 && z.probe.mitProdukten === 0 && sj.fuerAntwort(z).probe.beispiele.length === 0);
+
+  // Auswertung und Barquote
+  const aus = sj.auswertung({ v: 1, fertig: true, anzahl: { POS: 60, CASH: 39, ECOM: 20, sonst: 1 },
+    tage: { '2026-08-14': [30, 25], '2026-08-21': [30, 28], '2026-09-04': [10, 0] }, stunden: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 40, 40, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], wochentage: [0, 50, 0, 0, 0, 50, 20] });
+  ok('Auswertung: Gesamt, Truck, Tage mit Truck-Zahlung', aus.gesamt === 120 && aus.truck === 100 && aus.online === 20 && aus.cash === 39 && aus.pos === 60 && aus.tageTruck === 2);
+  ok('Auswertung: Gleichstand Tag -> früherer, Wochentag -> Montag, Stunde -> frühere', aus.bestertag.datum === '2026-08-14' && aus.bestertag.n === 30 && aus.wochentag.tag === 1 && aus.stunde.stunde === 11 && nah(aus.bar, 0.39));
+  ok('Auswertung ohne Zustand: null', sj.auswertung(null) === null);
+
+  /* ---- Folien mit SumUp ---- */
+  const suVoll = () => ({ fertig: true, gesamt: 18230, truck: 17540, online: 690, pos: 10300, cash: 7190, sonst: 50, tageTruck: 168,
+    bestertag: { datum: '2026-08-14', n: 412 }, wochentag: { tag: 6, n: 4100, anteil: 4100 / 18230 }, stunde: { stunde: 12, n: 3300 }, bar: 7190 / 17540 });
+  const mitSu = (fn) => { const d = voll(); d.sumup = suVoll(); if (fn) fn(d); return d; };
+  const ALLE19 = 'start,bestellungen,burger,pommes,tage,bestertag,wochentag,stunde,events,km,orte,nummer1,liefern,beilage,doppelt,bar,google,highlight,ende';
+  ok('Folien mit SumUp: alle 19 in der Reihenfolge des Auftrags', ids(mitSu()) === ALLE19, ids(mitSu()));
+  const fs2 = bw.folien(mitSu());
+  ok('Folie bestellungen: 18.230, Satz, aus meiner Kasse', f('bestellungen', fs2).gross === '18.230' && f('bestellungen', fs2).text === 'Bestellungen habe ich 2026 für euch fertig gemacht.' && f('bestellungen', fs2).quelle === 'aus meiner Kasse');
+  ok('Folie bestertag: „14. August“, 412 Bestellungen', f('bestertag', fs2).gross === '14. August' && f('bestertag', fs2).text === 'war mein stärkster Tag: 412 Bestellungen.' && f('bestertag', fs2).quelle === 'aus meiner Kasse');
+  ok('Folie bestertag: 1. September, 1.234 Bestellungen', (() => { const x = f('bestertag', bw.folien(mitSu((d) => { d.sumup.bestertag = { datum: '2026-09-01', n: 1234 }; }))); return x.gross === '1. September' && x.text === 'war mein stärkster Tag: 1.234 Bestellungen.'; })());
+  ok('Folie wochentag: SumUp vor Shop (Samstag), Quelle Kasse', f('wochentag', fs2).gross === 'Samstag' && f('wochentag', fs2).quelle === 'aus meiner Kasse' && f('wochentag', fs2).text === 'war euer Burger-Tag. Da habt ihr am meisten bestellt.');
+  ok('Folie stunde: „12 Uhr“, Satz, Kasse', f('stunde', fs2).gross === '12 Uhr' && f('stunde', fs2).text === 'Um diese Zeit war bei mir am meisten los.' && f('stunde', fs2).quelle === 'aus meiner Kasse');
+  ok('Folie bar: 41 %, Satz, Kasse', f('bar', fs2).gross === '41 %' && f('bar', fs2).text === 'habt ihr bei mir bar bezahlt. Der Rest lief über Karte und Handy.' && f('bar', fs2).quelle === 'aus meiner Kasse');
+  ok('Folie tage: Kubis Eingabe hat Vorrang (142, ohne Quelle)', f('tage', fs2).gross === '142' && !f('tage', fs2).quelle);
+  ok('Folie tage: ohne Eingabe aus SumUp (168 Tage mit Truck-Zahlung, Kasse)', (() => { const x = f('tage', bw.folien(mitSu((d) => { d.eingaben.tage = null; }))); return x && x.gross === '168' && x.text === 'Tage stand ich für euch auf der Straße.' && x.quelle === 'aus meiner Kasse'; })());
+  ok('Folie tage: Eingabe 0 zählt als leer, SumUp springt ein', f('tage', bw.folien(mitSu((d) => { d.eingaben.tage = 0; }))).gross === '168');
+  ok('Folie tage: ohne Eingabe und ohne Truck-Tag keine Folie', !ids(mitSu((d) => { d.eingaben.tage = null; d.sumup.tageTruck = 0; })).split(',').includes('tage'));
+  const ohneSu = 'start,burger,pommes,tage,wochentag,events,km,orte,nummer1,liefern,beilage,doppelt,google,highlight,ende';
+  ok('SumUp unter 100 Bestellungen: keine SumUp-Folie, Wochentag aus dem Shop', ids(mitSu((d) => { d.sumup.gesamt = 99; })) === ohneSu && f('wochentag', bw.folien(mitSu((d) => { d.sumup.gesamt = 99; }))).quelle === 'aus euren Online-Bestellungen');
+  ok('SumUp ab 100 Bestellungen: Folien da', ids(mitSu((d) => { d.sumup.gesamt = 100; })) === ALLE19);
+  ok('SumUp nicht fertig: keine SumUp-Folie', ids(mitSu((d) => { d.sumup.fertig = false; })) === ohneSu);
+  ok('Folie stunde: Truck 99 nein, 100 ja', !ids(mitSu((d) => { d.sumup.truck = 99; })).split(',').includes('stunde') && ids(mitSu((d) => { d.sumup.truck = 100; })).split(',').includes('stunde'));
+  ok('Folie bar: nur mit Bar UND Karte', !ids(mitSu((d) => { d.sumup.cash = 0; d.sumup.bar = 0; })).split(',').includes('bar') && !ids(mitSu((d) => { d.sumup.pos = 0; })).split(',').includes('bar'));
+  ok('Folie bar: 0,4 % zeigt 1 %, 99,6 % zeigt 99 %', f('bar', bw.folien(mitSu((d) => { d.sumup.bar = 0.004; }))).gross === '1 %' && f('bar', bw.folien(mitSu((d) => { d.sumup.bar = 0.996; }))).gross === '99 %');
+  ok('Folien mit SumUp: kein Gedankenstrich, kein Umsatz', bw.folien(mitSu()).every((x) => ohneStrich(JSON.stringify(x))) && !/Umsatz|€|revenue|amount/.test(JSON.stringify(bw.folien(mitSu()))));
+
+  /* ---- Function: POST { jahr, sumup: 'weiter' } und GET ---- */
+  process.env.SUMUP_API_KEY = SCHLUESSEL;
+  process.env.SUMUP_MERCHANT_CODE = 'MTEST';
+  const D = [];
+  for (const d of tw.tageVonBis('2026-09-01', '2026-11-30')) {
+    const w = wtag(d);
+    if (w === 0) continue;
+    const n = w === 5 ? 3 : 1;
+    // 10:0x und 10:3x UTC: bis 24.10. 12 Uhr, danach 11 Uhr in Berlin
+    for (let i = 0; i < n; i++) D.push(zahlung(d + 'T10:' + (w === 5 ? '0' : '3') + i + ':00Z', i === 1 ? 'CASH' : 'POS'));
+    if (w === 3) D.push(zahlung(d + 'T17:30:00Z', 'ECOM', { text: 'Grilln Chill Bestellung' }));
+  }
+  D.push(zahlung('2026-10-16T10:30:00Z', 'ECOM', { text: 'Grilln Chill Geschenkgutschein 50 EUR - Ayşe Yılmaz' }));
+  const erwartetD = D.filter((t) => !/Geschenkgutschein/.test(t.product_summary));
+  const truckD = erwartetD.filter((t) => t.payment_type !== 'ECOM');
+  const freitage = new Set(erwartetD.filter((t) => wtag(t.timestamp.slice(0, 10)) === 5).map((t) => t.timestamp.slice(0, 10)));
+  su = sumupAttrappe(D, { seite: 50 });
+  const fetchVorher = global.fetch;
+  global.fetch = su;
+  daten.delete('cockpit|' + KEY);
+  daten.set('cockpit|wrapped:eingaben:2026', JSON.stringify({ burger: 6480 }));
+
+  ip++;
+  r = await post(wrapped, { jahr: 2026, sumup: 'weiter' }, null, { 'x-gnc-sitzung': tokenStaff });
+  ok('SumUp-Abgleich: Personal -> 403, kein Abruf', r.s === 403 && su.aufrufe.length === 0);
+  ip++;
+  r = await post(wrapped, { jahr: 2026, sumup: 'weiter' });
+  ok('SumUp-Abgleich: ohne Sitzung -> 401, kein Abruf', r.s === 401 && su.aufrufe.length === 0);
+  ip++;
+  r = await post(wrapped, { jahr: 2026, sumup: 'los' }, null, { 'x-gnc-sitzung': tokenAdmin });
+  ok('SumUp-Abgleich: unbekannter Wert -> 400', r.s === 400 && r.d.error === 'bad_sumup' && su.aufrufe.length === 0);
+  ip++;
+  const vorEingaben = daten.get('cockpit|wrapped:eingaben:2026');
+  r = await post(wrapped, { jahr: 2026, sumup: 'weiter' }, null, { 'x-gnc-sitzung': tokenAdmin });
+  ok('SumUp-Abgleich als Admin -> 200, Stand fertig, Kubis Zahlen unberührt', r.s === 200 && r.d.ok === true && r.d.jahr === 2026 && r.d.sumup && r.d.sumup.zustand === 'fertig'
+    && r.d.sumup.anzahl === erwartetD.length && daten.get('cockpit|wrapped:eingaben:2026') === vorEingaben, r.roh.slice(0, 300));
+  ok('SumUp-Abgleich: Schlüssel nur im Kopf an SumUp, nie in der Antwort', !r.roh.includes(SCHLUESSEL) && !r.roh.includes('MTEST') && su.aufrufe.every((u) => !u.includes(SCHLUESSEL)));
+  ok('SumUp-Abgleich: Antwort ohne IDs, Codes, Mails, Beträge', !/tx-id|TC0|@|47\.11|Ayşe|amount|Classic Burger, Pommes/.test(r.roh), r.roh.slice(0, 300));
+  ok('SumUp-Abgleich: Zustand nur in cockpit wrapped:sumup:2026', daten.has('cockpit|' + KEY) && !/tx-id|@|47\.11|Ayşe/.test(daten.get('cockpit|' + KEY)));
+  const nachPost = su.aufrufe.length;
+  ip++;
+  r = await get(tokenAdmin, { jahr: '2026' });
+  ok('GET: SumUp-Stand dabei, kein Abruf bei SumUp', r.s === 200 && r.d.sumup && r.d.sumup.zustand === 'fertig' && su.aufrufe.length === nachPost, r.roh.slice(0, 200));
+  const fl3 = r.d.folien;
+  ok('GET: Folien mit SumUp in fester Reihenfolge', fl3.map((x) => x.id).join() === 'start,bestellungen,burger,tage,bestertag,wochentag,stunde,nummer1,liefern,beilage,doppelt,bar,google,ende', fl3.map((x) => x.id).join());
+  ok('GET: bestellungen = alle Zahlungen ohne Gutschein', f('bestellungen', fl3).gross === bw.zahl(erwartetD.length));
+  ok('GET: tage aus SumUp = Tage mit Truck-Zahlung', f('tage', fl3).gross === String(new Set(truckD.map((t) => t.timestamp.slice(0, 10))).size) && f('tage', fl3).quelle === 'aus meiner Kasse');
+  ok('GET: Freitag stärkster Wochentag, 12 Uhr stärkste Stunde, bester Tag ein Freitag', f('wochentag', fl3).gross === 'Freitag' && f('stunde', fl3).gross === '12 Uhr' && freitage.has(fl3.find((x) => x.id === 'bestertag').datum));
+  ok('GET: Barquote = CASH durch Truck', f('bar', fl3).gross === bw.prozent(truckD.filter((t) => t.payment_type === 'CASH').length / truckD.length, 1, 99));
+  ok('GET: Antwort ohne SumUp-Rohdaten', !/tx-id|TC0|kubi\.kasse|47\.11|amRand|Ayşe|VISA|contactless/.test(r.roh), (r.roh.match(/tx-id|TC0|kubi\.kasse|47\.11|amRand|Ayşe|VISA|contactless/) || [''])[0]);
+  daten.set('cockpit|wrapped:eingaben:2026', JSON.stringify({ burger: 6480, tage: 142 }));
+  ip++;
+  r = await get(tokenAdmin, { jahr: '2026' });
+  ok('GET: Kubis tage haben Vorrang vor SumUp', f('tage', r.d.folien).gross === '142' && !f('tage', r.d.folien).quelle);
+
+  global.fetch = sumupAttrappe(D, { status: 401 });
+  daten.delete('cockpit|' + KEY);
+  ip++;
+  r = await post(wrapped, { jahr: 2026, sumup: 'weiter' }, null, { 'x-gnc-sitzung': tokenAdmin });
+  ok('SumUp 401 über die Function: 200 mit zustand fehler und Code', r.s === 200 && r.d.sumup.zustand === 'fehler' && r.d.sumup.fehler === 'nicht_erlaubt');
+  ip++;
+  r = await get(tokenAdmin, { jahr: '2026' });
+  ok('Nach dem Fehler: keine SumUp-Folien, Fehler im Stand', r.d.sumup.fehler === 'nicht_erlaubt' && !r.d.folien.some((x) => ['bestellungen', 'bestertag', 'stunde', 'bar'].includes(x.id)));
+  global.fetch = fetchVorher;
 
   console.log('\n' + (n - fehler) + ' von ' + n + ' grün');
   process.exit(fehler ? 1 : 0);

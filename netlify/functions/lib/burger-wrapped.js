@@ -22,6 +22,14 @@
  * artikel[<id>] mit. Burger, Beilagen, Dips und das doppelte Patty kommen
  * deshalb alle aus artikel; haupt (nur Hauptartikel je Zeile) bleibt außen vor.
  *
+ * ZAHLEN AUS SUMUP (Teil D)
+ * ------------------------
+ * lib/sumup-jahr.js zählt die Zahlungen des Jahres (Terminal, bar, online).
+ * Ist der Abgleich fertig und sind es mindestens 100 Bestellungen, kommen
+ * die Folien bestellungen, bestertag, stunde und bar dazu; tage und
+ * wochentag nehmen dann SumUp als Quelle („aus meiner Kasse“). Kubis
+ * Eingabe für tage hat Vorrang.
+ *
  * DOPPELTES PATTY
  * ---------------
  * Gezählt wird der Bestandteil 'extra-double' plus die Burger, die schon
@@ -37,6 +45,9 @@ const MIN_BESTELLUNGEN = 20;   // darunter sagen Lieblinge und Anteile nichts
 const WOCHENTAGE = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const NNBSP = '\u202F';        // schmales geschütztes Leerzeichen vor %
 const QUELLE = 'aus euren Online-Bestellungen';
+const KASSE = 'aus meiner Kasse';
+const MIN_SUMUP = 100;         // SumUp-Folien erst ab so vielen Bestellungen
+const MONATE = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 const EXTRA_DOUBLE = 'extra-double';
 
 const TEXT = {
@@ -49,6 +60,8 @@ const TEXT = {
   orte: 'verschiedene Orte habe ich angesteuert.',
   nummer1: 'Eure Nummer 1',
   wochentag: 'war euer Burger-Tag. Da habt ihr am meisten bestellt.',
+  stunde: 'Um diese Zeit war bei mir am meisten los.',
+  bar: 'habt ihr bei mir bar bezahlt. Der Rest lief über Karte und Handy.',
   liefern: 'habt ihr euch liefern lassen. Alle anderen holten direkt bei mir ab.',
   beilageSuess: 'eurer Pommes waren Süßkartoffel.',
   beilageKlassisch: 'eurer Pommes waren klassisch.',
@@ -70,6 +83,11 @@ function prozent(anteil, min, max) {
   if (min != null) p = Math.max(min, p);
   if (max != null) p = Math.min(max, p);
   return p + NNBSP + '%';
+}
+/** '2026-08-14' -> "14. August" */
+function tagMonat(d) {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(d || ''));
+  return m ? Number(m[2]) + '. ' + MONATE[Number(m[1]) - 1] : '';
 }
 /** 4.86 -> "4,9" */
 function komma(x) {
@@ -230,7 +248,8 @@ function kennzahlen(tage, sk) {
  * Liste der Folien in fester Reihenfolge. Eine Folie erscheint nur, wenn ihre
  * Bedingung erfüllt ist. Jede Folie trägt ihre Werte und die fertigen Texte
  * (gross, text, kicker, extra, quelle); gezeichnet wird im Admin-Tool.
- * @param {{jahr, basis, shop, google, eingaben}} d
+ * @param {{jahr, basis, shop, google, eingaben, sumup}} d
+ *   sumup: Auswertung aus lib/sumup-jahr.js (auswertung) oder null
  */
 function folien(d) {
   const jahr = Number(d && d.jahr);
@@ -238,14 +257,51 @@ function folien(d) {
   const shop = (d && d.shop) || {};
   const bestellungen = (d && d.basis && Number(d.basis.bestellungen)) || 0;
   const genug = bestellungen >= MIN_BESTELLUNGEN;
+  const s0 = d && d.sumup;
+  const su = s0 && s0.fertig === true && (Number(s0.gesamt) || 0) >= MIN_SUMUP ? s0 : null;
   const out = [];
+  const eingabe = (f) => {
+    const n = Number(e[f]);
+    if (Number.isInteger(n) && n > 0) out.push({ id: f, zahl: n, gross: zahl(n), text: TEXT[f] });
+  };
 
   out.push({ id: 'start', jahr, gross: 'Mein ' + jahr, text: TEXT.start });
 
-  for (const f of FELDER) {
-    const n = Number(e[f]);
-    if (Number.isInteger(n) && n > 0) out.push({ id: f, zahl: n, gross: zahl(n), text: TEXT[f] });
+  if (su) {
+    out.push({ id: 'bestellungen', zahl: su.gesamt, gross: zahl(su.gesamt), text: 'Bestellungen habe ich ' + jahr + ' für euch fertig gemacht.', quelle: KASSE });
   }
+  eingabe('burger');
+  eingabe('pommes');
+
+  // Tage: Kubis Eingabe vor SumUp (Tage mit mindestens einer Truck-Zahlung)
+  const tageEin = Number(e.tage);
+  if (Number.isInteger(tageEin) && tageEin > 0) eingabe('tage');
+  else if (su && Number(su.tageTruck) >= 1) out.push({ id: 'tage', zahl: su.tageTruck, gross: zahl(su.tageTruck), text: TEXT.tage, quelle: KASSE });
+
+  if (su && su.bestertag && su.bestertag.n > 0 && tagMonat(su.bestertag.datum)) {
+    const n = su.bestertag.n;
+    out.push({
+      id: 'bestertag', datum: su.bestertag.datum, n,
+      gross: tagMonat(su.bestertag.datum), text: 'war mein stärkster Tag: ' + zahl(n) + (n === 1 ? ' Bestellung.' : ' Bestellungen.'), quelle: KASSE,
+    });
+  }
+
+  if (su && su.wochentag) {
+    out.push({ id: 'wochentag', tag: su.wochentag.tag, anteil: su.wochentag.anteil, gross: WOCHENTAGE[su.wochentag.tag], text: TEXT.wochentag, quelle: KASSE });
+  } else if (genug && shop.wochentag) {
+    out.push({
+      id: 'wochentag', tag: shop.wochentag.tag, anteil: shop.wochentag.anteil,
+      gross: WOCHENTAGE[shop.wochentag.tag], text: TEXT.wochentag, quelle: QUELLE,
+    });
+  }
+
+  if (su && (Number(su.truck) || 0) >= MIN_SUMUP && su.stunde) {
+    out.push({ id: 'stunde', stunde: su.stunde.stunde, gross: su.stunde.stunde + ' Uhr', text: TEXT.stunde, quelle: KASSE });
+  }
+
+  eingabe('events');
+  eingabe('km');
+  eingabe('orte');
 
   const top = Array.isArray(shop.burgerTop) ? shop.burgerTop.filter((b) => b && b.stueck > 0) : [];
   if (genug && top.length) {
@@ -257,13 +313,6 @@ function folien(d) {
       gross: top[0].name,
       text: plaetze.join(' · ') || null,
       quelle: QUELLE,
-    });
-  }
-
-  if (genug && shop.wochentag) {
-    out.push({
-      id: 'wochentag', tag: shop.wochentag.tag, anteil: shop.wochentag.anteil,
-      gross: WOCHENTAGE[shop.wochentag.tag], text: TEXT.wochentag, quelle: QUELLE,
     });
   }
 
@@ -295,6 +344,11 @@ function folien(d) {
     out.push({ id: 'doppelt', anteil: dp.anteil, n, gross: 'Jeder ' + n + '.', text: TEXT.doppelt, quelle: QUELLE });
   }
 
+  // Barquote: CASH geteilt durch alle Truck-Zahlungen, nur wenn es Bar und Karte gab
+  if (su && (Number(su.cash) || 0) > 0 && (Number(su.pos) || 0) > 0 && typeof su.bar === 'number') {
+    out.push({ id: 'bar', anteil: su.bar, gross: prozent(su.bar, 1, 99), text: TEXT.bar, quelle: KASSE });
+  }
+
   const g = d && d.google;
   if (g && typeof g.rating === 'number' && typeof g.total === 'number' && g.rating >= 4.5 && g.total >= 20) {
     out.push({
@@ -312,8 +366,8 @@ function folien(d) {
 }
 
 module.exports = {
-  FELDER, MAX_ZAHL, MAX_HIGHLIGHT, MIN_BESTELLUNGEN, WOCHENTAGE, QUELLE,
-  zahl, prozent, komma,
+  FELDER, MAX_ZAHL, MAX_HIGHLIGHT, MIN_BESTELLUNGEN, MIN_SUMUP, WOCHENTAGE, QUELLE, KASSE,
+  zahl, prozent, komma, tagMonat,
   standardJahr, erlaubteJahre, jahrAus,
   pruefeEingaben, eingabenFuerAntwort,
   kennzahlen, folien,

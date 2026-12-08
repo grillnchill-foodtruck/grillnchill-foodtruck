@@ -1,0 +1,450 @@
+/**
+ * lib/sumup-jahr.js
+ * ----------------------------------------------------------------------------
+ * Liest die Zahlungen eines Jahres aus SumUp und macht daraus reine Zählwerte
+ * für das Burger Wrapped (burger-wrapped.js, POST { jahr, sumup: 'weiter' }).
+ * fetch (holen) und Speicher kommen als Argument herein; getestet in
+ * werkzeug/wrapped-test.js mit Attrappen.
+ *
+ * WAS GEZÄHLT WIRD
+ * ----------------
+ * GET https://api.sumup.com/v2.1/merchants/{code}/transactions/history,
+ * aufsteigend, nur erfolgreiche Zahlungen (statuses[]=SUCCESSFUL,
+ * types[]=PAYMENT; die Logik prüft beides noch einmal selbst).
+ *   Truck  = alle Zahlarten außer ECOM (Terminal POS, bar erfasst CASH, Rest)
+ *   Gesamt = Truck + ECOM
+ * Gutschein- und Pass-Käufe zählen nie (Beschreibung aus giftcard-checkout.js
+ * und burger-pass.js). Online bestellt und bar oder am Terminal bezahlt landet
+ * als CASH oder POS, online bezahlt als ECOM: jede Bestellung zählt einmal.
+ * Tag, Stunde und Wochentag in Europe/Berlin; das Jahr läuft vom 1.1. 00:00
+ * bis 31.12. 24:00 Berliner Zeit.
+ *
+ * ZUSTAND (Store 'cockpit', Schlüssel wrapped:sumup:<jahr>)
+ * ---------------------------------------------------------
+ *   { v: 1, jahr, bis, amRand, anzahl: { POS, CASH, ECOM, sonst },
+ *     tage: { 'YYYY-MM-DD': [gesamt, truck] }, stunden: [24, nur Truck],
+ *     wochentage: [7, gesamt], produkte: null, probe, fertig, offen,
+ *     aktualisiert, fehler }
+ * Nichts davon ist roh aus SumUp: keine IDs, keine Mails, keine Beträge,
+ * keine Beschreibungen. Einzige Ausnahme sind die transaction_code-Werte in
+ * amRand (Zahlungen genau zur Zeit bis), damit sie beim Fortsetzen nicht
+ * doppelt zählen. Der Link zur nächsten Seite wird nicht gespeichert: Er
+ * trägt mit oldest_ref eine SumUp-Kennung.
+ *
+ * ETAPPEN UND DOPPELTES ZÄHLEN
+ * ----------------------------
+ * Eine Etappe arbeitet höchstens GRENZEN.zeitMs und speichert nach jeder
+ * Seite. Innerhalb der Etappe folgt sie links rel=next; jede neue Etappe
+ * beginnt mit oldest_time = bis und überspringt Zahlungen mit
+ * timestamp === bis, deren transaction_code in amRand steht. Gespeichert wird
+ * mit etag (getWithMetadata + onlyIfMatch, beim ersten Mal onlyIfNew). Laufen
+ * zwei Abgleiche gleichzeitig, verliert einer beim Speichern und gibt den
+ * gespeicherten Stand zurück; gezählt wird nur einmal.
+ * fertig: das Jahr wurde einmal bis zum Ende gelesen (bleibt danach true,
+ * spätere Abgleiche holen nur das Neue ab bis). offen: die letzte Etappe
+ * endete vor der letzten Seite.
+ *
+ * ARTIKEL-PROBE
+ * -------------
+ * Nur beim ersten Abgleich eines Jahres: Das Jahr bis zum Start wird in 20
+ * gleich lange Fächer geteilt; je Fach wird die erste Truck-Zahlung einzeln
+ * abgerufen (höchstens 4 gleichzeitig) und nur festgehalten, ob sie Artikel
+ * trägt, dazu höchstens 15 Artikelnamen mit Stückzahl. Ob sich ein voller
+ * Artikel-Abgleich lohnt, entscheidet Kubi nach dem Live-Test; produkte
+ * bleibt deshalb null.
+ * ----------------------------------------------------------------------------
+ */
+
+const tw = require('./tageswerte');
+
+const API = 'https://api.sumup.com/v2.1/merchants/';
+const GRENZEN = {
+  zeitMs: 5500,        // danach keine neue Seite mehr beginnen (Function-Limit 10 s)
+  abrufMs: 3000,       // Frist je Abruf bei SumUp
+  seite: 100,          // limit je Seite
+  seitenMax: 60,       // Sicherung gegen endlose Links
+  leerMax: 3,          // Seiten ohne Neues, die über das Zeitbudget hinaus noch geholt werden ...
+  leerZugabeMs: 1500,  // ... aber nur in dieser Zugabe
+  probe: 20,           // Einzelabrufe beim ersten Abgleich
+  probeParallel: 4,
+  namenMax: 15,
+  amRandMax: 500,
+};
+const ARTEN = ['POS', 'CASH', 'ECOM'];
+
+const KEY = (jahr) => 'wrapped:sumup:' + jahr;
+
+/* ---------------- Zeit ---------------- */
+
+const fmtStunde = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Berlin', hour: 'numeric', hourCycle: 'h23' });
+function berlinStunde(ms) {
+  const p = fmtStunde.formatToParts(new Date(ms)).find((x) => x.type === 'hour');
+  return p ? Number(p.value) % 24 : 0;
+}
+const wochentagVon = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
+
+/** Jahr in Berliner Zeit: von (eingeschlossen) bis (ausgeschlossen), in ms */
+function jahresFenster(jahr) {
+  return { von: tw.berlinMitternacht(jahr + '-01-01'), bis: tw.berlinMitternacht((Number(jahr) + 1) + '-01-01') };
+}
+
+/* ---------------- Gutscheine und Pässe ---------------- */
+
+/** giftcard-checkout.js: „Grilln Chill Geschenkgutschein 50 EUR[ - Name]“
+    burger-pass.js:       „Grilln Chill <Passname> <n> Menues[ - Name]“ */
+function istGutscheinOderPass(text) {
+  const t = String(text == null ? '' : text).trim();
+  return /^Grilln Chill Geschenkgutschein\b/.test(t) || /^Grilln Chill .{1,40} \d{1,3} Menues(?: - |$)/.test(t);
+}
+
+/* ---------------- Zustand ---------------- */
+
+function leer(jahr) {
+  return {
+    v: 1, jahr: Number(jahr), bis: null, amRand: [],
+    anzahl: { POS: 0, CASH: 0, ECOM: 0, sonst: 0 },
+    tage: {}, stunden: new Array(24).fill(0), wochentage: new Array(7).fill(0),
+    produkte: null, probe: null, fertig: false, offen: false, aktualisiert: null, fehler: null,
+  };
+}
+const zahlOk = (n) => (Number.isInteger(n) && n >= 0 ? n : 0);
+/** Gespeicherten Stand prüfen; Unbrauchbares beginnt von vorn */
+function normal(roh, jahr) {
+  if (!roh || typeof roh !== 'object' || roh.v !== 1) return leer(jahr);
+  if (jahr != null && roh.jahr != null && Number(roh.jahr) !== Number(jahr)) return leer(jahr);
+  const z = leer(jahr != null ? jahr : roh.jahr);
+  z.bis = typeof roh.bis === 'string' && Number.isFinite(Date.parse(roh.bis)) ? roh.bis : null;
+  z.amRand = Array.isArray(roh.amRand) ? roh.amRand.filter((c) => typeof c === 'string').slice(0, GRENZEN.amRandMax) : [];
+  for (const a of ARTEN.concat('sonst')) z.anzahl[a] = zahlOk(roh.anzahl && roh.anzahl[a]);
+  if (roh.tage && typeof roh.tage === 'object') {
+    for (const d of Object.keys(roh.tage)) {
+      const w = roh.tage[d];
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && Array.isArray(w)) z.tage[d] = [zahlOk(w[0]), zahlOk(w[1])];
+    }
+  }
+  if (Array.isArray(roh.stunden) && roh.stunden.length === 24) z.stunden = roh.stunden.map(zahlOk);
+  if (Array.isArray(roh.wochentage) && roh.wochentage.length === 7) z.wochentage = roh.wochentage.map(zahlOk);
+  if (roh.probe && typeof roh.probe === 'object') {
+    const p = roh.probe;
+    z.probe = {
+      geprueft: zahlOk(p.geprueft), mitProdukten: zahlOk(p.mitProdukten),
+      beispiele: p.beispiele && typeof p.beispiele === 'object' ? p.beispiele : {},
+      faecher: Array.isArray(p.faecher) && p.faecher.length === GRENZEN.probe ? p.faecher.map((x) => (x ? 1 : 0)) : new Array(GRENZEN.probe).fill(0),
+      ende: Number(p.ende) || 0,
+    };
+  }
+  z.fertig = roh.fertig === true;
+  z.offen = roh.offen === true;
+  z.aktualisiert = typeof roh.aktualisiert === 'string' ? roh.aktualisiert : null;
+  z.fehler = roh.fehler === 'nicht_erlaubt' || roh.fehler === 'nicht_erreichbar' ? roh.fehler : null;
+  return z;
+}
+
+/** 'nie' | 'laeuft' | 'fertig' | 'fehler' */
+function zustandVon(z) {
+  if (!z || (!z.aktualisiert && !z.fehler)) return 'nie';
+  if (z.fehler) return 'fehler';
+  return z.fertig && !z.offen ? 'fertig' : 'laeuft';
+}
+
+/* ---------------- Zählen ---------------- */
+
+/**
+ * Eine Seite in z einrechnen. kandidaten sammelt Truck-Zahlungen für die
+ * Probe (nur im Arbeitsspeicher). Rückgabe: ob die Seite etwas Neues brachte.
+ */
+function zaehleSeite(z, items, fenster, kandidaten) {
+  let neu = false;
+  for (const t of Array.isArray(items) ? items : []) {
+    if (!t || typeof t !== 'object') continue;
+    if (t.status !== 'SUCCESSFUL') continue;
+    if (t.type != null && t.type !== 'PAYMENT') continue;
+    const ms = Date.parse(t.timestamp);
+    if (!Number.isFinite(ms) || ms < fenster.von || ms >= fenster.bis) continue;
+    const code = typeof t.transaction_code === 'string' ? t.transaction_code.slice(0, 40) : '';
+    const bisMs = z.bis ? Date.parse(z.bis) : -Infinity;
+    if (ms < bisMs) continue;                                         // schon gezählt
+    if (ms === bisMs && code && z.amRand.indexOf(code) !== -1) continue;   // Rand: schon gezählt
+    if (ms > bisMs) { z.bis = new Date(ms).toISOString(); z.amRand = []; }
+    if (code && z.amRand.length < GRENZEN.amRandMax) z.amRand.push(code);
+    neu = true;
+    if (istGutscheinOderPass(t.product_summary)) continue;
+
+    const art = ARTEN.indexOf(t.payment_type) !== -1 ? t.payment_type : 'sonst';
+    const truck = art !== 'ECOM';
+    const d = tw.berlinDate(ms);
+    z.anzahl[art]++;
+    const tag = z.tage[d] || (z.tage[d] = [0, 0]);
+    tag[0]++;
+    if (truck) { tag[1]++; z.stunden[berlinStunde(ms)]++; }
+    z.wochentage[wochentagVon(d)]++;
+
+    const p = z.probe;
+    if (truck && kandidaten && p && ms < p.ende && typeof t.id === 'string' && t.id) {
+      const fach = Math.floor((ms - fenster.von) / ((p.ende - fenster.von) / GRENZEN.probe));
+      if (fach >= 0 && fach < GRENZEN.probe && !p.faecher[fach] && !kandidaten.some((k) => k.fach === fach)) kandidaten.push({ fach, id: t.id });
+    }
+  }
+  return neu;
+}
+
+/* ---------------- SumUp abrufen ---------------- */
+
+async function mitFrist(holen, url, apiKey, ms) {
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  const t = ac ? setTimeout(() => ac.abort(), ms) : null;
+  if (t && t.unref) t.unref();
+  try {
+    return await holen(url, { headers: { Authorization: 'Bearer ' + apiKey, Accept: 'application/json' }, signal: ac ? ac.signal : undefined });
+  } finally {
+    if (t) clearTimeout(t);
+  }
+}
+
+function listeUrl(merchant, von, bis) {
+  const q = new URLSearchParams();
+  q.set('order', 'ascending');
+  q.set('limit', String(GRENZEN.seite));
+  q.append('statuses[]', 'SUCCESSFUL');
+  q.append('types[]', 'PAYMENT');
+  q.set('oldest_time', new Date(von).toISOString());
+  q.set('newest_time', new Date(bis).toISOString());
+  return API + encodeURIComponent(merchant) + '/transactions/history?' + q.toString();
+}
+/** Nächste Seite: nur der Querystring aus links, immer an denselben Endpunkt */
+function folgeUrl(merchant, links) {
+  const l = Array.isArray(links) ? links.find((x) => x && x.rel === 'next' && typeof x.href === 'string') : null;
+  if (!l) return null;
+  let q = l.href.trim();
+  if (/^https?:\/\//i.test(q)) { try { q = new URL(q).search; } catch (e) { return null; } }
+  q = q.indexOf('?') !== -1 ? q.slice(q.indexOf('?') + 1) : q;
+  if (!q || q.length > 2000 || /[\s#]/.test(q)) return null;
+  return API + encodeURIComponent(merchant) + '/transactions/history?' + q;
+}
+
+const NAME_MAX = 40;
+function artikelName(n) {
+  return String(n == null ? '' : n)
+    .replace(/[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁠-⁩﻿]/g, ' ')
+    .replace(/<[^>]*>?/g, ' ')
+    .replace(/[<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, NAME_MAX);
+}
+
+/** Einzelabruf: Liste der Artikel [{ name, stueck }] oder null, wenn er scheitert */
+async function artikelVon(o, id) {
+  try {
+    const url = API + encodeURIComponent(o.merchant) + '/transactions?id=' + encodeURIComponent(id);
+    const res = await mitFrist(o.holen, url, o.apiKey, GRENZEN.abrufMs);
+    if (!res || !res.ok) return null;
+    const d = await res.json();
+    const p = d && Array.isArray(d.products) ? d.products : [];
+    return p.map((x) => ({ name: artikelName(x && x.name), stueck: Math.max(1, Math.min(999, Math.round(Number(x && x.quantity) || 1))) })).filter((x) => x.name);
+  } catch (e) {
+    return null;
+  }
+}
+
+async function probeHolen(z, kandidaten, o, zeitUebrig) {
+  const p = z.probe;
+  for (let i = 0; i < kandidaten.length; i += GRENZEN.probeParallel) {
+    if (!zeitUebrig()) return;
+    const welle = kandidaten.slice(i, i + GRENZEN.probeParallel);
+    const erg = await Promise.all(welle.map((k) => artikelVon(o, k.id)));
+    welle.forEach((k, j) => {
+      p.faecher[k.fach] = 1;
+      const liste = erg[j];
+      if (!liste) return;
+      p.geprueft++;
+      if (liste.length) p.mitProdukten++;
+      for (const a of liste) {
+        if (p.beispiele[a.name] == null && Object.keys(p.beispiele).length >= GRENZEN.namenMax) continue;
+        p.beispiele[a.name] = (p.beispiele[a.name] || 0) + a.stueck;
+      }
+    });
+  }
+}
+
+/* ---------------- Speichern mit etag ---------------- */
+
+async function lesen(store, key) {
+  if (typeof store.getWithMetadata === 'function') {
+    const g = await store.getWithMetadata(key, { type: 'json' });
+    return g ? { data: g.data, etag: g.etag || null, da: true } : { data: null, etag: null, da: false };
+  }
+  const d = await store.get(key, { type: 'json' });
+  return { data: d, etag: null, da: d != null };
+}
+/** true, wenn geschrieben; sonst hat inzwischen jemand anders gespeichert */
+async function schreiben(store, key, z, stand) {
+  const bed = stand.da ? (stand.etag ? { onlyIfMatch: stand.etag } : {}) : { onlyIfNew: true };
+  const r = await store.setJSON(key, z, bed);
+  if (r && r.modified === false) return false;
+  stand.da = true;
+  stand.etag = (r && r.etag) || null;
+  if (!stand.etag && typeof store.getWithMetadata === 'function') {
+    const g = await store.getWithMetadata(key, { type: 'json' });
+    stand.etag = (g && g.etag) || null;
+  }
+  return true;
+}
+
+/* ---------------- Eine Etappe ---------------- */
+
+/**
+ * @param {object} o
+ *   jahr, store, holen (fetch), merchant, apiKey,
+ *   jetzt    Zeitpunkt „jetzt“ in ms (Ende des Fensters im laufenden Jahr)
+ *   uhr      Funktion für das Zeitbudget (Vorgabe Date.now), start (ms), budgetMs
+ * @returns {Promise<{ zustand: object, konflikt?: true }>}
+ */
+async function weiter(o) {
+  const uhr = typeof o.uhr === 'function' ? o.uhr : Date.now;
+  const start = o.start != null ? o.start : uhr();
+  const budget = o.budgetMs != null ? o.budgetMs : GRENZEN.zeitMs;
+  const jetzt = o.jetzt != null ? o.jetzt : Date.now();
+  const key = KEY(o.jahr);
+  const zeitUebrig = () => uhr() - start < budget;
+  // Brachte eine Seite nichts Neues (alles am Rand schon gezählt), darf die
+  // Etappe kurz überziehen, damit sie nie auf derselben Seite stehen bleibt
+  const zugabe = () => uhr() - start < budget + GRENZEN.leerZugabeMs;
+
+  const stand = await lesen(o.store, key);
+  let z = normal(stand.data, o.jahr);
+  const fenster = jahresFenster(o.jahr);
+  const ende = Math.min(jetzt, fenster.bis);
+  const zeitstempel = () => new Date(jetzt).toISOString();
+
+  const fehler = async (code) => {
+    const k = JSON.parse(JSON.stringify(z));
+    k.fehler = code;
+    k.aktualisiert = zeitstempel();
+    if (!(await schreiben(o.store, key, k, stand))) return { zustand: normal((await lesen(o.store, key)).data, o.jahr), konflikt: true };
+    return { zustand: k };
+  };
+
+  if (!o.apiKey || !o.merchant) {
+    console.error('sumup-jahr: SUMUP_API_KEY oder SUMUP_MERCHANT_CODE fehlt');
+    return fehler('nicht_erreichbar');
+  }
+  if (ende <= fenster.von) return { zustand: z };
+
+  // Probe nur, solange das Jahr noch nie eingelesen wurde
+  if (!z.fertig && !z.probe) z.probe = { geprueft: 0, mitProdukten: 0, beispiele: {}, faecher: new Array(GRENZEN.probe).fill(0), ende };
+
+  // newest_time: jetzt, im Vorjahr der letzte Augenblick des 31.12. (Berlin)
+  let url = listeUrl(o.merchant, z.bis ? Date.parse(z.bis) : fenster.von, Math.min(ende, fenster.bis - 1));
+  let seiten = 0, leer = 0, zuletztNeu = true;
+  while (url && seiten < GRENZEN.seitenMax) {
+    if (!zeitUebrig() && (zuletztNeu || leer >= GRENZEN.leerMax || !zugabe())) break;
+    if (!zuletztNeu) leer++;
+    seiten++;
+    let res, daten;
+    try {
+      res = await mitFrist(o.holen, url, o.apiKey, GRENZEN.abrufMs);
+    } catch (e) {
+      console.error('sumup-jahr: SumUp nicht erreichbar');
+      return fehler('nicht_erreichbar');
+    }
+    if (res.status === 401 || res.status === 403) {
+      console.error('sumup-jahr: SumUp verweigert das Lesen (' + res.status + ')');
+      return fehler('nicht_erlaubt');
+    }
+    if (!res.ok) {
+      console.error('sumup-jahr: SumUp antwortet ' + res.status);
+      return fehler('nicht_erreichbar');
+    }
+    try { daten = await res.json(); } catch (e) { daten = null; }
+    if (!daten || typeof daten !== 'object') {
+      console.error('sumup-jahr: Antwort ohne JSON');
+      return fehler('nicht_erreichbar');
+    }
+
+    const k = JSON.parse(JSON.stringify(z));
+    const kandidaten = [];
+    zuletztNeu = zaehleSeite(k, daten.items, fenster, k.probe && !k.fertig ? kandidaten : null);
+    if (kandidaten.length) await probeHolen(k, kandidaten, o, zeitUebrig);
+    const naechste = folgeUrl(o.merchant, daten.links);
+    k.offen = !!naechste;
+    if (!naechste) k.fertig = true;
+    k.fehler = null;
+    k.aktualisiert = zeitstempel();
+    if (!(await schreiben(o.store, key, k, stand))) {
+      return { zustand: normal((await lesen(o.store, key)).data, o.jahr), konflikt: true };
+    }
+    z = k;
+    url = naechste;
+  }
+  return { zustand: z };
+}
+
+/* ---------------- Auswertung ---------------- */
+
+/** Zählwerte für die Folien (lib/burger-wrapped.js). null ohne Zustand. */
+function auswertung(roh) {
+  if (!roh || typeof roh !== 'object') return null;
+  const z = normal(roh, roh.jahr);
+  const a = z.anzahl;
+  const truck = a.POS + a.CASH + a.sonst;
+  const gesamt = truck + a.ECOM;
+  let tageTruck = 0, bestertag = null;
+  for (const d of Object.keys(z.tage).sort()) {
+    const [g, t] = z.tage[d];
+    if (t > 0) tageTruck++;
+    if (g > 0 && (!bestertag || g > bestertag.n)) bestertag = { datum: d, n: g };
+  }
+  let wochentag = null;
+  for (const tag of [1, 2, 3, 4, 5, 6, 0]) {   // Montag zuerst bei Gleichstand
+    const n = z.wochentage[tag];
+    if (n > 0 && (!wochentag || n > wochentag.n)) wochentag = { tag, n };
+  }
+  if (wochentag) wochentag.anteil = gesamt ? wochentag.n / gesamt : 0;
+  let stunde = null;
+  for (let h = 0; h < 24; h++) if (z.stunden[h] > 0 && (!stunde || z.stunden[h] > stunde.n)) stunde = { stunde: h, n: z.stunden[h] };
+  return {
+    fertig: z.fertig, gesamt, truck, online: a.ECOM, pos: a.POS, cash: a.CASH, sonst: a.sonst,
+    tageTruck, bestertag, wochentag, stunde, bar: truck ? a.CASH / truck : null,
+  };
+}
+
+/** Barquote in ganzen Prozent; 1 bis 99, wenn es beides gibt (wie beim Liefern-Anteil) */
+function barProzent(cash, truck) {
+  if (!truck) return null;
+  if (cash <= 0) return 0;
+  if (cash >= truck) return 100;
+  return Math.min(99, Math.max(1, Math.round(cash / truck * 100)));
+}
+
+/** Für den Browser: nur Zustand und Zählwerte, keine Codes */
+function fuerAntwort(roh) {
+  const z = roh && typeof roh === 'object' ? normal(roh, roh.jahr) : null;
+  if (!z) return { zustand: 'nie', fehler: null, anzahl: 0, bis: null, bar: null, probe: null, aktualisiert: null };
+  const a = z.anzahl;
+  const truck = a.POS + a.CASH + a.sonst;
+  let probe = null;
+  if (z.probe && z.probe.geprueft > 0) {
+    probe = {
+      geprueft: z.probe.geprueft,
+      mitProdukten: z.probe.mitProdukten,
+      beispiele: Object.keys(z.probe.beispiele).map((n) => [artikelName(n), Number(z.probe.beispiele[n]) || 0])
+        .filter((x) => x[0]).sort((x, y) => y[1] - x[1]).slice(0, GRENZEN.namenMax).map((x) => x[0]),
+    };
+  }
+  return {
+    zustand: zustandVon(z),
+    fehler: z.fehler,
+    anzahl: truck + a.ECOM,
+    bis: z.bis ? tw.berlinDate(Date.parse(z.bis)) : null,
+    bar: barProzent(a.CASH, truck),
+    probe,
+    aktualisiert: z.aktualisiert,
+  };
+}
+
+module.exports = {
+  KEY, GRENZEN,
+  jahresFenster, istGutscheinOderPass, zustandVon,
+  weiter, auswertung, fuerAntwort, barProzent,
+};
