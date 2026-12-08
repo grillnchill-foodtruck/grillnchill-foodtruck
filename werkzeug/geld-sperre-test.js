@@ -38,6 +38,9 @@
  *      die Idempotenz-Hülle keine Antwort gemerkt hat. Gegenproben: neue
  *      Bestellung, alte Sperre ohne Datensatz und offener SumUp-Datensatz
  *      bekommen den Firmencheck wie bisher.
+ *  11  Gesamtprüfung Minor 3: Brevo oder Telegram hängen. Je Aufruf gilt
+ *      eine Frist von 4 s; Zeitablauf wirkt wie ein Fehler des Dienstes
+ *      (Brevo: 502, Sperre weg, Bestellung offen; Telegram: still, 200).
  *
  * Alle Werte sind erfunden. Echte Mails und Zahlungen gibt es nicht.
  * ----------------------------------------------------------------------------
@@ -125,9 +128,16 @@ const netz = [];
 const SUMUP = new Map();      // checkoutId -> { status, ref }
 let brevoStoerung = false;    // true: Brevo antwortet 500
 let brevoLangsam = 0;         // ms zusätzlich je Brevo-Aufruf (Halter hält die Sperre länger)
+let haengt = null;            // (url, body) => true: der Dienst antwortet nie, nur der Abbruch (Frist) beendet den Aufruf
 global.fetch = async (url, opts) => {
   const u = String(url);
   netz.push({ url: u, body: (opts && opts.body) || '' });
+  if (haengt && haengt(u, String((opts && opts.body) || ''))) {
+    return new Promise((_, nein) => {
+      const sig = opts && opts.signal;
+      if (sig) sig.addEventListener('abort', () => nein(new Error('abgebrochen')));
+    });
+  }
   await warte(40);            // Brevo, Telegram und SumUp brauchen in echt länger als der Speicher
   if (u.includes('api.brevo.com')) {
     if (brevoLangsam) await warte(brevoLangsam);
@@ -577,6 +587,34 @@ function einmalBestaetigt(was, rs, ref) {
       ok('[10e] offener SumUp-Datensatz (pending) mit derselben Referenz: Firmencheck wie bisher (403)',
         ist403(r) && brevo().length === 0 && status(ref) === 'pending', r.statusCode + ' ' + r.body);
     }
+  }
+
+  /* 11) Gesamtprüfung Minor 3: Frist für Brevo und Telegram ---------------- */
+  console.log('\n[11] Brevo oder Telegram hängen: Frist von 4 s je Aufruf (Gesamtprüfung Minor 3)');
+  {
+    // Ohne Frist hinge der Aufruf bis zum Abbruch der Function (10 s). Der
+    // Test wartet höchstens 7 s, damit er ohne Frist rot wird statt zu hängen.
+    const mitDeckel = (p) => Promise.race([p, warte(7000).then(() => 'haengt')]);
+    const refB = neueRef(); const oB = bestellung(refB); offen(refB, oB);
+    const refT = neueRef(); const oT = bestellung(refT); offen(refT, oT);
+    // Bestellung B: beide Brevo-Mails hängen. Bestellung T: nur das Telegramm hängt.
+    haengt = (u, b) => (u.includes('api.brevo.com') && b.includes(refB)) || (u.includes('api.telegram.org') && b.includes(refT));
+    netz.length = 0;
+    const t0 = Date.now();
+    const [rB, rT] = await Promise.all([
+      mitDeckel(mail.handler(intern(oB))).then((r) => ({ r, ms: Date.now() - t0 })),
+      mitDeckel(mail.handler(intern(oT))).then((r) => ({ r, ms: Date.now() - t0 })),
+    ]);
+    haengt = null;
+    ok('[11] Brevo hängt: nach etwa 4 s Antwort >= 500 statt Hängen bis zum Limit',
+      rB.r !== 'haengt' && rB.r.statusCode >= 500 && rB.ms >= 3500 && rB.ms < 6500,
+      (rB.r === 'haengt' ? 'hängt nach 7 s noch' : rB.r.statusCode + ' ' + rB.r.body) + ', ' + rB.ms + ' ms');
+    ok('[11] … Sperre gelöst, Bestellung offen (Abgleich oder Webhook versuchen neu)',
+      lies('orders', 'ol:' + refB) === null && status(refB) === 'pending',
+      'ol: ' + JSON.stringify(lies('orders', 'ol:' + refB)) + ', o: ' + status(refB));
+    ok('[11] Telegram hängt: nach etwa 4 s 200 mit beiden Mails, Bestellung completed',
+      rT.r !== 'haengt' && rT.r.statusCode === 200 && body(rT.r).sent === 2 && status(refT) === 'completed' && rT.ms >= 3500 && rT.ms < 6500,
+      (rT.r === 'haengt' ? 'hängt nach 7 s noch' : rT.r.statusCode + ' ' + rT.r.body) + ', ' + rT.ms + ' ms');
   }
 
   console.log(`\n${n - fehler} von ${n} grün`);

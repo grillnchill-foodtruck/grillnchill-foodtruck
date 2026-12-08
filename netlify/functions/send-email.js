@@ -79,6 +79,13 @@ const { schutz, saeubern, istIntern, grenzen } = require('./lib/bremse');
 const { statusLink: statusLinkBauen } = require('./lib/statuslink');
 const { vergebeAbholnr, abholTagFuer, nrText } = require('./lib/abholnummer');
 const firmen = require('./lib/firmen');   // Firmen-Mittag auf Monatsrechnung (Paket firmen)
+const { abrufMitFrist } = require('./lib/kasse-abloesen');   // Aufruf mit Frist (AbortController)
+
+/* Frist je Aufruf an Brevo und Telegram bei der Bestellbestätigung
+   (Gesamtprüfung Minor 3). Hängt ein Dienst, bricht Netlify die Function
+   sonst nach 10 s ab, ohne dass finally die Sperre löst. Zeitablauf zählt
+   wie ein Fehler des Dienstes: Brevo → 502, Telegram → still weiter. */
+const VERSAND_FRIST_MS = 4000;
 
 /* Speisekarte: nur für die Anzeige, welches Menü aufs Haus geht. Fehlt sie,
    steht im Ticket eben nur „Menü aufs Haus“ ohne Namen. */
@@ -1152,8 +1159,9 @@ function buildCateringConfirmationEmail(c) {
 //  Brevo API-Aufruf
 // ============================================================
 
-async function sendViaBreve(apiKey, senderEmail, senderName, recipient, subject, htmlBody, attachments) {
-  const response = await fetch(BREVO_API_URL, {
+// fristMs: optional, Frist in ms für diesen Aufruf (Zeitablauf wirft wie ein Fehler)
+async function sendViaBreve(apiKey, senderEmail, senderName, recipient, subject, htmlBody, attachments, fristMs) {
+  const optionen = {
     method: 'POST',
     headers: {
       'accept': 'application/json',
@@ -1168,9 +1176,15 @@ async function sendViaBreve(apiKey, senderEmail, senderName, recipient, subject,
       // Anhaenge (Rechnung als PDF + XRechnung). Brevo erwartet Base64.
       ...(attachments && attachments.length ? { attachment: attachments } : {}),
     }),
-  });
+  };
 
-  const data = await response.json().catch(() => null);
+  let response, data;
+  if (fristMs) {
+    ({ res: response, daten: data } = await abrufMitFrist(BREVO_API_URL, optionen, fristMs));
+  } else {
+    response = await fetch(BREVO_API_URL, optionen);
+    data = await response.json().catch(() => null);
+  }
   if (!response.ok) {
     throw new Error(`Brevo error ${response.status}: ${data?.message || data?.code || 'Unknown'}`);
   }
@@ -1182,7 +1196,8 @@ async function sendViaBreve(apiKey, senderEmail, senderName, recipient, subject,
 // ============================================================
 
 // --- Telegram-Bestellalarm (optional, via Env-Variablen TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID) ---
-async function sendTelegram(order) {
+// fristMs: optional, Frist in ms; Zeitablauf wird wie jeder Fehler geschluckt
+async function sendTelegram(order, fristMs) {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
   if (!token || !chatId) return; // nicht konfiguriert → still überspringen
@@ -1227,11 +1242,14 @@ async function sendTelegram(order) {
     L.push(lp);
   }
   try {
-    await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+    const url = `https://api.telegram.org/bot${token}/sendMessage`;
+    const optionen = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ chat_id: chatId, text: L.join('\n'), parse_mode: 'HTML', disable_web_page_preview: true }),
-    });
+    };
+    if (fristMs) await abrufMitFrist(url, optionen, fristMs);
+    else await fetch(url, optionen);
   } catch (err) {
     // Telegram darf eine Bestellung niemals blockieren
   }
@@ -1835,13 +1853,14 @@ const mailHandler = async (event) => {
         const customerMail = buildOrderConfirmationEmail(order);
         const ownerMail = buildOwnerNotificationEmail(order, siteUrl);
 
+        // Je Aufruf höchstens VERSAND_FRIST_MS, alle drei gleichzeitig (Minor 3)
         await Promise.all([
           // Kunde und Inhaber bekommen dieselben Rechnungsdateien
           sendViaBreve(apiKey, senderEmail, senderName,
-            { email: order.email, name: order.name }, customerMail.subject, customerMail.html, anhaenge),
+            { email: order.email, name: order.name }, customerMail.subject, customerMail.html, anhaenge, VERSAND_FRIST_MS),
           sendViaBreve(apiKey, senderEmail, senderName,
-            { email: ownerEmail, name: 'Grilln Chill' }, ownerMail.subject, ownerMail.html, anhaenge),
-          sendTelegram(order),
+            { email: ownerEmail, name: 'Grilln Chill' }, ownerMail.subject, ownerMail.html, anhaenge, VERSAND_FRIST_MS),
+          sendTelegram(order, VERSAND_FRIST_MS),
         ]);
 
         // S1/S4: Treue-/Umsatz-/Referral-Gutschrift nur für verifizierte Bestellungen.
