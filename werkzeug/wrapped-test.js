@@ -854,6 +854,11 @@ function bestellung(datum, o) {
   });
   await pruefe('Katalogname: Individueller Betrag, frei getippter Text, Nummer ohne Trenner, vier Ziffern, Trenner ohne Name nicht', () =>
     [NAME.betrag, FREI, '2 Burger für Max', '1234 - Test', '12 -', '12 - ', 'Tisch 4: Max', ''].every((x) => !sa.istKatalogname(x, SK)));
+  await pruefe('Zuordnung: Namen aus dem ersten Live-Lauf (08.12.2026): Veggie Burger zählt als Classic Veggie, Kayseri Burger als Burger ohne Eintrag in der Speisekarte', () => {
+    const zu = sa.zuordnen({ '05 \u2013 Veggie Burger': 91, '00 \u2014 Kayseri Burger': 36, [NAME.cheese]: 10 }, SK);
+    return [zu.burger['classic-veg'] === 91 && zu.burgerSonder === 36 && zu.burger.cheese === 10 && zu.unbekannt.length === 0, JSON.stringify(zu)];
+  });
+  await pruefe('Zuordnung: ohne Sonder-Burger ist burgerSonder 0', () => sa.zuordnen({ [NAME.cheese]: 1 }, SK).burgerSonder === 0);
   await pruefe('Zuordnung: alle gesehenen Namen', () => {
     const zu = sa.zuordnen({ [NAME.classic]: 10, [NAME.cheese]: 8, [NAME.chili]: 6, [NAME.crispy]: 5, [NAME.kubis]: 7, [NAME.nug6]: 3, [NAME.nug9]: 2,
       [NAME.double]: 4, [NAME.pommes]: 9, [NAME.menuP]: 11, [NAME.menuS]: 5, [NAME.kola]: 12 }, SK);
@@ -1554,6 +1559,10 @@ function bestellung(datum, o) {
     const k = kasse(JAHRESNAMEN);
     return [k.fertig === true && k.burger === 6100 && k.burgerTop.map((b) => b.id).join() === 'classic,cheese,kubis' && k.beilagen.pommes === 2900 && k.beilagen.spommes === 400
       && k.dipTop.id === 'dip-mango' && nah(k.doppelt.anteil, 1800 / 6100), JSON.stringify(k)];
+  });
+  await pruefe('Kasse: Burger ohne Eintrag in der Speisekarte zählen in Summe, Anteilen und doppelt mit', () => {
+    const k = kasse({ [NAME.cheese]: 60, [NAME.kubis]: 20, '00 \u2014 Kayseri Burger': 20, [NAME.double]: 10 });
+    return [k.burger === 100 && k.burgerTop[0].id === 'cheese' && nah(k.burgerTop[0].anteil, 0.6) && k.doppelt.stueck === 30 && nah(k.doppelt.anteil, 0.3), JSON.stringify(k)];
   });
   await pruefe('Folien mit SumUp-Artikeln: Reihenfolge unverändert (19)', () => [ids(mitKasse()) === ALLE19, ids(mitKasse())]);
   await pruefe('Folie burger: Kubis Eingabe hat Vorrang (6.480, ohne Quelle)', () => { const x = f('burger', bw.folien(mitKasse())); return x.gross === '6.480' && !x.quelle; });

@@ -269,8 +269,13 @@ function kassenArtikel(aus, sk) {
   artikel.spommes = [Number(zu.spommes) || 0];
   artikel[EXTRA_DOUBLE] = [Number(zu.extraDouble) || 0];
   const s = kennzahlen([{ artikel }], sk).shop;
+  // Burger ohne Eintrag in der Speisekarte (z. B. Specials) zählen in Summe und Anteile, nicht in die Top 3
+  const sonder = Math.max(0, Math.round(Number(zu.burgerSonder) || 0));
+  const gesamt = s.burger + sonder;
+  const anteil = (n) => (gesamt ? n / gesamt : 0);
   return { fertig: aus.fertig === true, zahlungen: Number(aus.zahlungen) || 0, fehlend: Number(aus.fehlend) || 0,
-    burger: s.burger, burgerTop: s.burgerTop, beilagen: s.beilagen, dipTop: s.dipTop, doppelt: s.doppelt };
+    burger: gesamt, burgerTop: s.burgerTop.map((b) => Object.assign({}, b, { anteil: anteil(b.stueck) })), beilagen: s.beilagen, dipTop: s.dipTop,
+    doppelt: gesamt ? { stueck: s.doppelt ? s.doppelt.stueck : 0, anteil: anteil(s.doppelt ? s.doppelt.stueck : 0) } : null };
 }
 
 /** Nehmen die Folien die Artikel aus SumUp? Durchgang fertig, mindestens

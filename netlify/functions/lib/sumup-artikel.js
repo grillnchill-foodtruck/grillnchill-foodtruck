@@ -180,7 +180,12 @@ const ALIAS = {
   'menü pommes': 'pommes',            // Menü-Aufschlag: der Burger steht als eigene Zeile daneben
   'menü süßkartoffel': 'spommes',
   'double patty': 'extra-double',     // Extra, im Shop extra-double
+  'veggie burger': 'classic-veg',     // eigener Kassenartikel, im Shop die Veggie-Variante des Classic
 };
+
+/** Burger aus der Kasse ohne Eintrag in der Speisekarte (Specials, Stand 08.12.2026):
+    zählen in die Summe der Burger, aber in keine Top 3 */
+const SONDER_BURGER = ['kayseri burger'];
 
 /* ---------------- Namen ---------------- */
 
@@ -192,6 +197,7 @@ function norm(s) {
     .replace(/[^a-z0-9]/g, '');
 }
 const ALIAS_N = new Map(Object.keys(ALIAS).map((k) => [norm(k), ALIAS[k]]));
+const SONDER_N = new Set(SONDER_BURGER.map(norm));
 
 const verzeichnisse = new WeakMap();
 /** normalisierte MENU-Namen -> id und id -> Eintrag, einmal je Speisekarte */
@@ -236,11 +242,12 @@ function idVon(name, v) {
 /**
  * Gezählte Namen auf die Speisekarte verteilen (rein).
  * @returns {{ burger: object, pommes: number, spommes: number, dips: object,
- *             extraDouble: number, nuggets: number, getraenke: number, unbekannt: string[] }}
+ *             extraDouble: number, nuggets: number, getraenke: number, burgerSonder: number,
+ *             unbekannt: string[] }}
  */
 function zuordnen(namen, sk) {
   const v = verzeichnis(sk);
-  const out = { burger: {}, pommes: 0, spommes: 0, dips: {}, extraDouble: 0, nuggets: 0, getraenke: 0, unbekannt: [] };
+  const out = { burger: {}, pommes: 0, spommes: 0, dips: {}, extraDouble: 0, nuggets: 0, getraenke: 0, burgerSonder: 0, unbekannt: [] };
   const offen = new Map();
   const quelle = namen && typeof namen === 'object' ? namen : {};
   for (const roh of Object.keys(quelle)) {
@@ -257,6 +264,7 @@ function zuordnen(namen, sk) {
     else if (m && m.cat === 'dips') out.dips[id] = (out.dips[id] || 0) + stk;
     else if (m && m.cat === 'drinks') out.getraenke += stk;
     else if (m && /^nug/.test(id)) out.nuggets += stk;
+    else if (!m && SONDER_N.has(norm(name.replace(NUMMER, '')))) out.burgerSonder += stk;
     else if (!m) {
       const zeigen = anzeigeName(name);
       offen.set(zeigen, (offen.get(zeigen) || 0) + stk);
