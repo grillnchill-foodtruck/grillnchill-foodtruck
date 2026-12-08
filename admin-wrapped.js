@@ -156,6 +156,8 @@
     nicht_erlaubt: 'SumUp erlaubt das Lesen der Zahlungen mit dem hinterlegten Schlüssel nicht.',
     nicht_erreichbar: 'SumUp gerade nicht erreichbar. Später noch mal.',
     lesen: 'SumUp-Stand gerade nicht lesbar.',
+    nicht_eingerichtet: 'SumUp ist hier nicht eingerichtet.',
+    reihenfolge: 'SumUp liefert die Zahlungen nicht in der erwarteten Reihenfolge.',
   };
   /* Fehler unserer eigenen Function, nicht von SumUp (die SumUp-Texte stehen nur
      bei zustand „fehler“ in der Antwort) */
@@ -258,7 +260,7 @@
   function sumupAuto() {
     var s = D && D.sumup;
     if (SU.auto || SU.aktiv || !s || !s.aktualisiert) return;
-    if (!(s.anzahl > 0 || s.zustand === 'fertig') || s.fehler === 'nicht_erlaubt') return;
+    if (!(s.anzahl > 0 || s.zustand === 'fertig') || s.fehler === 'nicht_erlaubt' || s.fehler === 'nicht_eingerichtet' || s.fehler === 'reihenfolge') return;
     if (berlinTag(s.aktualisiert) === berlinTag(Date.now())) return;
     SU.auto = true;
     sumupLos();
@@ -345,7 +347,11 @@
     if (Array.from(h).length > 60) { feldFehler('highlight', FEHLERTEXT.too_long); return; }
     eingaben.highlight = h;
 
-    var meine = seq;
+    // Eine ältere GET-Antwort darf den gespeicherten Stand nicht überschreiben
+    // und die Erfolgsmeldung nicht verschlucken
+    var meine = ++seq;
+    laeuft = null;
+    $('wrCard').removeAttribute('aria-busy');   // das verworfene Nachladen räumt das nicht mehr selbst auf
     busy(btn, true);
     fetch(API, {
       method: 'POST',
@@ -355,6 +361,7 @@
       return res.json().catch(function () { return {}; }).then(function (d) {
         if (meine !== seq) return;
         if (res.status === 400 && d.feld) { feldFehler(d.feld, FEHLERTEXT[d.error] || 'Bitte prüfen.'); return; }
+        if (res.status === 429) { meldung('Zu viele Anfragen. Gleich noch mal.', 'err'); return; }   // kein Sperr-Toast: der spräche von Fehlversuchen
         if (typeof window.sperreGemeldet === 'function' && window.sperreGemeldet(res)) return;
         if (!res.ok || !d.ok) { meldung(res.status === 403 ? 'Nur Admins dürfen das.' : 'Nicht gespeichert. Bitte noch einmal versuchen.', 'err'); return; }
         formGeaendert = false;
@@ -912,7 +919,9 @@
     }
   }
 
-  function zeige(i, sofort) {
+  /* hand: Blättern per Hand wird mit dem Inhalt angesagt, das automatische
+     Weiterblättern nie (sonst redet der Screenreader alle 5 s dazwischen) */
+  function zeige(i, sofort, hand) {
     var n = D.folien.length;
     S.i = Math.max(0, Math.min(n - 1, i));
     S.vergangen = 0;
@@ -930,14 +939,15 @@
     S.hinten = S.vorn;
     S.vorn = ziel;
     $('wrStand').textContent = 'Folie ' + (S.i + 1) + ' von ' + n;
+    $('wrAnsageStory').textContent = hand ? 'Folie ' + (S.i + 1) + ' von ' + n + ': ' + beschreibung(D.folien[S.i]) : '';
     fortschritt();
   }
   function weiter() {
-    if (S.i < D.folien.length - 1) zeige(S.i + 1);
+    if (S.i < D.folien.length - 1) zeige(S.i + 1, false, true);
     else { S.vergangen = DAUER_MS; fortschritt(); }
   }
   function zurueck() {
-    if (S.i > 0) zeige(S.i - 1);
+    if (S.i > 0) zeige(S.i - 1, false, true);
     else { S.vergangen = 0; fortschritt(); }
   }
 
@@ -1069,6 +1079,11 @@
         + '</div>';
     });
     r.innerHTML = h;
+    // Label mit Inhalt der Folie (als Attribut gesetzt, nicht in den HTML-Text gebaut)
+    D.folien.forEach(function (f, i) {
+      var b = r.querySelector('[data-wr-gross="' + i + '"]');
+      if (b) b.setAttribute('aria-label', 'Folie ' + (i + 1) + ': ' + beschreibung(f) + ', groß ansehen');
+    });
     auswahlText();
     var arbeit = ++X.arbeit;
     var breite = X.fmt === 'breit' ? 480 : 300;
