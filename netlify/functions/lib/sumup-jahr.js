@@ -167,8 +167,9 @@ function leer(jahr) {
   };
 }
 const zahlOk = (n) => (Number.isInteger(n) && n >= 0 ? n : 0);
-/** Gespeicherten Stand prüfen; Unbrauchbares beginnt von vorn */
-function normal(roh, jahr) {
+/** Gespeicherten Stand prüfen; Unbrauchbares beginnt von vorn.
+    o.sk und o.grenzen gehen an normalProdukte (Speisekarte und Grenzen der Etappe) */
+function normal(roh, jahr, o) {
   if (!roh || typeof roh !== 'object' || roh.v !== 1) return leer(jahr);
   if (jahr != null && roh.jahr != null && Number(roh.jahr) !== Number(jahr)) return leer(jahr);
   const z = leer(jahr != null ? jahr : roh.jahr);
@@ -192,7 +193,7 @@ function normal(roh, jahr) {
       ende: Number(p.ende) || 0,
     };
   }
-  z.produkte = sa().normalProdukte(roh.produkte);
+  z.produkte = sa().normalProdukte(roh.produkte, o && o.sk, o && o.grenzen);
   z.fertig = roh.fertig === true;
   z.offen = roh.offen === true;
   z.aktualisiert = typeof roh.aktualisiert === 'string' ? roh.aktualisiert : null;
@@ -312,7 +313,8 @@ function artikelName(n) {
     .replace(/[<>]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
-    .slice(0, NAME_MAX);
+    .slice(0, NAME_MAX)
+    .trim();   // erst kürzen, dann trimmen: ein zweiter Aufruf liefert dasselbe
 }
 
 function einzelUrl(merchant, id) {
@@ -411,12 +413,13 @@ async function weiter(o) {
   const frist = fristBis(0);
   // Artikel-Durchgang: speichernMs vor der Grenze frei fürs Speichern und Lesen
   const fristArtikel = fristBis(G.speichernMs);
+  const nOpt = { sk: o.sk, grenzen: G };
   // Brachte eine Seite nichts Neues (alles am Rand schon gezählt), darf die
   // Etappe kurz überziehen, damit sie nie auf derselben Seite stehen bleibt
   const zugabe = () => uhr() - start < budget + GRENZEN.leerZugabeMs;
 
   const stand = await lesen(o.store, key);
-  let z = normal(stand.data, o.jahr);
+  let z = normal(stand.data, o.jahr, nOpt);
   const fenster = jahresFenster(o.jahr);
   // nur fertige Tage: bis Berliner Mitternacht von heute (ausgeschlossen)
   const ende = Math.min(tw.berlinMitternacht(tw.berlinDate(jetzt)), fenster.bis);
@@ -426,7 +429,7 @@ async function weiter(o) {
     const k = JSON.parse(JSON.stringify(z));
     k.fehler = code;
     k.aktualisiert = zeitstempel();
-    if (!(await schreiben(o.store, key, k, stand))) return { zustand: normal((await lesen(o.store, key)).data, o.jahr), konflikt: true };
+    if (!(await schreiben(o.store, key, k, stand))) return { zustand: normal((await lesen(o.store, key)).data, o.jahr, nOpt), konflikt: true };
     return { zustand: k };
   };
 
@@ -485,7 +488,7 @@ async function weiter(o) {
     k.fehler = null;
     k.aktualisiert = zeitstempel();
     if (!(await schreiben(o.store, key, k, stand))) {
-      return { zustand: normal((await lesen(o.store, key)).data, o.jahr), konflikt: true };
+      return { zustand: normal((await lesen(o.store, key)).data, o.jahr, nOpt), konflikt: true };
     }
     z = k;
     url = naechste;
@@ -539,7 +542,7 @@ function barProzent(cash, truck) {
     dieser Etappe mit 429 gebremst (steht nur in der Antwort, nie im Speicher) */
 function fuerAntwort(roh, o) {
   const mehr = (a) => (o && o.pause ? Object.assign(a, { pause: true }) : a);
-  const z = roh && typeof roh === 'object' ? normal(roh, roh.jahr) : null;
+  const z = roh && typeof roh === 'object' ? normal(roh, roh.jahr, { sk: o && o.sk }) : null;
   if (!z) return mehr({ zustand: 'nie', fehler: null, anzahl: 0, bis: null, bar: null, probe: null, aktualisiert: null, artikel: sa().fuerAntwort(null) });
   const a = z.anzahl;
   const truck = a.POS + a.CASH + a.sonst;

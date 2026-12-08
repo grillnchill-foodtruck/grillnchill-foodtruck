@@ -89,8 +89,10 @@
  * Bindestriche, Klammern). Erst gegen die normalisierten MENU-Namen, dann
  * gegen ALIAS. Steht veggie oder vegan im Namen und passt der Rest zu einem
  * Burger, gilt dessen -veg-Variante, falls es sie gibt. Getränke zählen auf
- * keiner Folie. unbekannt: Katalognamen ohne Treffer, häufigste zuerst (das
- * Admin-Tool zeigt sie, damit ALIAS nach dem ersten Live-Lauf wächst).
+ * keiner Folie. unbekannt: Katalognamen ohne Treffer, ohne Nummer und
+ * Trenner vorn und mit Bindestrich statt Gedankenstrich (gleiche Namen
+ * zusammengezählt), häufigste zuerst. Das Admin-Tool zeigt sie, damit ALIAS
+ * nach dem ersten Live-Lauf wächst.
  * ALIAS enthält nur Namen, die in SumUp gesehen wurden; nichts geraten.
  * ----------------------------------------------------------------------------
  */
@@ -174,7 +176,7 @@ function idVon(name, v) {
 function zuordnen(namen, sk) {
   const v = verzeichnis(sk);
   const out = { burger: {}, pommes: 0, spommes: 0, dips: {}, extraDouble: 0, nuggets: 0, getraenke: 0, unbekannt: [] };
-  const offen = [];
+  const offen = new Map();
   const quelle = namen && typeof namen === 'object' ? namen : {};
   for (const roh of Object.keys(quelle)) {
     const stk = Math.round(Number(quelle[roh]));
@@ -190,10 +192,14 @@ function zuordnen(namen, sk) {
     else if (m && m.cat === 'dips') out.dips[id] = (out.dips[id] || 0) + stk;
     else if (m && m.cat === 'drinks') out.getraenke += stk;
     else if (m && /^nug/.test(id)) out.nuggets += stk;
-    else if (!m) offen.push([name, stk]);
+    else if (!m) {
+      // für die Anzeige wie in idVon: Nummer und Trenner vorn weg, kein Gedankenstrich
+      const zeigen = name.replace(NUMMER, '').replace(/[\u2013\u2014]/g, '-') || name.replace(/[\u2013\u2014]/g, '-');
+      offen.set(zeigen, (offen.get(zeigen) || 0) + stk);
+    }
     // Treffer ohne Folie (z. B. eine neue Beilage) zählt nirgends, ist aber nicht unbekannt
   }
-  out.unbekannt = offen.sort((a, b) => (b[1] - a[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map((x) => x[0]);
+  out.unbekannt = [...offen].sort((a, b) => (b[1] - a[1]) || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)).map((x) => x[0]);
   return out;
 }
 
@@ -208,10 +214,12 @@ function leerProdukte() {
 const zahlOk = (n) => (Number.isInteger(n) && n >= 0 ? n : 0);
 const eigen = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-/** Gespeichertes produkte prüfen; null bleibt null (Artikel neu anfangen) */
-function normalProdukte(roh) {
+/** Gespeichertes produkte prüfen; null bleibt null (Artikel neu anfangen).
+    sk: Speisekarte (Vorgabe speisekarte.js), grenzen: einzelne GRENZEN
+    überschreiben (Vorgabe sj.GRENZEN); beides wie in der Etappe */
+function normalProdukte(roh, sk, grenzen) {
   if (!roh || typeof roh !== 'object' || Array.isArray(roh)) return null;
-  const G = sj.GRENZEN;
+  const G = Object.assign({}, sj.GRENZEN, grenzen || {});
   const p = leerProdukte();
   p.bis = typeof roh.bis === 'string' && Number.isFinite(Date.parse(roh.bis)) ? roh.bis : null;
   p.amRand = Array.isArray(roh.amRand) ? roh.amRand.filter((c) => typeof c === 'string' && c && c.length <= 40).slice(0, G.amRandMax) : [];
@@ -221,7 +229,7 @@ function normalProdukte(roh) {
     for (const k of Object.keys(roh.namen)) {
       if (n >= G.artikelNamenMax) break;
       const w = roh.namen[k];
-      if (!Number.isInteger(w) || w <= 0 || sj.artikelName(k) !== k || !istKatalogname(k)) continue;
+      if (!Number.isInteger(w) || w <= 0 || sj.artikelName(k) !== k || !istKatalogname(k, sk)) continue;
       p.namen[k] = w;
       n++;
     }
@@ -301,7 +309,7 @@ async function etappe(c) {
   const speichern = async () => {
     k.aktualisiert = c.zeitstempel();
     if (await sj.schreiben(o.store, key, k, stand)) { geaendert = false; z = k; return null; }
-    return { zustand: sj.normal((await sj.lesen(o.store, key)).data, o.jahr), konflikt: true };
+    return { zustand: sj.normal((await sj.lesen(o.store, key)).data, o.jahr, { sk, grenzen: G }), konflikt: true };
   };
   const fertigMit = async (extra) => (await speichern()) || Object.assign({ zustand: k }, extra || {});
   const fehler = (code) => { k.fehler = code; return fertigMit(); };
@@ -468,7 +476,7 @@ function fuerAntwort(z, sk) {
 /** Für die Folien (lib/burger-wrapped.js kassenArtikel): null ohne Artikel */
 function auswertung(roh, sk) {
   if (!roh || typeof roh !== 'object') return null;
-  const z = sj.normal(roh, roh.jahr);
+  const z = sj.normal(roh, roh.jahr, { sk });
   if (!z.produkte) return null;
   return { fertig: z.produkte.fertig, zuordnung: zuordnen(z.produkte.namen, sk) };
 }

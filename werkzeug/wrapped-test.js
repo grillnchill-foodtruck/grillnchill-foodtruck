@@ -852,15 +852,26 @@ function bestellung(datum, o) {
   await pruefe('Zuordnung: Veggie und Vegan gehen auf die -veg-Variante, falls es sie gibt', () => {
     const zu = sa.zuordnen({ '04 \u2013 Classic Burger Veggie': 2, '05 \u2013 Cheese Burger vegan': 1, 'Chili-Cheese-Burger (Veggie/Vegan)': 1, '07 \u2013 Crispy Chicken Burger Veggie': 4 }, SK);
     return [zu.burger['classic-veg'] === 2 && zu.burger['cheese-veg'] === 1 && zu.burger['chilicheese-veg'] === 1 && !zu.burger.classic && !zu.burger.crispy
-      && zu.unbekannt.join() === '07 \u2013 Crispy Chicken Burger Veggie', JSON.stringify(zu)];
+      && zu.unbekannt.join() === 'Crispy Chicken Burger Veggie', JSON.stringify(zu)];
   });
   await pruefe('Zuordnung: Dips aus der Speisekarte, Unbekanntes nach Stück sortiert', () => {
     const zu = sa.zuordnen({ '20 \u2013 Dip Mango Curry': 5, 'Dip: Mayo': 2, '17 \u2013 Trüffel Burger': 3, '18 \u2013 Halloumi': 9 }, SK);
-    return [zu.dips['dip-mango'] === 5 && zu.dips['dip-mayo'] === 2 && zu.unbekannt.join('|') === '18 \u2013 Halloumi|17 \u2013 Trüffel Burger', JSON.stringify(zu)];
+    return [zu.dips['dip-mango'] === 5 && zu.dips['dip-mayo'] === 2 && zu.unbekannt.join('|') === 'Halloumi|Trüffel Burger', JSON.stringify(zu)];
   });
   await pruefe('Zuordnung: Getränke zählen auf keiner Folie (nur getraenke)', () => {
     const zu = sa.zuordnen({ [NAME.kola]: 4, 'Fritz Orange': 1 }, SK);
     return zu.getraenke === 5 && js(zu.burger) === '{}' && zu.pommes === 0;
+  });
+  await pruefe('Zuordnung: Nicht Zugeordnetes ohne Nummer und Trenner, gleiche Namen zusammen, kein Gedankenstrich', () => {
+    const zu = sa.zuordnen({ '18 \u2013 Halloumi': 2, '18 - Halloumi': 3, '31. Halloumi': 1, 'Trüffel Burger': 4, '22 \u2014 Burger \u2013 scharf': 1, '12 \u2013': 1 }, SK);
+    return [zu.unbekannt.join('|') === 'Halloumi|Trüffel Burger|12 -|Burger - scharf' && !/[\u2013\u2014]/.test(zu.unbekannt.join()), JSON.stringify(zu.unbekannt)];
+  });
+
+  /* ---- artikelName an der 40-Zeichen-Grenze (Nachbesserung) ---- */
+  const LANG = '17 - ' + 'Halloumi'.padEnd(34, 'x') + ' mit Extras';   // Zeichen 40 ist ein Leerzeichen
+  await pruefe('artikelName: stabil an der 40-Zeichen-Grenze auf einem Leerzeichen (zweiter Aufruf gleich, kein Leerzeichen am Ende)', () => {
+    const a = sj.artikelName(LANG);
+    return [LANG.charAt(39) === ' ' && a === sj.artikelName(a) && !/\s$/.test(a) && a.length === 39, JSON.stringify(a)];
   });
 
   /* ---- Durchgang: Datensatz R ---- */
@@ -1191,6 +1202,34 @@ function bestellung(datum, o) {
   }
   await pruefe('GRENZEN.speichernMs: 600 ms vor der Grenze bleiben fürs Speichern', () => sj.GRENZEN.speichernMs === 600);
 
+  // artikelName stabil: ein langer Name übersteht Speichern und Lesen
+  await pruefe('artikelName: Name mit Leerzeichen an der 40-Zeichen-Grenze übersteht Speichern und Lesen (normalProdukte verwirft ihn nicht)', async () => {
+    const st = await ohneProbe(speicher());
+    await lauf(st, sumupAttrappe([zahlung('2026-10-20T10:00:00Z', 'POS')], { produkte: () => [{ name: LANG, quantity: 2 }] }));
+    const namen = sj.normal(JSON.parse(st.roh(KEY)), 2026).produkte.namen;
+    return [namen[sj.artikelName(LANG)] === 2 && Object.keys(namen).length === 1, JSON.stringify(namen)];
+  });
+
+  // normalProdukte: Speisekarte und Grenzen aus den Argumenten bzw. Optionen
+  const KARTE_H = { MENU: [{ id: 'hs', name: 'Halloumi Spezial', cat: 'burger' }] };
+  await pruefe('normalProdukte: Speisekarte und Grenzen aus den Argumenten, sonst Vorgabe', () => {
+    const roh = { namen: { 'Halloumi Spezial': 2, '01 - Classic Burger': 1, '02 - Cheese Burger': 1 }, amRand: ['TC1', 'TC2', 'TC3'] };
+    const eigen = sa.normalProdukte(roh, KARTE_H, { artikelNamenMax: 2, amRandMax: 2 });
+    const vorgabe = sa.normalProdukte(roh);
+    return [js(eigen.namen) === js({ 'Halloumi Spezial': 2, '01 - Classic Burger': 1 }) && eigen.amRand.length === 2
+      && js(vorgabe.namen) === js({ '01 - Classic Burger': 1, '02 - Cheese Burger': 1 }) && vorgabe.amRand.length === 3, JSON.stringify([eigen.namen, eigen.amRand, vorgabe.namen])];
+  });
+  await pruefe('Eigene Speisekarte (o.sk): Namen ohne Nummer überstehen das Fortsetzen über zwei Etappen', async () => {
+    const st = await ohneProbe(speicher());
+    let einmal = true;
+    const su = attR({ produkte: () => [{ name: 'Halloumi Spezial', quantity: 1 }],
+      einzel: async (t) => { if (t.id === truckIds[9] && einmal) { einmal = false; return antwortVon(503, {}); } return null; } });
+    const e1 = await lauf(st, su, { sk: KARTE_H });
+    const e2 = await lauf(st, su, { sk: KARTE_H });
+    const p = e2.zustand.produkte;
+    return [e1.zustand.produkte.zahlungen === 9 && p.namen['Halloumi Spezial'] === truckIds.length && p.fertig === true, JSON.stringify([e1.zustand.produkte.namen, p.namen])];
+  });
+
   // normal(): produkte bleibt erhalten und wird geprüft
   await pruefe('normal: produkte bleibt erhalten (Version 1)', () => { const n1 = sj.normal(refRoh, 2026); return n1.v === 1 && n1.produkte && js(n1.produkte.namen) === js(REF.namen) && n1.produkte.zahlungen === REF.zahlungen && n1.produkte.fertig === true; });
   await pruefe('normal: Unbrauchbares in produkte wird bereinigt', () => {
@@ -1207,7 +1246,7 @@ function bestellung(datum, o) {
     for (let i = 0; i < 12; i++) namen[(30 + i) + ' \u2013 Neu ' + i] = i + 1;
     const a = sj.fuerAntwort({ v: 1, jahr: 2026, anzahl: { POS: 50, CASH: 30, ECOM: 5, sonst: 0 }, fertig: true, aktualisiert: '2026-12-08T11:00:00.000Z',
       produkte: Object.assign(sa.leerProdukte(), { fertig: true, zahlungen: 80, namen }) }, { sk: SK }).artikel;
-    return [a.zustand === 'fertig' && a.truck === 80 && a.burger === 150 && a.unbekannt.length === 10 && a.unbekannt[0] === '41 \u2013 Neu 11', JSON.stringify(a)];
+    return [a.zustand === 'fertig' && a.truck === 80 && a.burger === 150 && a.unbekannt.length === 10 && a.unbekannt[0] === 'Neu 11', JSON.stringify(a)];
   });
 
   /* ---- Folien mit SumUp-Artikeln ---- */
@@ -1352,7 +1391,7 @@ function bestellung(datum, o) {
   await pruefe('Function: Etappe mit Artikeln -> artikel fertig, Burger, Pommes, nicht Zugeordnetes, ohne Codes', () => {
     const a = r.d.sumup && r.d.sumup.artikel;
     return [r.s === 200 && a && a.zustand === 'fertig' && a.zahlungen === truckD.length && a.truck === truckD.length && a.burger === truckD.length && a.pommes === truckD.length
-      && a.unbekannt.join() === '19 \u2013 Neuer Burger' && !/TC\d|tx-id|amRand|namen|haengt/.test(r.roh) && !('pause' in r.d.sumup), r.roh.slice(0, 400)];
+      && a.unbekannt.join() === 'Neuer Burger' && !/TC\d|tx-id|amRand|namen|haengt/.test(r.roh) && !('pause' in r.d.sumup), r.roh.slice(0, 400)];
   });
   ip++;
   r = await get(tokenAdmin, { jahr: '2026' });
