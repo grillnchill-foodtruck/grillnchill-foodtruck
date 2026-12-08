@@ -110,8 +110,7 @@
       if (meine !== seq) return null;
       if (res.status === 403) { karte(false); return null; }
       if (res.status === 429) {
-        basisZeile('Zu viele Anfragen. Gleich noch mal.', true);
-        if (typeof window.sperreGemeldet === 'function') window.sperreGemeldet(res);
+        basisZeile('Zu viele Anfragen. Gleich noch mal.', true);   // kein Sperr-Toast: der spräche von Fehlversuchen
         return null;
       }
       return res.json().catch(function () { return null; }).then(function (d) {
@@ -136,6 +135,7 @@
   function uebernehmen(d) {
     D = d;
     stand++;
+    if (!SU.aktiv) SU.hinweis = null;   // ein älterer Hinweis stimmt nach dem Laden nicht mehr
     X.dateien = {};
     $('wrTitel').textContent = 'Burger Wrapped ' + d.jahr;
     var b = d.basis || {};
@@ -155,7 +155,22 @@
   var SU_TEXT = {
     nicht_erlaubt: 'SumUp erlaubt das Lesen der Zahlungen mit dem hinterlegten Schlüssel nicht.',
     nicht_erreichbar: 'SumUp gerade nicht erreichbar. Später noch mal.',
+    lesen: 'SumUp-Stand gerade nicht lesbar.',
   };
+  /* Fehler unserer eigenen Function, nicht von SumUp (die SumUp-Texte stehen nur
+     bei zustand „fehler“ in der Antwort) */
+  var SU_HTTP = {
+    401: 'Bitte neu anmelden.',
+    403: 'Dafür fehlt dir die Berechtigung.',
+    400: 'Dieses Jahr lässt sich nicht mehr abgleichen.',
+    429: 'Zu viele Anfragen. Gleich noch mal.',
+  };
+  var SU_SONST = 'Der Abgleich ließ sich gerade nicht ausführen. Später noch mal.';
+  /* Screenreader: nur Start, Ende und Fehler, nicht jede Etappe */
+  function ansage(t) {
+    var a = $('wrSumupAnsage');
+    if (a) a.textContent = t;
+  }
   function tagMonat(ymd) {
     var m = /^\d{4}-(\d{2})-(\d{2})$/.exec(ymd || '');
     return m ? Number(m[2]) + '.\u00A0' + MONATE[Number(m[1]) - 1] : '';   // Tag und Monat nie getrennt
@@ -200,7 +215,12 @@
     var meine = seq, jahr = D.jahr;
     SU.aktiv = true; SU.hinweis = null; SU.gleich = 0; SU.letzt = null;
     sumupZeile();
-    var ende = function (hinweis) { SU.aktiv = false; SU.hinweis = hinweis || null; sumupZeile(); };
+    ansage('SumUp-Abgleich gestartet.');
+    var ende = function (hinweis) {
+      SU.aktiv = false; SU.hinweis = hinweis || null; sumupZeile();
+      var s = D && D.sumup;
+      ansage(hinweis || (s && s.zustand === 'fehler' ? (SU_TEXT[s.fehler] || SU_TEXT.nicht_erreichbar) : 'SumUp-Abgleich beendet.'));
+    };
     var schritt = function () {
       fetch(API, {
         method: 'POST',
@@ -208,14 +228,11 @@
         body: JSON.stringify({ jahr: jahr, sumup: 'weiter' }),
       }).then(function (res) {
         if (meine !== seq) return null;
-        if (res.status === 429) {
-          if (typeof window.sperreGemeldet === 'function') window.sperreGemeldet(res);
-          ende('Zu viele Anfragen. Gleich noch mal.');
-          return null;
-        }
+        if (res.status === 429) { ende(SU_HTTP[429]); return null; }   // kein Sperr-Toast, die Zeile sagt es
         return res.json().catch(function () { return null; }).then(function (d) {
           if (meine !== seq) return;
-          if (!res.ok || !d || !d.ok || !d.sumup) { ende(res.status === 401 ? 'Bitte neu anmelden.' : SU_TEXT.nicht_erreichbar); return; }
+          if (!res.ok || !d || !d.ok || !d.sumup) { ende(SU_HTTP[res.status] || SU_SONST); return; }
+          SU.hinweis = null;   // erfolgreiche Etappe: alter Hinweis weg
           if (D && D.jahr === jahr) D.sumup = d.sumup;
           if (d.sumup.zustand !== 'laeuft') {
             ende();
