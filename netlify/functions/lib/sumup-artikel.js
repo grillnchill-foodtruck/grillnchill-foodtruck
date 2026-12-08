@@ -91,9 +91,10 @@
  * Bindestriche, Klammern). Erst gegen die normalisierten MENU-Namen, dann
  * gegen ALIAS. Steht veggie oder vegan im Namen und passt der Rest zu einem
  * Burger, gilt dessen -veg-Variante, falls es sie gibt. Getränke zählen auf
- * keiner Folie. unbekannt: Katalognamen ohne Treffer, ohne Nummer und
- * Trenner vorn und mit Bindestrich statt Gedankenstrich (gleiche Namen
- * zusammengezählt), häufigste zuerst. Das Admin-Tool zeigt sie, damit ALIAS
+ * keiner Folie. unbekannt: Katalognamen ohne Treffer, nach anzeigeName
+ * (ohne Nummer und Trenner vorn, Bindestrich statt Gedankenstrich; dieselbe
+ * Regel gilt für probe.beispiele in sumup-jahr.js), gleiche Namen
+ * zusammengezählt, häufigste zuerst. Das Admin-Tool zeigt sie, damit ALIAS
  * nach dem ersten Live-Lauf wächst.
  * ALIAS enthält nur Namen, die in SumUp gesehen wurden; nichts geraten.
  * ----------------------------------------------------------------------------
@@ -108,6 +109,15 @@ try { SK = require('../../../speisekarte.js'); } catch (e) { SK = null; }
 const KATALOG = /^\d{1,3}\s*[-\u2013\u2014.:]\s*\S/;
 const NUMMER = /^\d{1,3}\s*[-\u2013\u2014.:]\s*/;
 const UNBEKANNT_MAX = 10;   // so viele nicht zugeordnete Namen in der Antwort
+
+/** Name für die Anzeige im Admin-Tool (unbekannt und probe.beispiele): erst
+    artikelName, dann Nummer und Trenner vorn weg, Bindestrich statt
+    Gedankenstrich. Bleibt nach der Nummer nichts, der ganze Name. */
+function anzeigeName(roh) {
+  const name = sj.artikelName(roh);
+  const strich = (s) => s.replace(/[\u2013\u2014]/g, '-');
+  return strich(name.replace(NUMMER, '')) || strich(name);
+}
 
 /** In SumUp gesehene Namen (Stand 08.12.2026), die nicht schon wie in der Speisekarte heißen */
 const ALIAS = {
@@ -196,8 +206,7 @@ function zuordnen(namen, sk) {
     else if (m && m.cat === 'drinks') out.getraenke += stk;
     else if (m && /^nug/.test(id)) out.nuggets += stk;
     else if (!m) {
-      // für die Anzeige wie in idVon: Nummer und Trenner vorn weg, kein Gedankenstrich
-      const zeigen = name.replace(NUMMER, '').replace(/[\u2013\u2014]/g, '-') || name.replace(/[\u2013\u2014]/g, '-');
+      const zeigen = anzeigeName(name);
       offen.set(zeigen, (offen.get(zeigen) || 0) + stk);
     }
     // Treffer ohne Folie (z. B. eine neue Beilage) zählt nirgends, ist aber nicht unbekannt
@@ -492,7 +501,7 @@ function auswertung(roh, sk) {
 
 module.exports = {
   ALIAS,
-  norm, istKatalogname, zuordnen,
+  norm, istKatalogname, zuordnen, anzeigeName,
   leerProdukte, normalProdukte, zustandVon,
   etappe, fuerAntwort, auswertung,
 };

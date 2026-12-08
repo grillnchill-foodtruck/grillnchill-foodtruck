@@ -65,7 +65,9 @@
  * Nur beim ersten Abgleich eines Jahres: Das Jahr bis zum Start wird in 20
  * gleich lange Fächer geteilt; je Fach wird die erste Truck-Zahlung einzeln
  * abgerufen (höchstens 4 gleichzeitig) und nur festgehalten, ob sie Artikel
- * trägt, dazu höchstens 15 Artikelnamen mit Stückzahl.
+ * trägt, dazu höchstens 15 Artikelnamen mit Stückzahl. In der Antwort stehen
+ * sie nach anzeigeName (lib/sumup-artikel.js): ohne Nummer und Trenner vorn,
+ * Bindestrich statt Gedankenstrich, gleiche Namen zusammengezählt.
  *
  * ARTIKEL-DURCHGANG (Teil E, lib/sumup-artikel.js)
  * ------------------------------------------------
@@ -561,11 +563,17 @@ function fuerAntwort(roh, o) {
   const truck = a.POS + a.CASH + a.sonst;
   let probe = null;
   if (z.probe && z.probe.geprueft > 0) {
+    // Anzeige wie bei den nicht zugeordneten Artikeln (anzeigeName): ohne Nummer, kein Gedankenstrich
+    const namen = new Map();
+    for (const n of Object.keys(z.probe.beispiele)) {
+      const zeigen = sa().anzeigeName(n);
+      if (zeigen) namen.set(zeigen, (namen.get(zeigen) || 0) + (Number(z.probe.beispiele[n]) || 0));
+    }
     probe = {
       geprueft: z.probe.geprueft,
       mitProdukten: z.probe.mitProdukten,
-      beispiele: Object.keys(z.probe.beispiele).map((n) => [artikelName(n), Number(z.probe.beispiele[n]) || 0])
-        .filter((x) => x[0]).sort((x, y) => y[1] - x[1]).slice(0, GRENZEN.namenMax).map((x) => x[0]),
+      beispiele: [...namen].sort((x, y) => (y[1] - x[1]) || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))
+        .slice(0, GRENZEN.namenMax).map((x) => x[0]),
     };
   }
   return mehr({

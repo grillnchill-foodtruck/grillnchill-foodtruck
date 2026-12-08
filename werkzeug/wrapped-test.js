@@ -867,6 +867,19 @@ function bestellung(datum, o) {
     return [zu.unbekannt.join('|') === 'Halloumi|Trüffel Burger|12 -|Burger - scharf' && !/[\u2013\u2014]/.test(zu.unbekannt.join()), JSON.stringify(zu.unbekannt)];
   });
 
+  /* ---- Anzeigeregel für Namen: eine Hilfe für unbekannt und probe.beispiele (zweite Nachbesserung) ---- */
+  await pruefe('anzeigeName: Nummer und Trenner vorn weg, Bindestrich statt Gedankenstrich, sonst der ganze Name', () => {
+    const f = sa && sa.anzeigeName;
+    const paare = [[NAME.classic, 'Classic Burger'], [NAME.pommes, 'Pommes'], ['06 - Crispy Chicken Burger', 'Crispy Chicken Burger'], ['22 \u2014 Burger \u2013 scharf', 'Burger - scharf'],
+      ['12 \u2013', '12 -'], ['Fritz-Kola Zuckerfrei', 'Fritz-Kola Zuckerfrei'], ['  13 \u2014 Pommes\u0007 <b>', 'Pommes'], ['', '']];
+    return [typeof f === 'function' && paare.every(([roh, soll]) => f(roh) === soll), typeof f === 'function' ? JSON.stringify(paare.map(([roh]) => f(roh))) : 'fehlt'];
+  });
+  await pruefe('Probe öffentlich: Namen nach derselben Anzeigeregel, gleiche Namen zusammen, kein Gedankenstrich', () => {
+    const p = sj.fuerAntwort({ v: 1, jahr: 2026, probe: { geprueft: 20, mitProdukten: 17, faecher: new Array(20).fill(1), ende: 1,
+      beispiele: { [NAME.classic]: 40, [NAME.pommes]: 30, 'Pommes': 5, 'Cola': 20, [NAME.kubis]: 10, '22 \u2014 Burger \u2013 scharf': 1 } } }).probe;
+    return [p && p.beispiele.join('|') === 'Classic Burger|Pommes|Cola|Kubis Special|Burger - scharf' && !/[\u2013\u2014]/.test(p.beispiele.join()), JSON.stringify(p)];
+  });
+
   /* ---- artikelName an der 40-Zeichen-Grenze (Nachbesserung) ---- */
   const LANG = '17 - ' + 'Halloumi'.padEnd(34, 'x') + ' mit Extras';   // Zeichen 40 ist ein Leerzeichen
   await pruefe('artikelName: stabil an der 40-Zeichen-Grenze auf einem Leerzeichen (zweiter Aufruf gleich, kein Leerzeichen am Ende)', () => {
@@ -1473,6 +1486,10 @@ function bestellung(datum, o) {
     const a = r.d.sumup && r.d.sumup.artikel;
     return [r.s === 200 && a && a.zustand === 'fertig' && a.zahlungen === truckD.length && a.truck === truckD.length && a.burger === truckD.length && a.pommes === truckD.length
       && a.unbekannt.join() === 'Neuer Burger' && a.gilt === true && !/TC\d|tx-id|amRand|namen|haengt/.test(r.roh) && !('pause' in r.d.sumup), r.roh.slice(0, 400)];
+  });
+  await pruefe('Function: Probe-Namen ohne Nummer und ohne Gedankenstrich (wie nicht Zugeordnetes), nirgends ein Gedankenstrich im SumUp-Teil', () => {
+    const p = r.d.sumup && r.d.sumup.probe;
+    return [p && p.geprueft > 0 && p.beispiele.slice().sort().join('|') === 'Classic Burger|Neuer Burger|Pommes' && !/[\u2013\u2014]/.test(JSON.stringify(r.d.sumup)), JSON.stringify(p)];
   });
   ip++;
   r = await get(tokenAdmin, { jahr: '2026' });
