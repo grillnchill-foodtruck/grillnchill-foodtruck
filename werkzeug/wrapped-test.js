@@ -858,6 +858,10 @@ function bestellung(datum, o) {
     const zu = sa.zuordnen({ '05 \u2013 Veggie Burger': 91, '00 \u2014 Kayseri Burger': 36, [NAME.cheese]: 10 }, SK);
     return [zu.burger['classic-veg'] === 91 && zu.burgerSonder === 36 && zu.burger.cheese === 10 && zu.unbekannt.length === 0, JSON.stringify(zu)];
   });
+  await pruefe('Zuordnung: Aktionen aus der Kasse: Ramazan Menü = Burger, Pommes, Getränk; Hicret = Burger und Pommes; nichts davon unbekannt', () => {
+    const zu = sa.zuordnen({ '00 \u2014 Ramazan Menü': 43, '0 \u2014 Hicret': 2, '00 \u2014 Kayseri Burger': 36, [NAME.pommes]: 10 }, SK);
+    return [zu.burgerSonder === 81 && zu.pommes === 55 && zu.getraenke === 43 && js(zu.burger) === '{}' && zu.unbekannt.length === 0, JSON.stringify(zu)];
+  });
   await pruefe('Zuordnung: ohne Sonder-Burger ist burgerSonder 0', () => sa.zuordnen({ [NAME.cheese]: 1 }, SK).burgerSonder === 0);
   await pruefe('Zuordnung: alle gesehenen Namen', () => {
     const zu = sa.zuordnen({ [NAME.classic]: 10, [NAME.cheese]: 8, [NAME.chili]: 6, [NAME.crispy]: 5, [NAME.kubis]: 7, [NAME.nug6]: 3, [NAME.nug9]: 2,

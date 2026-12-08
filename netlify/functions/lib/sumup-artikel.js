@@ -183,9 +183,13 @@ const ALIAS = {
   'veggie burger': 'classic-veg',     // eigener Kassenartikel, im Shop die Veggie-Variante des Classic
 };
 
-/** Burger aus der Kasse ohne Eintrag in der Speisekarte (Specials, Stand 08.12.2026):
-    zählen in die Summe der Burger, aber in keine Top 3 */
-const SONDER_BURGER = ['kayseri burger'];
+/** Kassenartikel ohne Eintrag in der Speisekarte (Specials und Aktionen, Stand 08.12.2026)
+    mit ihrem Inhalt je Stück. Burger darin zählen in die Summe, aber in keine Top 3. */
+const SONDER = {
+  'kayseri burger': { burger: 1 },
+  'ramazan menü': { burger: 1, pommes: 1, getraenke: 1 },   // Aktion: Burger, Pommes, Fritz, Datteln
+  'hicret': { burger: 1, pommes: 1 },                        // Abrechnung für die Gemeinde Hicret
+};
 
 /* ---------------- Namen ---------------- */
 
@@ -197,7 +201,7 @@ function norm(s) {
     .replace(/[^a-z0-9]/g, '');
 }
 const ALIAS_N = new Map(Object.keys(ALIAS).map((k) => [norm(k), ALIAS[k]]));
-const SONDER_N = new Set(SONDER_BURGER.map(norm));
+const SONDER_N = new Map(Object.keys(SONDER).map((k) => [norm(k), SONDER[k]]));
 
 const verzeichnisse = new WeakMap();
 /** normalisierte MENU-Namen -> id und id -> Eintrag, einmal je Speisekarte */
@@ -264,7 +268,12 @@ function zuordnen(namen, sk) {
     else if (m && m.cat === 'dips') out.dips[id] = (out.dips[id] || 0) + stk;
     else if (m && m.cat === 'drinks') out.getraenke += stk;
     else if (m && /^nug/.test(id)) out.nuggets += stk;
-    else if (!m && SONDER_N.has(norm(name.replace(NUMMER, '')))) out.burgerSonder += stk;
+    else if (!m && SONDER_N.has(norm(name.replace(NUMMER, '')))) {
+      const inhalt = SONDER_N.get(norm(name.replace(NUMMER, '')));
+      out.burgerSonder += stk * (inhalt.burger || 0);
+      out.pommes += stk * (inhalt.pommes || 0);
+      out.getraenke += stk * (inhalt.getraenke || 0);
+    }
     else if (!m) {
       const zeigen = anzeigeName(name);
       offen.set(zeigen, (offen.get(zeigen) || 0) + stk);
