@@ -54,17 +54,12 @@ const z = (n) => Number(n) || 0;
 const eur = (n) => z(n).toFixed(2).replace('.', ',') + ' €';
 const num = (n) => z(n).toFixed(2);
 
-/* pdfkit-Standardschriften decken Latin-1 ab. Zeichen darüber hinaus
-   (etwa das türkische Ş) würden sonst als Kästchen erscheinen. */
-function latin1(s) {
-  return String(s == null ? '' : s)
-    .replace(/[ŞŞ]/g, 'S').replace(/[şş]/g, 's')
-    .replace(/Ğ/g, 'G').replace(/ğ/g, 'g')
-    .replace(/İ/g, 'I').replace(/ı/g, 'i')
-    .replace(/Ç/g, 'C').replace(/ç/g, 'c')
-    .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
-    .replace(/–/g, '-').replace(/—/g, '-');
-}
+/* Schrift: Inter, eingebettet über lib/pdf-schrift.js (seit 15.12.2026, wie
+   Gutschein, Angebot und Catering-Rechnung). Damit stehen ş, ğ, ı, İ und ç in
+   Namen, Firmen und Adressen so auf der Rechnung, wie die Kundschaft sie
+   geschrieben hat. Fehlen die Schriftdateien, fällt alles auf Helvetica und
+   die Latin-1-Ersetzungen zurück, die Rechnung entsteht trotzdem. */
+const schrift = require('./pdf-schrift');
 
 /* Bankverbindung für Überweisungen (Firmen-Sammelrechnung). Steht nicht im
    Repo, sondern in Netlify: RECHNUNG_IBAN, RECHNUNG_BIC, RECHNUNG_KONTOINHABER. */
@@ -101,6 +96,8 @@ function buildInvoicePdf(order) {
   return new Promise((resolve, reject) => {
     try {
       const doc = new PDFDocument({ size: 'A4', margin: 50 });
+      const S = schrift.einrichten(doc);
+      const F = S.normal, FB = S.fett, T = S.text;
       const teile = [];
       doc.on('data', (d) => teile.push(d));
       doc.on('end', () => resolve(Buffer.concat(teile)));
@@ -115,18 +112,18 @@ function buildInvoicePdf(order) {
       if (logo) {
         try { doc.image(logo, L, 46, { fit: [54, 54] }); kopfX = L + 66; } catch (e) {}
       }
-      doc.fillColor(dunkel).font('Helvetica-Bold').fontSize(20).text('Rechnung', kopfX, 50);
-      doc.font('Helvetica').fontSize(9).fillColor(grau)
-        .text(latin1(VERKAEUFER.name), kopfX, 78)
-        .text(`${latin1(VERKAEUFER.strasse)} · ${VERKAEUFER.plz} ${latin1(VERKAEUFER.ort)}`, kopfX)
+      doc.fillColor(dunkel).font(FB).fontSize(20).text('Rechnung', kopfX, 50);
+      doc.font(F).fontSize(9).fillColor(grau)
+        .text(T(VERKAEUFER.name), kopfX, 78)
+        .text(`${T(VERKAEUFER.strasse)} · ${VERKAEUFER.plz} ${T(VERKAEUFER.ort)}`, kopfX)
         .text(`USt-IdNr. ${VERKAEUFER.ustId}`, kopfX);
 
       // Rechnungsdaten rechts
       const rechtsX = 350;
       doc.fontSize(9).fillColor(grau);
       const zeile = (label, wert, y) => {
-        doc.font('Helvetica').text(label, rechtsX, y, { width: 95 });
-        doc.font('Helvetica-Bold').fillColor(dunkel).text(latin1(wert), rechtsX + 100, y, { width: 95, align: 'right' });
+        doc.font(F).text(label, rechtsX, y, { width: 95 });
+        doc.font(FB).fillColor(dunkel).text(T(wert), rechtsX + 100, y, { width: 95, align: 'right' });
         doc.fillColor(grau);
       };
       zeile('Rechnungsnummer', order.invoiceNo || '', 50);
@@ -142,18 +139,18 @@ function buildInvoicePdf(order) {
 
       // Empfänger
       let y = 130;
-      doc.font('Helvetica').fontSize(8).fillColor(grau).text('RECHNUNGSEMPFÄNGER', L, y);
+      doc.font(F).fontSize(8).fillColor(grau).text('RECHNUNGSEMPFÄNGER', L, y);
       y += 13;
       const a = order.invoiceAddress || {};
-      doc.font('Helvetica-Bold').fontSize(11).fillColor(dunkel).text(latin1(order.company || ''), L, y);
+      doc.font(FB).fontSize(11).fillColor(dunkel).text(T(order.company || ''), L, y);
       y += 15;
-      doc.font('Helvetica').fontSize(10).fillColor(dunkel);
-      if (a.street) { doc.text(latin1(a.street), L, y); y += 13; }
-      if (a.zip || a.city) { doc.text(latin1(`${a.zip || ''} ${a.city || ''}`.trim()), L, y); y += 13; }
-      if (order.ustIdKunde) { doc.fillColor(grau).fontSize(9).text(`USt-IdNr. ${latin1(order.ustIdKunde)}`, L, y); y += 13; doc.fillColor(dunkel); }
+      doc.font(F).fontSize(10).fillColor(dunkel);
+      if (a.street) { doc.text(T(a.street), L, y); y += 13; }
+      if (a.zip || a.city) { doc.text(T(`${a.zip || ''} ${a.city || ''}`.trim()), L, y); y += 13; }
+      if (order.ustIdKunde) { doc.fillColor(grau).fontSize(9).text(`USt-IdNr. ${T(order.ustIdKunde)}`, L, y); y += 13; doc.fillColor(dunkel); }
       if (order.sammel) {
         y += 10;
-        doc.font('Helvetica').fontSize(9.5).fillColor(dunkel).text(latin1(
+        doc.font(F).fontSize(9.5).fillColor(dunkel).text(T(
           `Sammelrechnung Firmen-Mittag für ${order.sammel.anzahl} Bestellungen im Leistungszeitraum `
           + `${order.leistungszeitraum || ''}. Jede Position nennt Liefertag und Besteller.`), L, y, { width: B });
         y = doc.y;
@@ -163,7 +160,7 @@ function buildInvoicePdf(order) {
       y += 22;
       doc.moveTo(L, y).lineTo(R, y).strokeColor(linie).stroke();
       y += 8;
-      doc.font('Helvetica-Bold').fontSize(8).fillColor(grau);
+      doc.font(FB).fontSize(8).fillColor(grau);
       doc.text('POSITION', L, y);
       doc.text('MENGE', 330, y, { width: 45, align: 'right' });
       doc.text('EINZEL', 385, y, { width: 65, align: 'right' });
@@ -172,11 +169,11 @@ function buildInvoicePdf(order) {
       doc.moveTo(L, y).lineTo(R, y).strokeColor(linie).stroke();
       y += 9;
 
-      doc.font('Helvetica').fontSize(9.5).fillColor(dunkel);
+      doc.font(F).fontSize(9.5).fillColor(dunkel);
       (order.items || []).forEach((i) => {
         const einzel = z(i.price) || (z(i.total) / Math.max(1, i.qty));
-        const h = doc.heightOfString(latin1(i.name), { width: 270 });
-        doc.text(latin1(i.name), L, y, { width: 270 });
+        const h = doc.heightOfString(T(i.name), { width: 270 });
+        doc.text(T(i.name), L, y, { width: 270 });
         doc.text(String(i.qty), 330, y, { width: 45, align: 'right' });
         doc.text(eur(einzel), 385, y, { width: 65, align: 'right' });
         doc.text(eur(i.total), 460, y, { width: 85, align: 'right' });
@@ -191,9 +188,9 @@ function buildInvoicePdf(order) {
       doc.moveTo(300, y).lineTo(R, y).strokeColor(linie).stroke();
       y += 9;
       const summe = (label, wert, fett, farbe) => {
-        doc.font(fett ? 'Helvetica-Bold' : 'Helvetica').fontSize(fett ? 11 : 9.5)
+        doc.font(fett ? FB : F).fontSize(fett ? 11 : 9.5)
           .fillColor(farbe || (fett ? dunkel : grau));
-        const txt = latin1(label);
+        const txt = T(label);
         // Zeilenhoehe messen statt fest weiterzuruecken: lange Gutscheincodes
         // brechen um, sonst laeuft die zweite Zeile in die naechste Position.
         const hoehe = doc.heightOfString(txt, { width: 150 });
@@ -229,13 +226,13 @@ function buildInvoicePdf(order) {
 
       // Fuß
       y += 14;
-      doc.font('Helvetica').fontSize(9).fillColor(grau);
-      doc.text(`Zahlung: ${latin1(zahlungsText(order))}`, L, y, { width: B });
+      doc.font(F).fontSize(9).fillColor(grau);
+      doc.text(`Zahlung: ${T(zahlungsText(order))}`, L, y, { width: B });
       y = Math.max(y + 13, doc.y);
       if (order.payment === 'firma') {
         const bank = bankverbindung();
         if (bank) {
-          doc.text(latin1(`Bankverbindung: ${bank.inhaber} · IBAN ${bank.ibanLesbar}${bank.bic ? ' · BIC ' + bank.bic : ''}`), L, y, { width: B });
+          doc.text(T(`Bankverbindung: ${bank.inhaber} · IBAN ${bank.ibanLesbar}${bank.bic ? ' · BIC ' + bank.bic : ''}`), L, y, { width: B });
           y = Math.max(y + 13, doc.y);
         }
       } else {
@@ -247,7 +244,7 @@ function buildInvoicePdf(order) {
       }
       y += 26;
       doc.fontSize(8).fillColor('#999999')
-        .text(`${latin1(VERKAEUFER.name)} · ${latin1(VERKAEUFER.strasse)} · ${VERKAEUFER.plz} ${latin1(VERKAEUFER.ort)} · ${VERKAEUFER.mail} · ${VERKAEUFER.tel}`,
+        .text(`${T(VERKAEUFER.name)} · ${T(VERKAEUFER.strasse)} · ${VERKAEUFER.plz} ${T(VERKAEUFER.ort)} · ${VERKAEUFER.mail} · ${VERKAEUFER.tel}`,
           L, y, { width: B });
 
       doc.end();
