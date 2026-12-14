@@ -368,6 +368,24 @@ exports.handler = async (event) => {
     }
 
     if (action === 'delete') {
+      // „Mit Apple anmelden“ trennen (lib/apple-widerruf.js, Apple-Vorgabe beim
+      // Löschen). Ist das Konto mit Apple verbunden und der Schlüssel
+      // eingerichtet, holt der Browser zuerst Apples Bestätigung (409
+      // apple_bestaetigen). Lehnt die Person ab (ohneApple) oder scheitert der
+      // Widerruf, löschen wir trotzdem; appleGetrennt sagt, was passiert ist.
+      const apple = require('./lib/apple-widerruf');
+      let appleGetrennt = null;
+      if (apple.appleKonto(rec) && await apple.eingerichtet()) {
+        if (input.appleCode) {
+          const w = await apple.widerrufen({ code: input.appleCode, client: input.appleClient, email: rec.email });
+          appleGetrennt = w.ok;
+          if (!w.ok) console.warn('account delete – Apple nicht getrennt:', w.grund);
+        } else if (!input.ohneApple) {
+          return json(409, { error: 'apple_bestaetigen' });
+        } else {
+          appleGetrennt = false;
+        }
+      }
       // Selbstlöschung: Konto samt Empfehlungs-Index vollständig entfernen
       // Dauerbestellungen hängen an derselben Kennung und müssen mit weg:
       // sie enthalten Name, Anschrift und Bestellung, und der Erinnerungs-
@@ -388,7 +406,7 @@ exports.handler = async (event) => {
         await getStore(lo).delete(key);
       } catch (e) {}
       await s.delete(key);
-      return json(200, { ok: true, deleted: true });
+      return json(200, { ok: true, deleted: true, appleGetrennt });
     }
 
     if (action === 'logout') {

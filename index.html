@@ -2706,6 +2706,11 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .al-mail { background: transparent; color: var(--color-cream); border: 1px solid rgba(245, 233, 208, 0.3); font-size: 16px; font-weight: 600; }
 .al-mail svg { width: 20px; height: 20px; flex: none; opacity: 0.85; }
 .al-meldung:empty { display: none; }
+.al-meldung .acc-msg-ok, .acc-msg-ok { color: var(--color-cream); font-size: 0.85rem; line-height: 1.5; text-align: center; margin: 0; }
+.acc-apple-schritt { padding: 0.4rem 0 0.2rem; }
+.acc-apple-schritt .al-titel:focus { outline: none; }
+.acc-apple-schritt .al-wege { margin: 0.2rem auto 0; }
+.acc-apple-zurueck { display: flex; justify-content: center; margin: 1rem 0 0; }
 .al-meldung .acc-msg { margin: 0 !important; }
 .al-recht { display: flex; justify-content: center; gap: 0.5rem; }
 .al-pille {
@@ -8849,13 +8854,14 @@ function istIOSApp() {
             Fassung in Googles Dunkel-Farbe, damit beide gleich hoch wirken
    E-Mail   ruhiger Rahmen-Knopf, das Formular kommt erst danach
    iOS-App: kein Google-Knopf, Googles Anmeldung läuft nicht in der WebView. */
+const APPLE_LOGO_SVG = '<svg viewBox="0 0 17 20" fill="currentColor" aria-hidden="true"><path d="M14.13 10.62c.02 3.06 2.68 4.08 2.71 4.09-.02.07-.42 1.45-1.4 2.87-.84 1.23-1.72 2.45-3.1 2.48-1.36.02-1.79-.8-3.34-.8-1.55 0-2.03.78-3.31.83-1.33.05-2.35-1.33-3.2-2.55C.75 15.03-.55 10.47 1.23 7.42c.88-1.51 2.46-2.47 4.17-2.5 1.31-.02 2.54.88 3.34.88.8 0 2.3-1.09 3.87-.93.66.03 2.51.27 3.7 2-.1.06-2.21 1.29-2.18 3.85M11.58 3.2c.71-.85 1.18-2.04 1.05-3.2-1.02.04-2.24.68-2.97 1.53-.65.75-1.23 1.96-1.07 3.11 1.13.09 2.29-.58 2.99-1.44"/></svg>';
 function anmeldeWegeHtml() {
   const iosApp = istIOSApp();
   const google = !iosApp && GOOGLE_LOGIN_CLIENT_ID.indexOf('.apps.googleusercontent.com') > 0;
   const apple = iosApp || APPLE_WEB_SERVICES_ID.indexOf('.') > 0;
   const klick = iosApp ? 'startAppleLogin()' : 'startAppleLoginWeb()';
   const appleKnopf = apple ? `<div class="login-weg">${loginChip('apple')}<button type="button" class="al-knopf al-apple" data-on-click="${klick}">
-        <svg viewBox="0 0 17 20" fill="currentColor" aria-hidden="true"><path d="M14.13 10.62c.02 3.06 2.68 4.08 2.71 4.09-.02.07-.42 1.45-1.4 2.87-.84 1.23-1.72 2.45-3.1 2.48-1.36.02-1.79-.8-3.34-.8-1.55 0-2.03.78-3.31.83-1.33.05-2.35-1.33-3.2-2.55C.75 15.03-.55 10.47 1.23 7.42c.88-1.51 2.46-2.47 4.17-2.5 1.31-.02 2.54.88 3.34.88.8 0 2.3-1.09 3.87-.93.66.03 2.51.27 3.7 2-.1.06-2.21 1.29-2.18 3.85M11.58 3.2c.71-.85 1.18-2.04 1.05-3.2-1.02.04-2.24.68-2.97 1.53-.65.75-1.23 1.96-1.07 3.11 1.13.09 2.29-.58 2.99-1.44"/></svg>
+        ${APPLE_LOGO_SVG}
         <span>${t('acc.login_apple')}</span>
       </button></div>` : '';
   const googleKnopf = google ? `<div class="login-weg">${loginChip('google')}<div class="al-knopf al-google" id="googleLoginBtn"></div></div>` : '';
@@ -8903,6 +8909,16 @@ function startAppleLogin() {
 /* Apple-Anmeldung im WEB: Apples eigenes Skript, Popup-Ablauf. Liefert den
    signierten Ausweis direkt an die Seite; geprueft wird er wie immer nur auf
    dem Server. */
+function appleWebBereit(fn) {
+  if (window.AppleID && AppleID.auth) { fn(); return; }
+  const sc0 = document.getElementById('appleIdScript');
+  if (sc0) { sc0.addEventListener('load', fn, { once: true }); return; }
+  const sc = document.createElement('script');
+  sc.id = 'appleIdScript';
+  sc.src = 'https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/de_DE/appleid.auth.js';
+  sc.addEventListener('load', fn, { once: true });
+  document.head.appendChild(sc);
+}
 function startAppleLoginWeb() {
   const los = () => {
     try {
@@ -8920,18 +8936,19 @@ function startAppleLoginWeb() {
       }).catch(() => { /* abgebrochen – kein Fehlerlaerm */ });
     } catch (e) { flashAccMsg(t('acc.error')); }
   };
-  if (window.AppleID && AppleID.auth) { los(); return; }
-  if (!document.getElementById('appleIdScript')) {
-    const sc = document.createElement('script');
-    sc.id = 'appleIdScript';
-    sc.src = 'https://appleid.cdn-apple.com/appleauth/static/jsapi/appleid/1/de_DE/appleid.auth.js';
-    sc.onload = los;
-    document.head.appendChild(sc);
-  } else { setTimeout(los, 400); }
+  appleWebBereit(los);
 }
-/* Antwort der iOS-App (native Apple-Anmeldung) */
+/* Antwort der iOS-App (native Apple-Anmeldung). Wartet gerade das Konto-
+   Löschen auf Apples Bestätigung, geht der Einmal-Code dorthin (ab Build 11). */
+let appleBestaetigung = null;
 window.addEventListener('apple-login-result', (ev) => {
   const d = ev && ev.detail;
+  if (appleBestaetigung) {
+    const fertig = appleBestaetigung;
+    appleBestaetigung = null;
+    fertig(d && d.code ? { code: d.code, client: 'app' } : null);
+    return;
+  }
   if (d && d.token) socialLoginFinish('apple', d.token, d.name || '');
   else if (d && d.fehler && d.fehler !== 'abgebrochen') flashAccMsg(t('acc.error'));
 });
@@ -10152,17 +10169,85 @@ function accReorderFallback() {
   repeatLastOrder();
   if (typeof hapticTick === 'function') hapticTick();
 }
-async function accDeleteAccount(btn) {
+async function accDeleteAccount(btn, extra) {
   if (gncIsBusy(btn)) return;
-  if (!confirm(t('acc.delete_confirm'))) return;
-  const r = await withBusy(btn, () => accountApi('delete'));
+  if (!extra && !confirm(t('acc.delete_confirm'))) return;
+  const r = await withBusy(btn, () => accountApi('delete', extra || {}));
   if (!r) return;   // zweiter Tipp waehrend des Wartens
+  // Konto ist mit Apple verbunden: erst Apples Bestaetigung holen (lib/apple-widerruf.js)
+  if (r.status === 409 && r.d && r.d.error === 'apple_bestaetigen') { accAppleSchritt(); return; }
   if (r.ok) {
     ACCOUNT = null; standingLoaded = false;
     saveAccount(); updateAccountUI(); renderAccount(); renderCart();
+    accGeloeschtMelden(r.d ? r.d.appleGetrennt : null);
   } else {
     flashAccMsg(accErrText(r), btn);
   }
+}
+/* Loesch-Schritt „Verbindung zu Apple trennen“. Apple verlangt beim Loeschen
+   eines Apple-Kontos den Widerruf der Anmeldung. Dafuer bestaetigt die Person
+   einmal mit Apple; der Einmal-Code geht an account.js (delete). Wer das nicht
+   will, loescht ohne Apple und bekommt den Weg ueber die Apple-Einstellungen. */
+function accAppleSchritt() {
+  const el = document.getElementById('accountBody');
+  if (!el) return;
+  const app = istIOSApp();
+  // Aeltere App-Versionen liefern Apples Code nicht mit: dann direkt ohne Apple
+  if (app && Number(window.gncAppBuild || 0) < 11) { accDeleteAccount(null, { ohneApple: true }); return; }
+  if (!app) appleWebBereit(() => {});   // Skript vorladen: Apples Fenster muss im Tipp selbst aufgehen
+  el.innerHTML = `
+    <div class="acc-apple-schritt">
+      <h4 class="al-titel" id="accAppleTitel" tabindex="-1">${t('acc.apple_titel')}</h4>
+      <p class="al-hilfe">${t('acc.apple_text')}</p>
+      <div class="al-wege">
+        <button type="button" class="al-knopf al-apple" data-on-click="accAppleTrennen(this)">
+          ${APPLE_LOGO_SVG}
+          <span>${t('acc.login_apple')}</span>
+        </button>
+        <button type="button" class="al-knopf al-mail" data-on-click="accOhneApple(this)"><span>${t('acc.apple_ohne')}</span></button>
+      </div>
+      <p class="acc-apple-zurueck"><button type="button" class="al-pille" data-on-click="renderAccount()">${t('acc.adr_cancel')}</button></p>
+    </div>`;
+  const kopf = document.getElementById('accAppleTitel');
+  if (kopf) kopf.focus({ preventScroll: true });
+}
+function appleCodeHolen() {
+  return new Promise((fertig) => {
+    if (istIOSApp()) {
+      appleBestaetigung = fertig;
+      setTimeout(() => { if (appleBestaetigung === fertig) { appleBestaetigung = null; fertig(null); } }, 120000);
+      try { window.webkit.messageHandlers['apple-login'].postMessage('start'); } catch (e) { appleBestaetigung = null; fertig(null); }
+      return;
+    }
+    appleWebBereit(() => {
+      try {
+        AppleID.auth.init({ clientId: APPLE_WEB_SERVICES_ID, scope: 'email', redirectURI: location.origin + '/', usePopup: true });
+        AppleID.auth.signIn()
+          .then((a) => fertig(a && a.authorization && a.authorization.code ? { code: a.authorization.code, client: 'web' } : null))
+          .catch(() => fertig(null));
+      } catch (e) { fertig(null); }
+    });
+  });
+}
+async function accAppleTrennen(btn) {
+  if (gncIsBusy(btn)) return;
+  const apple = await appleCodeHolen();
+  if (!apple) return;   // abgebrochen: Schritt bleibt stehen, kein Fehlerlaerm
+  accDeleteAccount(btn, { appleCode: apple.code, appleClient: apple.client });
+}
+function accOhneApple(btn) { accDeleteAccount(btn, { ohneApple: true }); }
+/* Abschluss melden (HIG: sagen, wann die Loeschung fertig ist). Bleibt stehen,
+   bis die Person das Fenster schliesst oder etwas anderes tut. */
+function accGeloeschtMelden(appleGetrennt) {
+  const ziel = document.getElementById('alMeldung') || document.getElementById('accountBody');
+  if (!ziel) return;
+  const text = appleGetrennt === true ? t('acc.deleted_apple')
+    : appleGetrennt === false ? t('acc.deleted_apple_hint') : t('acc.deleted');
+  const n = document.createElement('p');
+  n.className = 'acc-msg acc-msg-ok';
+  n.setAttribute('role', 'status');
+  n.textContent = text;
+  ziel.appendChild(n);
 }
 function accShareRef() {
   const p = ACCOUNT && ACCOUNT.profile;

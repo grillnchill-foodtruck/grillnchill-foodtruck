@@ -103,6 +103,8 @@ exports.handler = async (event) => {
     // was der Kunde selbst eingetragen hat, wird nicht überschrieben.
     if (!rec.name && input.name) rec.name = clean(input.name, 60);
     rec.loginVia = anbieter;
+    // Merker für das Löschen: dann trennen wir auch „Mit Apple anmelden“ (lib/apple-widerruf.js)
+    if (anbieter === 'apple') rec.apple = true;
 
     // Einmalige Übernahme der lokalen Stempelkarte – wie in account.js
     if (!rec.merged && input.localLoyalty && typeof input.localLoyalty === 'object') {
