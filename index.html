@@ -2640,6 +2640,123 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   box-shadow: 0 2px 8px rgba(0,0,0,0.35);
 }
 
+/* ==========================================================================
+   Anmelde-Einstieg (#accountOverlay.al-an, Schritte in renderAccLogin)
+   Oben der Food-Loop aus dem Hero-Video, unten Logo und die drei Wege in
+   Daumenhöhe, ganz unten Datenschutz und AGB. Handy: ganzer Bildschirm mit
+   Safe Area. Desktop: hohe Karte, damit der Schritt-Wechsel nicht springt.
+   ========================================================================== */
+/* Die Karte trägt Inline-Stile (Breite, Höhe, Innenabstand), darum !important */
+#accountOverlay.al-an > div {
+  width: 400px !important; max-width: 100% !important;
+  height: min(760px, 92dvh); max-height: none !important;
+  display: flex; flex-direction: column;
+  padding: 0 !important; overflow: hidden !important;
+}
+#accountOverlay.al-an #accountTitle {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+#accountOverlay.al-an #accountBody {
+  position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  padding: calc(4rem + env(safe-area-inset-top, 0px)) 1.4rem calc(1.4rem + env(safe-area-inset-bottom, 0px));
+}
+#accountOverlay.al-start #accountBody { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+/* Schritt-Wechsel: vor von rechts, zurück von links, Feder ohne Überschwingen */
+#accountBody.al-vor { animation: alVor 0.32s cubic-bezier(0.32, 0.72, 0, 1); }
+#accountBody.al-rueck { animation: alRueck 0.32s cubic-bezier(0.32, 0.72, 0, 1); }
+@keyframes alVor { from { opacity: 0; transform: translateX(28px); } }
+@keyframes alRueck { from { opacity: 0; transform: translateX(-28px); } }
+
+.al-medien { position: relative; flex: 1 1 auto; min-height: 120px; overflow: hidden; background: #0d0c0a; }
+.al-poster, .al-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.al-video { opacity: 0; transition: opacity 0.45s ease-out; }
+.al-video.laeuft { opacity: 1; }
+/* Oben dunkler für X und Zahnrad, unten weich in die Karte */
+.al-medien::before, .al-medien::after { content: ''; position: absolute; left: 0; right: 0; z-index: 1; pointer-events: none; }
+.al-medien::before { top: 0; height: 112px; background: linear-gradient(rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0)); }
+.al-medien::after { bottom: 0; height: 46%; background: linear-gradient(rgba(28, 28, 28, 0), var(--color-bg-card) 92%); }
+
+.al-unten {
+  position: relative; z-index: 2; flex: none;
+  display: flex; flex-direction: column; align-items: center; gap: 1.1rem;
+  margin-top: -3.25rem;
+  padding: 0 1.4rem calc(0.9rem + env(safe-area-inset-bottom, 0px));
+  /* deckt die letzte Pixelreihe des Videos ab (eigene Ebene, rundet anders) */
+  background: linear-gradient(rgba(28, 28, 28, 0), var(--color-bg-card) 2.5rem);
+}
+.al-logo { width: 72px; height: 72px; display: block; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.45)); }
+.al-wege { width: 100%; max-width: 400px; display: grid; gap: 12px; }
+.al-knopf {
+  display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+  width: 100%; height: 44px; border-radius: 22px; cursor: pointer;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent; transition: transform 0.12s ease-out, opacity 0.12s ease-out;
+}
+.al-knopf:active { transform: scale(0.97); }
+.al-knopf:focus-visible { outline: 2px solid var(--color-orange-bright); outline-offset: 3px; }
+/* Apple: Stil „White“ auf dunklem Grund, Titel 43 % der Höhe (19 px bei 44 px) */
+.al-apple { background: #fff; color: #000; border: 0; font-size: 19px; font-weight: 500; letter-spacing: -0.01em; }
+.al-apple svg { height: 19px; width: auto; flex: none; margin-top: -3px; }
+/* Google: GIS-Knopf (40 px) in 44 px Googles Dunkel-Farbe, Rand wie Googles Dunkel-Vorgabe */
+.al-google { background: #131314; box-shadow: inset 0 0 0 1px #8E918F; overflow: hidden; cursor: default; }
+.al-google:active { transform: none; }
+.al-google > div { display: flex; justify-content: center; }
+/* E-Mail: ruhiger, nur Rahmen */
+.al-mail { background: transparent; color: var(--color-cream); border: 1px solid rgba(245, 233, 208, 0.3); font-size: 16px; font-weight: 600; }
+.al-mail svg { width: 20px; height: 20px; flex: none; opacity: 0.85; }
+.al-meldung:empty { display: none; }
+.al-meldung .acc-msg { margin: 0 !important; }
+.al-recht { display: flex; justify-content: center; gap: 0.5rem; }
+.al-pille {
+  position: relative; display: inline-flex; align-items: center; min-height: 30px;
+  padding: 0.2rem 0.8rem; border-radius: 999px; cursor: pointer;
+  background: transparent; border: 1px solid var(--color-border); color: var(--color-text-muted);
+  font: 500 0.75rem/1 var(--font-body);
+}
+.al-pille::after { content: ''; position: absolute; inset: -7px -2px; }   /* Trefferfläche 44 px */
+.al-pille:active { color: var(--color-cream); border-color: rgba(245, 233, 208, 0.3); }
+/* Runde Knöpfe auf dem Video: X (Konto-Fenster) und Zahnrad, wie ein Material */
+#accountOverlay.al-start .sheet-close, .al-rund {
+  position: absolute; z-index: 3; top: calc(0.6rem + env(safe-area-inset-top, 0px));
+  width: 44px; height: 44px; border-radius: 50%; border: 0; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(20, 18, 14, 0.42); color: #fff;
+  -webkit-backdrop-filter: blur(14px) saturate(160%); backdrop-filter: blur(14px) saturate(160%);
+}
+#accountOverlay.al-start .sheet-close { right: 0.6rem; font-size: 1.45rem; }
+.al-rund { left: 0.6rem; }
+.al-rund svg { width: 21px; height: 21px; }
+/* Folgeschritte: Zurück oben links, Titel, Feld mit sichtbarer Beschriftung */
+.al-zurueck {
+  position: absolute; z-index: 3; top: calc(0.35rem + env(safe-area-inset-top, 0px)); left: 0.4rem;
+  display: inline-flex; align-items: center; gap: 0.15rem; min-height: 44px; padding: 0 0.7rem 0 0.35rem;
+  background: none; border: 0; border-radius: 22px; cursor: pointer;
+  color: var(--color-cream); font: 600 0.95rem/1 var(--font-body);
+}
+.al-zurueck svg { width: 22px; height: 22px; }
+.al-zurueck:active { background: rgba(245, 233, 208, 0.06); }
+.al-titel { font-family: var(--font-display); font-weight: 400; font-size: 1.3rem; line-height: 1.15; color: var(--color-cream); margin: 0 0 1.1rem; }
+.al-label { display: block; margin: 0 0 0.4rem; font-size: 0.82rem; font-weight: 600; color: var(--color-cream-dim); }
+.al-hilfe { color: var(--color-text-muted); font-size: 0.8rem; line-height: 1.5; margin: 0.55rem 0 1rem; }
+@media (max-width: 640px) {
+  #accountOverlay.al-an { align-items: stretch !important; padding: 0 !important; }
+  #accountOverlay.al-an > div {
+    width: 100% !important; height: 100dvh; max-height: none !important;
+    border-radius: 0 !important; border: 0 !important; padding: 0 !important;
+  }
+  #accountOverlay.al-an > div::before { display: none !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .al-video { display: none; }
+  #accountBody.al-vor, #accountBody.al-rueck { animation: alBlende 0.2s ease; }
+  @keyframes alBlende { from { opacity: 0; } }
+  .al-knopf:active { transform: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  #accountOverlay.al-start .sheet-close, .al-rund { background: rgba(20, 18, 14, 0.85); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
 .acc-actions { display: flex; justify-content: center; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; }
 
 /* Letzte Bestellungen wie ein Kassenzettel: oben Datum, darunter Art und
@@ -8405,6 +8522,7 @@ let accountKompakt = false;
 let accVorherFokus = null;   // Screenreader/Tastatur: Ruecksprungziel merken
 function openAccountOverlay(modus) {
   accountKompakt = (modus === 'kompakt');
+  alSchritt = 'start';
   accVorherFokus = document.activeElement;
   document.getElementById('accountOverlay').style.display = 'flex';
   document.body.style.overflow = 'hidden';
@@ -8414,6 +8532,7 @@ function openAccountOverlay(modus) {
   if (zu) zu.focus();
 }
 function closeAccountOverlay() {
+  alVideoStopp();
   document.getElementById('accountOverlay').style.display = 'none';
   document.body.style.overflow = '';
   try { if (accVorherFokus && accVorherFokus.focus) accVorherFokus.focus(); } catch (e) {}
@@ -8431,14 +8550,14 @@ function renderAccount(step) {
   const el = document.getElementById('accountBody');
   if (!el) return;
   if (accountLoggedIn() && !step) {
+    alModus(null);
     renderAccProfile(el);
     if (!accountKompakt) el.insertAdjacentHTML('beforeend', accSettingsHtml());
     return;
   }
-  renderAccLogin(el, step || 'email');
-  // App-Einstellungen auch hier nur in der vollen Ansicht – der kompakte
-  // Schnellzugriff zeigt vor der Anmeldung nur das Anmeldeformular.
-  if ((step || 'email') === 'email' && !accountKompakt) el.insertAdjacentHTML('beforeend', accSettingsHtml());
+  // Abgemeldet: ohne Angabe bleibt der Schritt, auf dem die Person gerade ist
+  // (Sprache wechseln oder Team koppeln zeichnet neu, ohne zum Einstieg zu springen)
+  renderAccLogin(el, step || alSchritt || 'start');
 }
 // App-Einstellungen (Sprache, Benachrichtigungen, Zahlungsarten) – ohne Login nutzbar
 async function accEnablePush(btn) {
@@ -8568,9 +8687,43 @@ function accSettingsHtml() {
     </button>` : ''}
   </div>`;
 }
+/* ==== Anmelde-Einstieg ======================================================
+   Abgemeldet zeigt das Konto-Fenster einen Einstieg ohne Reiter: oben der
+   Food-Loop aus dem Hero-Video, unten Logo, Apple, Google und E-Mail, ganz
+   unten Datenschutz und AGB. Wer neu ist, bekommt beim ersten Code oder
+   Ausweis automatisch ein Konto (account.js request_code, social-login.js).
+   Schritte: start → email → code, dazu einst (App-Einstellungen ohne Konto,
+   nur in der vollen Ansicht). Handy: ganzer Bildschirm, Desktop: hohe Karte. */
+let alSchritt = 'start';
+const AL_REIHE = { start: 0, einst: 1, email: 1, code: 2 };
+function alModus(step) {
+  const ov = document.getElementById('accountOverlay');
+  const el = document.getElementById('accountBody');
+  if (!ov) return;
+  const vorher = alSchritt;
+  ov.classList.toggle('al-an', !!step);
+  ov.classList.toggle('al-start', step === 'start');
+  if (!step) { alSchritt = 'start'; return; }
+  alSchritt = step;
+  // Vor: Inhalt kommt von rechts, zurück: von links (gleicher Weg hin und zurück)
+  if (el && vorher !== step && ov.style.display === 'flex') {
+    el.classList.remove('al-vor', 'al-rueck');
+    void el.offsetWidth;
+    el.classList.add((AL_REIHE[step] || 0) >= (AL_REIHE[vorher] || 0) ? 'al-vor' : 'al-rueck');
+  }
+}
+function alKopf(titel, zurueck) {
+  return `<button type="button" class="al-zurueck" data-on-click="renderAccount('${zurueck}')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      <span>${t('a11y.back')}</span>
+    </button>
+    <h4 class="al-titel">${titel}</h4>`;
+}
 function renderAccLogin(el, step) {
+  alVideoStopp();
+  alModus(step);
   if (step === 'code') {
-    el.innerHTML = `
+    el.innerHTML = `${alKopf(t('acc.login_email'), 'email')}
       <p id="accCodeHint" style="color:var(--color-cream-dim);font-size:0.88rem;margin:0 0 0.9rem;">${t('acc.code_sent').replace('{email}', escG(accLoginEmail))}</p>
       <input type="text" id="accCode" class="form-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-labelledby="accCodeHint" placeholder="000000" style="width:100%;text-align:center;font-size:1.5rem;letter-spacing:0.4em;font-family:ui-monospace,Menlo,monospace;">
       <button class="btn btn-primary btn-block" style="margin-top:0.9rem;" data-on-click="accVerify(this)">${t('acc.login_btn')}</button>
@@ -8578,16 +8731,87 @@ function renderAccLogin(el, step) {
     setTimeout(() => { const c = document.getElementById('accCode'); if (c) c.focus(); }, 80);
     return;
   }
-  el.innerHTML = `
-    <p style="color:var(--color-cream-dim);font-size:0.88rem;margin:0 0 0.9rem;">${t('acc.intro')}</p>
-    <input type="email" id="accEmail" class="form-input" autocomplete="email" aria-label="${t('co.email').replace(' *', '')}" placeholder="${t('co.email_ph')}" value="${escG(accLoginEmail)}" style="width:100%;">
-    <div class="login-weg" style="margin-top:0.9rem;">${loginChip('email')}
+  if (step === 'email') {
+    el.innerHTML = `${alKopf(t('acc.login_email'), 'start')}
+      <label class="al-label" for="accEmail">${t('co.email').replace(' *', '')}</label>
+      <input type="email" id="accEmail" class="form-input" autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false" aria-describedby="alMailHilfe" placeholder="${t('co.email_ph')}" value="${escG(accLoginEmail)}" style="width:100%;">
+      <p id="alMailHilfe" class="al-hilfe">${t('acc.intro')}</p>
       <button class="btn btn-primary btn-block" data-on-click="accRequestCode(this)">${t('acc.send_code')}</button>
+      <p class="al-hilfe" style="margin-top:0.9rem;">${t('acc.privacy_hint')}</p>`;
+    setTimeout(() => { const f = document.getElementById('accEmail'); if (f && !f.value) f.focus(); }, 80);
+    return;
+  }
+  if (step === 'einst') {
+    el.innerHTML = alKopf(t('acc.settings'), 'start') + accSettingsHtml();
+    return;
+  }
+  el.innerHTML = `
+    <div class="al-medien" aria-hidden="true">
+      <img class="al-poster" src="hero/login-loop-poster.webp" alt="" width="640" height="832" decoding="async">
+      <video class="al-video" id="alVideo" muted loop playsinline preload="none" disablepictureinpicture disableremoteplayback></video>
     </div>
-    ${socialButtonsHtml()}
-    <p style="color:var(--color-text-muted);font-size:0.75rem;margin:0.9rem 0 0;line-height:1.5;">${t('acc.privacy_hint')}</p>`;
+    ${accountKompakt ? '' : `<button type="button" class="al-rund al-einst" data-on-click="renderAccount('einst')" aria-label="${t('acc.settings')}" title="${t('acc.settings')}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    </button>`}
+    <div class="al-unten">
+      <img class="al-logo" src="logo.png" alt="Grill'n Chill" width="72" height="72">
+      <div class="al-wege">${anmeldeWegeHtml()}</div>
+      <div id="alMeldung" class="al-meldung"></div>
+      <nav class="al-recht" aria-label="${t('footer.datenschutz')}, ${t('footer.agb')}">
+        <button type="button" class="al-pille" data-on-click="accRecht('datenschutz')">${t('footer.datenschutz')}</button>
+        <button type="button" class="al-pille" data-on-click="accRecht('agb')">${t('footer.agb')}</button>
+      </nav>
+    </div>`;
   initSocialButtons();
+  alVideoStart();
 }
+/* Rechtstexte aus dem Einstieg: das Fenster liegt über dem Konto, Schließen
+   führt zurück zum Einstieg (closeModal setzt die Ebene wieder zurück). */
+function accRecht(art) {
+  const mo = document.getElementById('modalOverlay');
+  if (mo) mo.style.zIndex = '10050';
+  openModal(art);
+}
+// Escape schließt dann nur den Rechtstext. Die übrigen Escape-Handler hängen
+// am document und würden sonst auch das Konto-Fenster schließen.
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  const mo = document.getElementById('modalOverlay');
+  if (mo && mo.classList.contains('open') && mo.style.zIndex) { e.stopImmediatePropagation(); closeModal(); }
+}, true);
+/* Food-Loop aus dem Hero-Video (hero/login-loop.*, 9 s, unter 1 MB). Lädt erst,
+   wenn der Einstieg wirklich offen ist, stoppt beim Weitergehen und Schließen.
+   Reduzierte Bewegung, Datensparen oder 2G: nur das Standbild.
+   Apple-Geräte bekommen MP4 (H.264, Hardware), alle anderen WebM (VP9). */
+function alVideoStart() {
+  const v = document.getElementById('alVideo');
+  const ov = document.getElementById('accountOverlay');
+  if (!v || !ov || ov.style.display !== 'flex' || document.hidden) return;
+  try {
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const netz = navigator.connection;
+    if (netz && (netz.saveData || /2g/.test(netz.effectiveType || ''))) return;
+  } catch (e) {}
+  const ua = navigator.userAgent || '';
+  const appleWebKit = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && !/Chrome|Chromium|Firefox|Edg/.test(ua));
+  const webm = !appleWebKit && v.canPlayType('video/webm; codecs="vp9"');
+  v.addEventListener('playing', () => v.classList.add('laeuft'), { once: true });
+  v.src = webm ? 'hero/login-loop.webm' : 'hero/login-loop.mp4';
+  const p = v.play();
+  if (p && p.catch) p.catch(() => {});   // Autoplay gesperrt: Standbild bleibt
+}
+function alVideoStopp() {
+  const v = document.getElementById('alVideo');
+  if (!v || !v.getAttribute('src')) return;
+  try { v.pause(); v.removeAttribute('src'); v.load(); } catch (e) {}
+}
+document.addEventListener('visibilitychange', () => {
+  const v = document.getElementById('alVideo');
+  if (!v) return;
+  if (document.hidden) { try { v.pause(); } catch (e) {} }
+  else if (v.getAttribute('src')) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+  else alVideoStart();
+});
 
 /* ==== Anmeldung mit Apple (iOS-App) und Google (Web + Android-App) =========
    Je Umgebung genau EIN Anbieter-Knopf:
@@ -8618,23 +8842,30 @@ function istIOSApp() {
   try { return !!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers['apple-login']); }
   catch (e) { return false; }
 }
-function socialButtonsHtml() {
-  const apple = istIOSApp();
-  const google = !apple && GOOGLE_LOGIN_CLIENT_ID.indexOf('.apps.googleusercontent.com') > 0;
-  // Apple im Web haengt nur an der Services-ID – unabhaengig vom Google-Knopf
-  if (!apple && !google) return '';
-  const trenner = `<div style="display:flex;align-items:center;gap:0.7rem;margin:1rem 0 0.9rem;color:var(--color-text-muted);font-size:0.75rem;">
-      <span style="flex:1;height:1px;background:var(--color-border);"></span>${t('acc.login_or')}<span style="flex:1;height:1px;background:var(--color-border);"></span>
-    </div>`;
-  const appleKnopf = (klick) => `<div class="login-weg">${loginChip('apple')}<button type="button" data-on-click="${klick}" style="display:flex;align-items:center;justify-content:center;gap:0.55rem;width:100%;padding:0.85rem;border-radius:12px;border:none;background:#fff;color:#000;font:inherit;font-weight:700;font-size:0.95rem;cursor:pointer;">
-        <svg width="17" height="20" viewBox="0 0 17 20" fill="currentColor" aria-hidden="true"><path d="M14.13 10.62c.02 3.06 2.68 4.08 2.71 4.09-.02.07-.42 1.45-1.4 2.87-.84 1.23-1.72 2.45-3.1 2.48-1.36.02-1.79-.8-3.34-.8-1.55 0-2.03.78-3.31.83-1.33.05-2.35-1.33-3.2-2.55C.75 15.03-.55 10.47 1.23 7.42c.88-1.51 2.46-2.47 4.17-2.5 1.31-.02 2.54.88 3.34.88.8 0 2.3-1.09 3.87-.93.66.03 2.51.27 3.7 2-.1.06-2.21 1.29-2.18 3.85M11.58 3.2c.71-.85 1.18-2.04 1.05-3.2-1.02.04-2.24.68-2.97 1.53-.65.75-1.23 1.96-1.07 3.11 1.13.09 2.29-.58 2.99-1.44"/></svg>
-        ${t('acc.login_apple')}
+/* Die drei Wege des Einstiegs, untereinander und gleich groß (44 px):
+   Apple    weiß auf dunkel (HIG: Stil „White“), Titel „Continue with Apple“
+            in Apples eigener Übersetzung, Schrift 43 % der Knopfhöhe
+   Google   Googles eigener Knopf (GIS, „continue_with“), in einer 44-px-
+            Fassung in Googles Dunkel-Farbe, damit beide gleich hoch wirken
+   E-Mail   ruhiger Rahmen-Knopf, das Formular kommt erst danach
+   iOS-App: kein Google-Knopf, Googles Anmeldung läuft nicht in der WebView. */
+function anmeldeWegeHtml() {
+  const iosApp = istIOSApp();
+  const google = !iosApp && GOOGLE_LOGIN_CLIENT_ID.indexOf('.apps.googleusercontent.com') > 0;
+  const apple = iosApp || APPLE_WEB_SERVICES_ID.indexOf('.') > 0;
+  const klick = iosApp ? 'startAppleLogin()' : 'startAppleLoginWeb()';
+  const appleKnopf = apple ? `<div class="login-weg">${loginChip('apple')}<button type="button" class="al-knopf al-apple" data-on-click="${klick}">
+        <svg viewBox="0 0 17 20" fill="currentColor" aria-hidden="true"><path d="M14.13 10.62c.02 3.06 2.68 4.08 2.71 4.09-.02.07-.42 1.45-1.4 2.87-.84 1.23-1.72 2.45-3.1 2.48-1.36.02-1.79-.8-3.34-.8-1.55 0-2.03.78-3.31.83-1.33.05-2.35-1.33-3.2-2.55C.75 15.03-.55 10.47 1.23 7.42c.88-1.51 2.46-2.47 4.17-2.5 1.31-.02 2.54.88 3.34.88.8 0 2.3-1.09 3.87-.93.66.03 2.51.27 3.7 2-.1.06-2.21 1.29-2.18 3.85M11.58 3.2c.71-.85 1.18-2.04 1.05-3.2-1.02.04-2.24.68-2.97 1.53-.65.75-1.23 1.96-1.07 3.11 1.13.09 2.29-.58 2.99-1.44"/></svg>
+        <span>${t('acc.login_apple')}</span>
+      </button></div>` : '';
+  const googleKnopf = google ? `<div class="login-weg">${loginChip('google')}<div class="al-knopf al-google" id="googleLoginBtn"></div></div>` : '';
+  const mailKnopf = `<div class="login-weg">${loginChip('email')}<button type="button" class="al-knopf al-mail" data-on-click="renderAccount('email')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3.5 7l8.5 6 8.5-6"/></svg>
+        <span>${t('acc.login_email')}</span>
       </button></div>`;
-  if (apple) return trenner + appleKnopf('startAppleLogin()');
-  const appleWeb = APPLE_WEB_SERVICES_ID.indexOf('.') > 0
-    ? appleKnopf('startAppleLoginWeb()') + '<div style="height:0.6rem;"></div>' : '';
-  return trenner + appleWeb + `<div class="login-weg">${loginChip('google')}<div id="googleLoginBtn" style="display:flex;justify-content:center;min-height:44px;"></div></div>`;
+  return appleKnopf + googleKnopf + mailKnopf;
 }
+const GIS_SPRACHE = { de: 'de', en: 'en', fr: 'fr', es: 'es', it: 'it', nl: 'nl', pt: 'pt-PT', tr: 'tr' };
 function initSocialButtons() {
   const ziel = document.getElementById('googleLoginBtn');
   if (!ziel) return;
@@ -8644,7 +8875,13 @@ function initSocialButtons() {
         client_id: GOOGLE_LOGIN_CLIENT_ID,
         callback: (antwort) => { if (antwort && antwort.credential) socialLoginFinish('google', antwort.credential, ''); },
       });
-      google.accounts.id.renderButton(ziel, { theme: 'filled_black', size: 'large', shape: 'pill', width: 280 });
+      // Googles eigener Knopf in voller Breite der Spalte (GIS erlaubt 200–400 px)
+      const breite = Math.max(200, Math.min(400, Math.round(ziel.getBoundingClientRect().width) - 4));
+      google.accounts.id.renderButton(ziel, {
+        type: 'standard', theme: 'filled_black', size: 'large', shape: 'pill',
+        text: 'continue_with', logo_alignment: 'center', width: breite,
+        locale: GIS_SPRACHE[currentLang] || 'de',
+      });
       // One Tap nur an dieser sinnvollen Stelle (Anmeldeformular offen),
       // nie beim blossen Betreten der Seite. Google drosselt von selbst,
       // wenn jemand die Einblendung wegklickt.
@@ -8713,7 +8950,7 @@ async function accClaimStamps(email) {
   if (hinweis) hinweis.textContent = t('acc.code_sending').replace('{email}', accLoginEmail);
   const r = await accountApi('request_code', { email: accLoginEmail });
   if (r.ok || r.status === 429) renderAccount('code');   // Feld frei, Fokus, "Code gesendet"
-  else { renderAccount(); flashAccMsg(accErrText(r)); }
+  else { renderAccount('email'); flashAccMsg(accErrText(r)); }
 }
 
 /* Platzhalter waehrend der Apple/Google-Anmeldung: Wartezeile plus zwei
@@ -8817,6 +9054,8 @@ function flashAccMsg(msg, anchor) {
     const par = anchor.parentElement;
     if (par && par !== el && /flex/.test(getComputedStyle(par).display)) ziel = par;
     ziel.insertAdjacentElement('afterend', n);
+  } else if (document.getElementById('alMeldung')) {
+    document.getElementById('alMeldung').appendChild(n);   // Anmelde-Einstieg
   } else {
     el.appendChild(n);
   }
@@ -15314,6 +15553,7 @@ function openModal(key) {
 }
 function closeModal() {
   document.getElementById('modalOverlay').classList.remove('open');
+  document.getElementById('modalOverlay').style.zIndex = '';   // accRecht hebt es über das Konto
   document.body.style.overflow = '';
   try { if (modalVorherFokus && modalVorherFokus.focus) modalVorherFokus.focus(); } catch (e) {}
 }

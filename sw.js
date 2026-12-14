@@ -13,7 +13,7 @@
    ==================================================================== */
 
 // Bei jedem Deploy mit Code-Änderung hochzählen!
-const CACHE_VERSION = 'gnc-v246';
+const CACHE_VERSION = 'gnc-v247';
 const CACHE_NAME = `grillnchill-${CACHE_VERSION}`;
 
 // Nur unkritische, statische Assets vorladen (KEIN HTML/JS – die kommen frisch)
@@ -93,6 +93,8 @@ self.addEventListener('fetch', (event) => {
     url.pathname.startsWith('/push-send') ||
     url.pathname.startsWith('/voucher-check') ||
     url.pathname.startsWith('/retarget-optout') ||
+    // Login-Loop: Safari fragt Videos in Teilen ab (Range), das kann nur das Netz
+    /^\/hero\/login-loop\.(mp4|webm)$/.test(url.pathname) ||
     url.hostname !== self.location.hostname
   ) {
     return; // normaler Netzwerk-Request
