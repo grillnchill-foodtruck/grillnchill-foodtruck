@@ -118,7 +118,7 @@ ok('Aufgerufene Funktionen sind mit function deklariert (' + namen.size + ' Name
 for (const f of SEITEN) {
   const s = liesSeite(f);
   const braucht = /data-on-[a-z]+=/.test(s) || (EIGENE[f] || []).some((d) => /data-on-[a-z]+=/.test(lies(d)));
-  if (braucht) ok(f + ': lädt ereignisse.js im <head>', /<script src="\/ereignisse\.js"( defer)?><\/script>\s*<\/head>/.test(s));
+  if (braucht) ok(f + ': lädt ereignisse.js im <head>, ohne defer', /<script src="\/ereignisse\.js"><\/script>\s*<\/head>/.test(s));
 }
 
 /* ---- 5. _headers ----------------------------------------------------------- */

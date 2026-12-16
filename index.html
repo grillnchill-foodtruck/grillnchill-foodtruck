@@ -6661,7 +6661,8 @@ body { background-image: none; }
 <link rel="stylesheet" href="/feinschliff.css">
 <script src="/befehle.js" defer></script>
 <script src="/feinschliff.js" defer></script>
-<script src="/ereignisse.js" defer></script>
+<!-- ereignisse.js ohne defer: sonst bricht Chrome den Seitenwechsel ab (Grund in der Datei) -->
+<script src="/ereignisse.js"></script>
 </head>
 <body>
 <div id="brandLoader" aria-hidden="true">
