@@ -14,6 +14,12 @@
  *    node werkzeug/csp-test.js --namen  gibt die Liste zum Prüfen aus.
  * 4. Seiten mit data-on-* laden ereignisse.js.
  * 5. _headers erlaubt jedes Inline-Skript per Hash und kein 'unsafe-inline'.
+ *
+ * Ausgelieferte Fassung (werkzeug/auslagern.js) prüfen:
+ *   node werkzeug/seiten-bauen.js --auslagern=.ausgelagert
+ *   node werkzeug/csp-test.js --ausgelagert=.ausgelagert
+ * Punkte 1 bis 3 laufen weiter über den Quelltext (dort steht der Code),
+ * 4 und 5 über die ausgelieferten Seiten und deren _headers.
  * ----------------------------------------------------------------------------
  */
 
@@ -24,6 +30,18 @@ const crypto = require('crypto');
 
 const W = path.join(__dirname, '..');
 const lies = (f) => fs.readFileSync(path.join(W, f), 'utf8');
+const AUS = ((process.argv.find((a) => a.startsWith('--ausgelagert=')) || '').split('=')[1] || '');
+const AUS_ORDNER = AUS ? path.resolve(W, AUS) : null;
+if (AUS_ORDNER && !fs.existsSync(path.join(AUS_ORDNER, '_headers'))) { console.error('Nichts ausgelagert in ' + AUS_ORDNER + ' (erst seiten-bauen.js --auslagern=' + AUS + ')'); process.exit(1); }
+// Seite samt eingebundenem Code aus /gebaut/ (nach seiten-bauen.js --auslagern
+// an Ort und Stelle, wie auf Netlify, steht der Code dort statt in der Seite)
+const liesMitCode = (f) => {
+  const s = lies(f);
+  return [s].concat([...s.matchAll(/<script src="(\/gebaut\/[^"]+\.js)"/g)]
+    .map((m) => (fs.existsSync(path.join(W, m[1])) ? lies(m[1]) : ''))).join('\n');
+};
+// Seite, wie sie ausgeliefert wird (nur für die Punkte 4 und 5)
+const liesSeite = (f) => (AUS_ORDNER && fs.existsSync(path.join(AUS_ORDNER, f)) ? fs.readFileSync(path.join(AUS_ORDNER, f), 'utf8') : lies(f));
 
 // ereignisse.js mit nachgebautem Browser laden, um den Zerleger zu bekommen
 const fenster = {};
@@ -48,7 +66,7 @@ const ok = (name, b, info) => { n++; console.log((b ? '✅ ' : '❌ ') + name + 
 /* ---- 1. Keine Inline-Handler ------------------------------------------------ */
 const ALT = /(?<![\w.$-])on[a-z]+=(\\?["'])/g;
 for (const f of SEITEN.concat(SKRIPTE.filter((d) => d !== 'ereignisse.js'))) {   // dort nur in der Erklärung
-  const s = lies(f);
+  const s = liesMitCode(f);
   const reste = [...s.matchAll(ALT)].map((m) => s.slice(m.index, m.index + 50).replace(/\s+/g, ' '));
   ok(f + ': kein onclick & Co.', reste.length === 0, reste.slice(0, 3).join(' | '));
   ok(f + ': keine javascript:-Links, kein eval', !/href=["']javascript:|\beval\(|new Function\(/.test(s));
@@ -64,7 +82,7 @@ function ausQuelltext(roh) {
 }
 const namen = new Map();   // Funktionsname -> Seiten
 for (const f of SEITEN.concat(SKRIPTE)) {
-  const s = lies(f);
+  const s = liesMitCode(f);
   const kaputt = [];
   for (const m of s.matchAll(WERT)) {
     if (/^\$\{\w+\}$/.test(m[3])) continue;   // ganzer Aufruf aus einer Variablen (appleKnopf), steht im Aufrufer
@@ -84,7 +102,7 @@ for (const f of SEITEN.concat(SKRIPTE)) {
   }
   ok(f + ': alle data-on-* zerlegbar', kaputt.length === 0, kaputt.slice(0, 3).join('\n   '));
 }
-const quelle = (f) => [f].concat(EIGENE[f] || (/^(admin|cockpit|dienstplan|firmen-admin)\.html$/.test(f) ? ['admin-anmeldung.js'] : [])).map(lies).join('\n');
+const quelle = (f) => [f].concat(EIGENE[f] || (/^(admin|cockpit|dienstplan|firmen-admin)\.html$/.test(f) ? ['admin-anmeldung.js'] : [])).map(liesMitCode).join('\n');
 const fehlend = [];
 for (const [fn, wo] of namen) {
   for (const f of wo) {
@@ -98,19 +116,20 @@ ok('Aufgerufene Funktionen sind mit function deklariert (' + namen.size + ' Name
 
 /* ---- 4. ereignisse.js eingebunden ------------------------------------------ */
 for (const f of SEITEN) {
-  const s = lies(f);
+  const s = liesSeite(f);
   const braucht = /data-on-[a-z]+=/.test(s) || (EIGENE[f] || []).some((d) => /data-on-[a-z]+=/.test(lies(d)));
-  if (braucht) ok(f + ': lädt ereignisse.js im <head>', /<script src="\/ereignisse\.js"><\/script>\s*<\/head>/.test(s));
+  if (braucht) ok(f + ': lädt ereignisse.js im <head>', /<script src="\/ereignisse\.js"( defer)?><\/script>\s*<\/head>/.test(s));
 }
 
 /* ---- 5. _headers ----------------------------------------------------------- */
-const kopf = fs.existsSync(path.join(W, '_headers')) ? lies('_headers') : '';
+const kopfPfad = path.join(AUS_ORDNER || W, '_headers');
+const kopf = fs.existsSync(kopfPfad) ? fs.readFileSync(kopfPfad, 'utf8') : '';
 const policy = (/Content-Security-Policy: (.*)/.exec(kopf) || [])[1] || '';
 const scriptSrc = (policy.split(';').find((d) => d.trim().startsWith('script-src')) || '');
 ok('_headers vorhanden, script-src ohne unsafe-inline und unsafe-eval', !!scriptSrc && !/unsafe-inline|unsafe-eval/.test(scriptSrc));
 const ohne = [];
 for (const f of SEITEN) {
-  for (const m of lies(f).matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi)) {
+  for (const m of liesSeite(f).matchAll(/<script(\s[^>]*)?>([\s\S]*?)<\/script>/gi)) {
     const attr = m[1] || '';
     if (/\ssrc\s*=/i.test(attr) || /type=["']?application\/ld\+json/i.test(attr)) continue;
     const h = "'sha256-" + crypto.createHash('sha256').update(m[2], 'utf8').digest('base64') + "'";

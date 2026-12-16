@@ -6,6 +6,10 @@
    - HTML, JS (index.html, i18n.js): IMMER Network-First.
      Code-Dateien dürfen NIE veraltet aus dem Cache kommen, sonst
      passen index.html und i18n.js nicht zusammen → Fehler.
+   - /gebaut/<name>.<hash>.js|css (ausgelagerter Code der Startseite,
+     werkzeug/auslagern.js): Cache-First. Der Hash im Namen ändert sich
+     mit jedem neuen Inhalt, ein Treffer im Cache stimmt also immer. Neue
+     Stände verdrängen ältere derselben Datei.
    - Bilder/Icons: Stale-While-Revalidate (ändern sich selten, dürfen
      aus dem Cache kommen).
    - Google-Bewertungen (/google-reviews): Stale-While-Revalidate.
@@ -13,7 +17,7 @@
    ==================================================================== */
 
 // Bei jedem Deploy mit Code-Änderung hochzählen!
-const CACHE_VERSION = 'gnc-v248';
+const CACHE_VERSION = 'gnc-v249';
 const CACHE_NAME = `grillnchill-${CACHE_VERSION}`;
 
 // Nur unkritische, statische Assets vorladen (KEIN HTML/JS – die kommen frisch)
@@ -29,6 +33,12 @@ const PRECACHE_URLS = [
   '/icon-512.png',
   '/manifest.webmanifest',
 ];
+
+// /gebaut/start-1.6bce7f2f74.js -> /gebaut/start-1.js (gleiche Datei, anderer Stand)
+function gebautStamm(pfad) {
+  const m = /^(\/gebaut\/.+)\.[0-9a-f]{10}\.(js|css)$/.exec(pfad);
+  return m ? m[1] + '.' + m[2] : null;
+}
 
 // Code-Dateien, die IMMER frisch aus dem Netz geladen werden
 function isCodeFile(url) {
@@ -98,6 +108,29 @@ self.addEventListener('fetch', (event) => {
     url.hostname !== self.location.hostname
   ) {
     return; // normaler Netzwerk-Request
+  }
+
+  // Ausgelagerter Code mit Hash im Namen: CACHE-FIRST. Beim Speichern eines
+  // neuen Stands fliegen ältere Stände derselben Datei raus, sonst sammelte
+  // sich je Deploy rund 1 MB im Cache.
+  if (gebautStamm(url.pathname)) {
+    event.respondWith(caches.open(CACHE_NAME).then(async (cache) => {
+      const treffer = await cache.match(request);
+      if (treffer) return treffer;
+      const res = await fetch(request);
+      if (res && res.status === 200) {
+        const kopie = res.clone();
+        const stamm = gebautStamm(url.pathname);
+        event.waitUntil(cache.keys()
+          .then((keys) => Promise.all(keys
+            .filter((k) => { const p = new URL(k.url).pathname; return p !== url.pathname && gebautStamm(p) === stamm; })
+            .map((k) => cache.delete(k))))
+          .then(() => cache.put(request, kopie))
+          .catch(() => {}));
+      }
+      return res;
+    }));
+    return;
   }
 
   // HTML + JS: NETWORK-FIRST (Code immer aktuell, Cache nur Offline-Fallback)

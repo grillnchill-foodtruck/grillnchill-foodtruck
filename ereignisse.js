@@ -203,8 +203,11 @@
     for (var k = 0; k < liste.length; k++) binden(liste[k]);
   }
 
-  // Steht im <head>: sieht jedes Element, sobald der Parser es einfügt, und
-  // alles, was Skripte später einsetzen.
+  // Steht mit defer im <head> (hält den Seitenaufbau nicht an): läuft nach dem
+  // Parsen, vor DOMContentLoaded. durchsuchen(document) bindet dann alles, was
+  // schon da ist, auch was Skripte beim Laden per innerHTML eingesetzt haben;
+  // der Beobachter alles, was später dazukommt. Gebraucht wird die Bindung erst
+  // beim ersten Klick oder Tastendruck.
   new MutationObserver(function (aenderungen) {
     for (var a = 0; a < aenderungen.length; a++) {
       var m = aenderungen[a];

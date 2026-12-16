@@ -40,6 +40,19 @@
  *    Hash; darum schreibt jeder Build _headers neu, nach allen anderen
  *    Schritten. Die übrigen Sicherheits-Header stehen in netlify.toml.
  *
+ * 5. CODE AUSLAGERN (nur mit --auslagern, Build-Befehl in netlify.toml)
+ *    Große Inline-Skripte und -Stile der öffentlichen Seiten wandern in
+ *    /gebaut/<name>.<hash>.js|css (ein Jahr Cache, immutable), Kommentare und
+ *    Einrückung fallen weg. Die Startseite schrumpft von gut 1 MB auf rund
+ *    110 KB HTML. Details: werkzeug/auslagern.js. Die Hashes in _headers
+ *    kommen dann aus den ausgelieferten Seiten.
+ *    --auslagern          schreibt an Ort und Stelle, nur auf Netlify
+ *                          (NETLIFY=true), sonst landete index.html ohne
+ *                          Inline-Code im nächsten Commit.
+ *    --auslagern=ordner   schreibt die ausgelieferten Seiten, /gebaut/ und
+ *                          _headers nach ordner (lokal, z. B. .ausgelagert);
+ *                          AUSGELAGERT=ordner node werkzeug/vorschau-server.js
+ *
  * tr/ und _headers stehen in .gitignore: Sie entstehen bei jedem Deploy neu
  * und können deshalb nie hinter index.html zurückbleiben. index.html selbst wird mit der
  * eingebauten Karte committet, damit die lokale Vorschau sie auch zeigt.
@@ -55,6 +68,20 @@ const SEITE = 'https://grillnchill-foodtruck.de';
 const lies = (f) => fs.readFileSync(path.join(WURZEL, f), 'utf8');
 
 const SK = require(path.join(WURZEL, 'speisekarte.js'));
+
+// --auslagern (an Ort und Stelle, nur Netlify) oder --auslagern=ordner (lokal)
+const AUSLAGERN = (() => {
+  const arg = process.argv.find((a) => a === '--auslagern' || a.startsWith('--auslagern='));
+  if (!arg) return null;
+  const ordner = arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : '';
+  if (!ordner && process.env.NETLIFY !== 'true') {
+    throw new Error('--auslagern ohne Ordner nur auf Netlify: Es ersetzt die Inline-Blöcke in index.html. '
+      + 'Lokal: node werkzeug/seiten-bauen.js --auslagern=.ausgelagert');
+  }
+  const ziel = ordner ? path.resolve(WURZEL, ordner) : WURZEL;
+  if (ordner && ziel === WURZEL) throw new Error('--auslagern=ordner: einen eigenen Ordner angeben, z. B. .ausgelagert');
+  return { ziel };
+})();
 
 /* ---- Übersetzungen laden: i18n.js und i18n-tr.js wie im Browser ---------- */
 function sprachdaten() {
@@ -720,26 +747,62 @@ function inlineSkripte(html) {
 }
 
 const seiten = fs.readdirSync(WURZEL).filter((f) => f.endsWith('.html')).concat('tr/index.html');
-const hashes = new Set();
-for (const f of seiten) {
-  for (const code of inlineSkripte(lies(f))) {
-    hashes.add("'sha256-" + crypto.createHash('sha256').update(code, 'utf8').digest('base64') + "'");
-  }
+
+/* ---- Code auslagern (--auslagern): schlanke Seiten, Code in /gebaut/ ------- */
+// Öffentliche Seiten, die dieser Build baut. Team-Seiten (admin, cockpit …)
+// bleiben, wie sie sind: no-store, kein Gewinn durch Auslagern.
+const AUSLAGER_SEITEN = [...new Set(['index.html', 'tr/index.html', ...Object.keys(KOPF_SEITEN), ...VORAB_SEITEN])];
+let ausgelagert = null;
+if (AUSLAGERN) {
+  ausgelagert = require('./auslagern').auslagern({ wurzel: WURZEL, ziel: AUSLAGERN.ziel, seiten: AUSLAGER_SEITEN });
 }
-const policy = CSP.replace('%HASHES%', [...hashes].join(' '));
-fs.writeFileSync(path.join(WURZEL, '_headers'),
-  '# Entsteht bei jedem Build (werkzeug/seiten-bauen.js). Nicht von Hand ändern.\n'
-  + '/*\n  Content-Security-Policy: ' + policy + '\n'
-  // Pre-Rendering: Links zu den eigenen Seiten lädt der Browser beim Zeigen
-  // auf den Link schon vor (Regeln in spekulation.json, ohne Inline-Skript)
-  + '  Speculation-Rules: "/spekulation.json"\n'
-  + '\n/spekulation.json\n  Content-Type: application/speculationrules+json\n'
-  // Team-Werkzeuge nie in Suchmaschinen, auch wenn ein Crawler sie findet
-  + ['/admin', '/admin.html', '/cockpit', '/cockpit.html', '/fahrer', '/fahrer.html', '/dienstplan', '/dienstplan.html', '/firmen-admin', '/firmen-admin.html',
-    '/zeit', '/zeit.html', '/zeit/datenschutz', '/zeit-datenschutz.html']
-    .map((pfad) => '\n' + pfad + '\n  X-Robots-Tag: noindex, nofollow\n').join(''));
+
+// Hashes aller Inline-Skripte der Seiten, wie sie ausgeliefert werden
+function headersSchreiben(ordner, seiteLesen) {
+  const hashes = new Set();
+  for (const f of seiten) {
+    for (const code of inlineSkripte(seiteLesen(f))) {
+      hashes.add("'sha256-" + crypto.createHash('sha256').update(code, 'utf8').digest('base64') + "'");
+    }
+  }
+  headersDatei(ordner, CSP.replace('%HASHES%', [...hashes].join(' ')));
+  return hashes.size;
+}
+let hashAnzahl;
+if (!AUSLAGERN || AUSLAGERN.ziel !== WURZEL) hashAnzahl = headersSchreiben(WURZEL, lies);   // Quelltext-Fassung (lokale Vorschau)
+if (AUSLAGERN) {
+  const geliefert = new Set(ausgelagert.bericht.map((b) => b.seite));
+  hashAnzahl = headersSchreiben(AUSLAGERN.ziel,
+    (f) => (geliefert.has(f) ? fs.readFileSync(path.join(AUSLAGERN.ziel, f), 'utf8') : lies(f)));
+}
+
+function headersDatei(ordner, policy) {
+  fs.writeFileSync(path.join(ordner, '_headers'),
+    '# Entsteht bei jedem Build (werkzeug/seiten-bauen.js). Nicht von Hand ändern.\n'
+    + '/*\n  Content-Security-Policy: ' + policy + '\n'
+    // Pre-Rendering: Links zu den eigenen Seiten lädt der Browser beim Zeigen
+    // auf den Link schon vor (Regeln in spekulation.json, ohne Inline-Skript)
+    + '  Speculation-Rules: "/spekulation.json"\n'
+    + '\n/spekulation.json\n  Content-Type: application/speculationrules+json\n'
+    // Ausgelagerter Code (--auslagern): Der Hash steht im Namen, neuer Inhalt
+    // = neue Adresse. Darum ein Jahr Cache ohne Nachfragen beim Server.
+    + '\n/gebaut/*\n  Cache-Control: public, max-age=31536000, immutable\n'
+    // Team-Werkzeuge nie in Suchmaschinen, auch wenn ein Crawler sie findet
+    + ['/admin', '/admin.html', '/cockpit', '/cockpit.html', '/fahrer', '/fahrer.html', '/dienstplan', '/dienstplan.html', '/firmen-admin', '/firmen-admin.html',
+      '/zeit', '/zeit.html', '/zeit/datenschutz', '/zeit-datenschutz.html']
+      .map((pfad) => '\n' + pfad + '\n  X-Robots-Tag: noindex, nofollow\n').join(''));
+}
 
 const reste = (trHtml.match(/data-i18n="[^"]+"/g) || []).length;
 console.log('seiten-bauen: Speisekarte mit ' + SK.MENU.length + ' Artikeln in index.html, tr/index.html geschrieben ('
   + Math.round(trHtml.length / 1024) + ' KB, ' + reste + ' data-i18n-Stellen), liefergebiet.html, halal.html und agb.html aktualisiert, '
-  + '_headers mit ' + hashes.size + ' Skript-Hashes aus ' + seiten.length + ' Seiten.');
+  + '_headers mit ' + hashAnzahl + ' Skript-Hashes aus ' + seiten.length + ' Seiten.');
+if (ausgelagert) {
+  const kb = (n) => (n / 1024).toFixed(1) + ' KB';
+  console.log('Ausgelagert nach ' + (AUSLAGERN.ziel === WURZEL ? '.' : path.relative(WURZEL, AUSLAGERN.ziel) || AUSLAGERN.ziel) + ': '
+    + ausgelagert.dateien.length + ' Dateien in /gebaut/');
+  for (const b of ausgelagert.bericht) {
+    console.log('  ' + b.seite.padEnd(18) + kb(b.vorher).padStart(10) + ' -> ' + kb(b.nachher).padStart(9)
+      + (b.ausgelagert.length ? '  (' + b.ausgelagert.map((x) => path.basename(x.name)).join(', ') + ')' : ''));
+  }
+}

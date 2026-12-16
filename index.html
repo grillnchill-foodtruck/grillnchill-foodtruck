@@ -6659,10 +6659,9 @@ body { background-image: none; }
 #groupEntryBtn { background: var(--color-bg-soft) !important; border: 1px solid var(--color-border-bright) !important; color: var(--color-cream) !important; }   /* ::before = Lade-Shimmer für Fotos, lief bei den Dips endlos */
 </style>
 <link rel="stylesheet" href="/feinschliff.css">
-<script src="/bild-vorschau.js"></script>
 <script src="/befehle.js" defer></script>
 <script src="/feinschliff.js" defer></script>
-<script src="/ereignisse.js"></script>
+<script src="/ereignisse.js" defer></script>
 </head>
 <body>
 <div id="brandLoader" aria-hidden="true">
@@ -7962,6 +7961,11 @@ body { background-image: none; }
 <!-- ============================================
      JAVASCRIPT
      ============================================ -->
+<!-- Unscharfe Vorschauen (window.GNC_VORSCHAU) für renderMenu(true) im Skript
+     unten. Stand im <head> und hielt dort den Aufbau der Seite an; hier läuft
+     es weiter vor der Speisekarte. i18n.js und speisekarte.js bleiben ohne
+     defer: Das Hauptskript darunter braucht beide sofort (renderMenu(true)). -->
+<script src="/bild-vorschau.js"></script>
 <script src="i18n.js"></script>
 <!-- Speisekarte & Preisregeln. MUSS vor dem Skript darunter geladen sein.
      Dieselbe Datei liest auch der Server (netlify/functions/lib/preisberechnung.js),

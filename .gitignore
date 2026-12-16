@@ -6,6 +6,9 @@ node_modules/
 # entsteht beim Build (werkzeug/seiten-bauen.js)
 /tr/
 /_headers
+# seiten-bauen.js --auslagern: ausgelagerter Code, lokale Fassung
+/gebaut/
+/.ausgelagert/
 # Geheimnisse nie committen (Werte stehen in Netlify)
 .env
 .env.*

@@ -5,8 +5,10 @@
 [build]
   # Statische Dateien im Root-Verzeichnis
   publish    = "."
-  # Speisekarte als HTML in index.html, türkische Seite tr/index.html
-  command    = "node werkzeug/seiten-bauen.js"
+  # Speisekarte als HTML in index.html, türkische Seite tr/index.html.
+  # --auslagern: große Inline-Skripte/-Stile nach /gebaut/<name>.<hash>.*
+  # (ein Jahr Cache, Regel in _headers), schlankes HTML (werkzeug/auslagern.js)
+  command    = "node werkzeug/seiten-bauen.js --auslagern"
   # Hier liegen die Netlify-Functions
   functions  = "netlify/functions"
 
@@ -456,7 +458,7 @@
 # Werkzeuge und Tests, die Quellen der Functions (/netlify/, nicht zu
 # verwechseln mit den Functions selbst unter /.netlify/functions/), Notizen
 # und die Paketlisten. force = true, weil die Dateien wirklich existieren.
-# Prüft werkzeug/auslieferung-test.js.
+# Prüft werkzeug/auslagern-test.js.
 [[redirects]]
   from   = "/werkzeug/*"
   to     = "/404.html"
