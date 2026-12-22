@@ -657,6 +657,10 @@ const gueltig = (mehr) => async () => ({ status: 200, json: async () => Object.a
       ok('G ' + f + ': vollständig, übersetzt, {name} erhalten, ohne Gedankenstrich',
         werte.every((v) => v && !/[–—]/.test(v)) && /\{name\}/.test(werte[1] || '') && (!l || werte.every((v, i) => v !== DE[i])), werte);
     });
+    // Der Server hängt jeden neuen Beitrag an. Der Satz nach dem Senden versprach früher ein Ersetzen.
+    const DAZU = { '': /kommt dazu/, '-en': /added/, '-tr': /eklenir/, '-it': /si aggiunge/, '-es': /se añade/, '-pt': /junta-se/, '-fr': /s'ajoute/, '-nl': /komt erbij/ };
+    const falsch = Object.keys(DAZU).filter((l) => { const v = holen('i18n' + l + '.js', 'grp.sent_again') || ''; return !DAZU[l].test(v) || /[–—]/.test(v); });
+    ok('G Gruppe: „kommt dazu“ in allen acht Sprachen, wie der Server es macht', !falsch.length, falsch);
     const ds = HTML.slice(HTML.indexOf('nur für Funktionen, die du selbst angefordert hast'), HTML.indexOf('Diese Daten bleiben auf'));
     ok('G Datenschutzerklärung nennt Kasse, Gruppe und Catering-Entwurf mit Fristen', ds.length > 0 && ds.length < 1500 && /Angaben an der Kasse/.test(ds) && /2 Stunden/.test(ds) && /48 Stunden/.test(ds) && /Catering-Anfrage/.test(ds) && /7 Tage/.test(ds), ds.replace(/\s+/g, ' '));
   }

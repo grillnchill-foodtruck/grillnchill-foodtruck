@@ -131,6 +131,12 @@ const SK = require(path.join(__dirname, '..', 'speisekarte.js'));
   r = await call(gruppe, beitrag(g.id, 'Cem', { bid }));
   ok('Nach dem Schließen: Änderung wird abgelehnt', r.s === 409 && r.d.error === 'closed', r);
 
+  // Nachreichen: „Deine neue Auswahl kommt dazu“ (grp.sent_again)
+  g = await neu('Büro E');
+  await call(gruppe, beitrag(g.id, 'Cem', { bid }));
+  r = await call(gruppe, beitrag(g.id, 'Cem', { bid: 'b-fedcba9876543210', entries: { cheese: { menuId: 'cheese', qty: 1 } }, lines: [{ name: 'Cheeseburger', qty: 1 }] }));
+  ok('Gleicher Name, neue Kennung: kommt dazu, der erste Beitrag bleibt', r.s === 200 && inGruppe(g.id).length === 2 && !!inGruppe(g.id)[0].entries.classic && !!inGruppe(g.id)[1].entries.cheese, inGruppe(g.id));
+
   /* ============================= A7: Telegram ============================== */
   log('\nA7  Telegram-Bestellalarm');
   const mail = require(F + '/send-email.js');
