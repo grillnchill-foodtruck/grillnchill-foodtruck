@@ -394,6 +394,7 @@ function miniDom() {
   function rueckkehrWelt(o) {
     const { code, fehlt } = teile(HTML, D_TEILE);
     if (fehlt.length) return { fehlt };
+    const mehr = teile(HTML, o.mehr || []).code;   // fehlt hier etwas, zeigt es das Verhalten
     const uhr = falscheUhr();
     const log = [];
     const anfragen = [];
@@ -409,7 +410,8 @@ function miniDom() {
       document: { hidden: false, getElementById: () => null },
       t: (k) => k,
       gncAppSuche: () => '',
-      cart: { a: { qty: 1 } }, checkoutStep: 'cart', lastCompletedOrder: null,
+      cart: o.cart || { a: { qty: 1 } }, checkoutStep: 'cart', lastCompletedOrder: null,
+      cartItemCount: () => Object.values(ctx.cart).reduce((z, x) => z + x.qty, 0),
       resetCheckoutSubmitLabel: () => log.push(['reset']),
       gncWaitOverlay: (a) => log.push(['ebene', a]),
       gncWaitHide: () => log.push(['ebeneWeg']),
@@ -432,7 +434,8 @@ function miniDom() {
     };
     ctx.window.document = ctx.document;
     vm.createContext(ctx);
-    vm.runInContext(code + '\n;this.__sperre = () => zahlungGesperrt(); this.__zustand = () => ZAHLUNG_PRUEFUNG; this.__alt = () => ZAHLUNG_ALT;', ctx);
+    vm.runInContext(code + '\n' + mehr + '\n;this.__sperre = () => zahlungGesperrt(); this.__zustand = () => ZAHLUNG_PRUEFUNG; this.__alt = () => ZAHLUNG_ALT;'
+      + 'this.__unbekannt = () => (typeof ZAHLUNG_UNBEKANNT === "undefined" ? null : ZAHLUNG_UNBEKANNT);', ctx);
     return { ctx, uhr, log, anfragen, ls, hat: (n) => log.some((l) => l[0] === n), zahl: (n) => log.filter((l) => l[0] === n).length };
   }
   const P = (ref, extra) => JSON.stringify(Object.assign({ reference: ref, checkoutId: 'ck-' + ref, order: { reference: ref, total: 21.5, email: 'erika@example.test' }, cartSnapshot: { a: { qty: 1 } } }, extra || {}));
@@ -782,7 +785,7 @@ function miniDom() {
     for (const f of Object.keys(SPRACHEN)) vm.runInContext(lies(f), ctx, { filename: f });
     const I = vm.runInContext('I18N', ctx);
     const NEU = ['co.pay_check_now', 'co.pay_paid_before', 'co.pay_unavailable', 'co.net_timeout', 'pay.prev_paid', 'co.pay_switch_cash', 'co.pay_or_call',
-      'co.pay_checking_live', 'co.pay_old_unclear', 'co.pay_contact'];
+      'co.pay_checking_live', 'co.pay_old_unclear', 'co.pay_contact', 'co.pay_unknown'];
     const fehlt = [], strich = [];
     for (const l of Object.values(SPRACHEN)) {
       for (const k of NEU) {
@@ -802,6 +805,8 @@ function miniDom() {
       && de['pay.prev_paid'] === 'Dein vorheriger Kauf ist bezahlt. Du bekommst ihn gleich per E-Mail.'
       && de['co.pay_checking_live'] === 'Wir prüfen gerade, ob deine Zahlung angekommen ist. Das dauert meist nur Sekunden.'
       && de['co.pay_old_unclear'] === 'Deine Zahlung vom {datum} ist noch ungeklärt. Ruf uns kurz an, bevor du neu bestellst.');
+    ok('J6 co.pay_unknown: deutscher Text wie freigegeben',
+      de['co.pay_unknown'] === 'Wir finden diese Zahlung auf diesem Gerät nicht. Hast du schon bezahlt, kommt die Bestätigung per E-Mail. Bitte zahl nicht noch einmal.', de['co.pay_unknown']);
     const ohneDatum = Object.values(SPRACHEN).filter((l) => !/\{datum\}/.test((I[l] || {})['co.pay_old_unclear'] || ''));
     ok('J5 co.pay_old_unclear enthält in allen acht Sprachen den Platzhalter {datum}', ohneDatum.length === 0, ohneDatum);
     // Jeder in den neuen Funktionen benutzte Schlüssel existiert auf Deutsch
@@ -903,9 +908,46 @@ function miniDom() {
     const unk = /if \(verdict === 'unknown'\) \{([\s\S]*?)\n  \}/.exec(hpr);
     ok('K13 Prüfzustand nach der Rückkehr: Fokus auf den Hinweis (openCart mit fokus)', !!unk && /openCart\(\{ fokus: 'zahlPruef' \}\)/.test(unk[1]));
   }
+  /* Z6: Rückkehr-Adresse, aber kein gespeicherter Vorgang (zurückgeblättert
+     nach dem Bezahlen, Bank-App öffnet einen anderen Browser). Früher hieß es
+     sofort „nicht abgeschlossen, versuch es noch einmal“. */
+  if (!teile(HTML, D_TEILE).fehlt.length) {
+    const MEHR = ['var ZAHLUNG_UNBEKANNT', 'rueckkehrOhneVorgang', 'var ACTIVE_ORDER_KEY', 'getActiveOrder', 'wkBestellungAus'];
+    const aktiv = (ref, vorStd) => ({ gnc_active_order_v1: JSON.stringify({ ref, k: 'abc123', mode: 'delivery', at: JETZT0 - (vorStd || 0) * STD, nr: 17 }) });
+    const lauf = async (suche, sp, cart) => {
+      const w = rueckkehrWelt({ suche, speicher: sp, cart, mehr: MEHR, netz: () => Promise.resolve(antwort(200, {})) });
+      await w.ctx.handlePaymentReturn();
+      await ruhe(); await w.uhr.vor(500);
+      return w;
+    };
+    const auf = (w) => w.log.filter((l) => l[0] === 'korbAuf').map((l) => (l[1] && l[1].fokus) || '');
+    const stumm = (w) => !w.hat('notice') && !w.hat('ebene') && !w.hat('mail') && !w.hat('erfolg') && !w.anfragen.length && !w.ctx.__sperre();
+
+    let w = await lauf('?payment=return&ref=GNC-Z1', aktiv('GNC-Z1', 1), {});
+    const b = w.ctx.lastCompletedOrder || {};
+    ok('Z1 Bestellung auf dem Gerät bekannt: Bestätigung statt „nicht abgeschlossen“, keine zweite Mail',
+      w.ctx.checkoutStep === 'success' && b.reference === 'GNC-Z1' && b.abholnr === 17 && b.statusUrl === '/s/GNC-Z1?k=abc123' && auf(w).length === 1 && stumm(w) && w.hat('url') && !w.ctx.__unbekannt(), { log: w.log, schritt: w.ctx.checkoutStep });
+    w = await lauf('?payment=return&ref=GNC-Z2', aktiv('GNC-Z2', 1), { neu: { qty: 2 } });
+    ok('Z2 bekannt, aber schon ein neuer Warenkorb: Korb und Schritt bleiben, nichts springt auf',
+      w.ctx.checkoutStep === 'cart' && w.ctx.cart.neu.qty === 2 && !auf(w).length && stumm(w) && w.hat('url'), w.log);
+    for (const [name, suche, sp] of [
+      ['Z3 kein Vorgang, keine Bestellung', '?payment=return&ref=GNC-Z3', {}],
+      ['Z4 andere Bestellung auf dem Gerät', '?payment=return&ref=GNC-Z4', aktiv('GNC-ANDERE', 1)],
+      ['Z5 Bestellung älter als 12 Stunden', '?payment=return&ref=GNC-Z5', aktiv('GNC-Z5', 13)],
+      ['Z6 Rückkehr ohne Referenz', '?payment=return', aktiv('GNC-Z6', 1)],
+    ]) {
+      w = await lauf(suche, sp);
+      ok(name + ': neutraler Hinweis, Korb bleibt, Bestellen frei',
+        w.ctx.__unbekannt() === true && w.ctx.checkoutStep === 'cart' && w.ctx.cart.a.qty === 1 && auf(w).join() === 'zahlUnbekannt' && stumm(w) && w.hat('url'), { log: w.log, unbekannt: w.ctx.__unbekannt() });
+    }
+    w = await lauf('', aktiv('GNC-Z7', 1));
+    ok('Z7 normaler Seitenaufruf: nichts passiert', !w.ctx.__unbekannt() && w.ctx.checkoutStep === 'cart' && !auf(w).length && stumm(w), w.log);
+    ok('Z8 Hinweis verschwindet beim Schließen des Warenkorbs', /ZAHLUNG_UNBEKANNT = false/.test(funktion(HTML, 'closeCart') || ''));
+  }
   {
     // Prüfbox und Hinweis „alter Vorgang“ wirklich bauen
-    const namen = ['var ZAHLUNG_PRUEFUNG', 'var ZAHLUNG_ALT', 'zahlungPruefBoxSync', 'zahlungAltSync', 'zahlungKontaktHtml', 'zahlungDatum'];
+    const namen = ['var ZAHLUNG_PRUEFUNG', 'var ZAHLUNG_ALT', 'zahlungPruefBoxSync', 'zahlungAltSync', 'zahlungKontaktHtml', 'zahlungDatum',
+      'var ZAHLUNG_UNBEKANNT', 'zahlungUnbekanntSync'];
     const { code, fehlt } = teile(HTML, namen);
     ok('K14 Bausteine für Prüfbox und Hinweis gefunden', !fehlt.length, fehlt);
     if (!fehlt.length) {
@@ -951,6 +993,20 @@ function miniDom() {
         !!alt && alt.parentNode === footer && pos(alt) === pos(minWarn) + 1 && pos(alt) < pos(knopf), footer.kinder.map((k) => k.id));
       vm.runInContext('zahlungPruefBoxSync()', ctx);
       ok('K20 erneuter Abgleich: Hinweis steht nur einmal da', footer.kinder.filter((k) => k.id === 'zahlAlt').length === 1);
+      // Zahlung auf diesem Gerät unbekannt (Z6)
+      ctx.ZAHLUNG_UNBEKANNT = true;
+      vm.runInContext('zahlungPruefBoxSync(); zahlungPruefBoxSync()', ctx);
+      const un = dom.document.getElementById('zahlUnbekannt'), uh = un ? un.innerHTML : '';
+      ok('Z9 Hinweis einmal ganz oben im Warenkorb, mit Telefon und E-Mail als Mini-Knöpfe',
+        body.firstChild === un && body.kinder.filter((k) => k.id === 'zahlUnbekannt').length === 1 && /\[co\.pay_unknown\]/.test(uh)
+        && /href="tel:\+4915118540604"/.test(uh) && (uh.match(/<a class="mini-btn"/g) || []).length === 2, uh);
+      ctx.ZAHLUNG_PRUEFUNG = { ref: 'GNC-K14', ungeklaert: true, takt: 0, bis: 0 };
+      vm.runInContext('zahlungPruefBoxSync()', ctx);
+      ok('Z10 im Prüfzustand gilt nur dessen Hinweis', !dom.document.getElementById('zahlUnbekannt') && !!dom.document.getElementById('zahlPruef'));
+      ctx.ZAHLUNG_PRUEFUNG = null; ctx.ZAHLUNG_UNBEKANNT = false;
+      vm.runInContext('zahlungPruefBoxSync()', ctx);
+      ok('Z11 ohne Zustand kein Hinweis', !dom.document.getElementById('zahlUnbekannt'));
+      alt = dom.document.getElementById('zahlAlt');
       alt.remove();
       ctx.currentLang = 'en';
       vm.runInContext('zahlungPruefBoxSync()', ctx);

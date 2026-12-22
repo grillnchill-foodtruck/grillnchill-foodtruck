@@ -12927,6 +12927,8 @@ function closeCart() {
   document.getElementById('cartOverlay').classList.remove('open');
   document.getElementById('cartDrawer').classList.remove('open');
   unlockBodyScroll();
+  // Hinweis „Zahlung auf diesem Gerät unbekannt“ ist gelesen
+  if (ZAHLUNG_UNBEKANNT) { ZAHLUNG_UNBEKANNT = false; setTimeout(zahlungUnbekanntSync, 300); }
   if (checkoutStep === 'success') {
     checkoutStep = 'cart';
     setTimeout(() => renderCart(), 300);
@@ -20281,6 +20283,7 @@ var zahlungPruefLauf = null;      // laufende Prüfung (Promise)
 var zahlungPrueftSichtbar = 0;    // sichtbare Prüfungen (Warte-Ebene), für die Zurück-Geste
 var ZAHLUNG_TAKT_MS = 15000, ZAHLUNG_TAKT_DAUER_MS = 180000, ZAHLUNG_URTEIL_MS = 12000;
 var ZAHLUNG_ALT = null;           // { ref, seit }: über 24 h alt und ungeklärt, Hinweis statt Sperre
+var ZAHLUNG_UNBEKANNT = false;    // Rückkehr von SumUp ohne gespeicherten Vorgang: neutraler Hinweis (Z6)
 var ZAHLUNG_SPERRE_MAX_MS = 24 * 60 * 60 * 1000;   // so lange sperrt ein ungeklärter Vorgang höchstens
 /* Zweiter Tab (Befund E8): Tab A ist mit seiner Kasse gerade bei SumUp oder im
    Widget, Tab B lädt neu. Die Selbstheilung in B fand den Vorgang PENDING,
@@ -20377,8 +20380,46 @@ function zahlungPruefBoxSync() {
       + zahlungKontaktHtml(t('co.pay_contact'));
     body.insertBefore(box, body.firstChild);
   }
+  zahlungUnbekanntSync();
   zahlungAltSync();
   try { updateCheckoutSummary(); } catch (e) {}
+}
+/* Hinweis oben im Warenkorb: Rückkehr von SumUp, aber auf diesem Gerät liegt
+   kein Vorgang dazu. Bestellen bleibt frei. Bleibt stehen, bis der Warenkorb
+   geschlossen wird (closeCart), im Prüfzustand gilt nur dessen Hinweis. */
+function zahlungUnbekanntSync() {
+  var body = document.getElementById('cartBody');
+  var box = document.getElementById('zahlUnbekannt');
+  if (!ZAHLUNG_UNBEKANNT || ZAHLUNG_PRUEFUNG || !body) { if (box) box.remove(); return; }
+  if (box && box.parentNode === body) return;
+  if (box) box.remove();
+  box = document.createElement('div');
+  box.id = 'zahlUnbekannt';
+  box.className = 'cart-warn-banner zahl-pruef';
+  box.setAttribute('role', 'status');
+  box.setAttribute('tabindex', '-1');
+  box.innerHTML = '<p>' + escG(t('co.pay_unknown')) + '</p>' + zahlungKontaktHtml(t('co.pay_contact'));
+  body.insertBefore(box, body.firstChild);
+}
+/* Rückkehr von SumUp (?payment=return&ref=…) ohne gnc_pending_v1: nach dem
+   Bezahlen zurückgeblättert, oder die Bank-App öffnet einen anderen Browser.
+   Ob bezahlt ist, weiß diese Seite dann nicht. Sie behauptet es auch nicht:
+   Bezahlte Bestellungen schließt der Server ab (sumup-webhook, Abgleich).
+   - Bestellung mit dieser Referenz auf dem Gerät: ihre Bestätigung zeigen.
+     Liegt schon wieder etwas im Warenkorb, bleibt alles, wie es ist.
+   - sonst: neutraler Hinweis mit Telefon und E-Mail. */
+function rueckkehrOhneVorgang(ref) {
+  var a = null;
+  try { a = getActiveOrder(); } catch (e) {}
+  if (a && ref && a.ref === ref) {
+    if (cartItemCount()) return;
+    lastCompletedOrder = wkBestellungAus(a);
+    checkoutStep = 'success';
+    setTimeout(function () { openCart(); }, 200);
+    return;
+  }
+  ZAHLUNG_UNBEKANNT = true;
+  setTimeout(function () { openCart({ fokus: 'zahlUnbekannt' }); }, 250);
 }
 /* Ausweg aus dem Prüfzustand: anrufen oder schreiben. Beide als Mini-Knopf
    (Pille mit Rand, mindestens 44 px). text: Satz davor, leer = keiner. */
@@ -20626,6 +20667,14 @@ async function zahlungRueckkehrPruefen(o) {
   const cleanUrl = () => {
     if (vonUrl) { try { window.history.replaceState({}, '', window.location.pathname + gncAppSuche()); } catch (e) {} }
   };
+
+  // Rückkehr ohne gespeicherten Vorgang: nichts behaupten (Z6)
+  if (!pending && !o.leise && !o.knopf) {
+    zahlungPruefungBeenden();
+    cleanUrl();
+    rueckkehrOhneVorgang(params.get('ref'));
+    return;
+  }
 
   /* Schon einmal ohne Zahlung zurückgekommen (Merker zurueck) und jetzt nur
      neu geladen: still prüfen, den Warenkorb nicht jedes Mal aufreißen. */
