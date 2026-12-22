@@ -8565,11 +8565,186 @@ function warenkorbAbgleichen(o) {
   }
   if (wkGleich(cart, gespeichert)) { wkStandMerken(); return false; }
   cart = gespeichert;
+  // „Wer bekommt was“ gehört zum Warenkorb der Gruppe
+  if (typeof gruppeKasseLesen === 'function') gruppeKasseLesen();
   // Abhol- oder Lieferwahl und Kasse für den neuen Inhalt neu bestätigen
   if (checkoutStep === 'options' || checkoutStep === 'details') checkoutStep = 'cart';
   wkStandMerken();
   wkNeuZeichnen();
   return true;
+}
+/* ---- Kasse übersteht das Neuladen (Paket 4, Befunde E1 und E5) ----
+   Handys werfen Seiten im Hintergrund weg. Danach standen Name und Adresse
+   noch da, aber Schritt, Abholung oder Lieferung, Abholzeit, Zahlart,
+   Trinkgeld und Gutschein waren weg. Dasselbe passierte Zahlart und Abholzeit
+   schon bei jedem Neuaufbau von Schritt 3.
+   gnc_kasse_v1: dieser Stand, höchstens 2 Stunden. Beim Laden wird er nur
+   gelesen (KASSE_GEMERKT) und erst beim Öffnen des Warenkorbs eingesetzt,
+   sonst liefen Adress-Prüfung und Bezahl-Skripte bei jedem Seitenstart.
+   Nicht gespeichert: AGB-Haken, Testcode, Zahlart Firmenrechnung (der
+   Firmencode braucht jedes Mal die Prüfung auf dem Server).
+   gnc_gruppe_kasse_v1: „wer bekommt was“ nach dem Übernehmen einer Gruppe,
+   beim Firmen-Mittag mit Code und Liefertermin, höchstens 48 Stunden. */
+var KASSE_KEY = 'gnc_kasse_v1';
+var KASSE_MAX_MS = 2 * 60 * 60 * 1000;
+var GRUPPE_KASSE_KEY = 'gnc_gruppe_kasse_v1';
+var GRUPPE_KASSE_MAX_MS = 48 * 60 * 60 * 1000;
+var KASSE_ZEITEN = ['asap', '30', '45', '60', '90', 'preorder'];
+var KASSE_BEREIT = false;          // erst nach kasseHolen schreiben, sonst löscht der Start den Stand
+var KASSE_GEMERKT = null;          // geholter Stand, bis der Warenkorb aufgeht
+var kasseZahlart = '';             // 'cash' oder leer (online)
+var kasseZeit = '';                // gewählte Abholzeit
+var gutscheinInPruefung = null;    // Gutschein, dessen Antwort noch aussteht
+
+// Gutschein aus dem Speicher: nur bekannte Felder (der Code landet im HTML)
+function kasseGutscheinOk(v) {
+  if (!v || typeof v !== 'object' || !/^[A-Z0-9ÄÖÜŞĞÇ]{3,20}$/.test(v.code) || v.kind === 'test') return null;
+  var zahl = function (x) { return Number(x) > 0 ? Number(x) : 0; };
+  return {
+    code: v.code, kind: String(v.kind || 'personal'), giftcard: !!v.giftcard, type: v.type === 'percent' ? 'percent' : 'fixed',
+    value: zahl(v.value), maxDiscount: zahl(v.maxDiscount), minOrder: zahl(v.minOrder), combinable: !!v.combinable,
+    mode: v.mode === 'pickup' || v.mode === 'delivery' ? v.mode : 'any',
+  };
+}
+// Gespeicherter Stand, geprüft und jünger als 2 Stunden; sonst null
+function kasseGueltig(s) {
+  if (!s || typeof s !== 'object' || typeof s.at !== 'number') return null;
+  var alter = Date.now() - s.at;
+  if (!(alter >= 0 && alter < KASSE_MAX_MS)) return null;
+  var bar = s.pay === 'cash';
+  return {
+    at: s.at,
+    step: s.step === 'options' || s.step === 'details' ? s.step : 'cart',
+    mode: s.mode === 'delivery' ? 'delivery' : 'pickup',
+    pay: bar ? 'cash' : '',
+    time: KASSE_ZEITEN.indexOf(s.time) !== -1 ? s.time : '',
+    tip: !bar && SK.TIP_PERCENTS.indexOf(s.tip) !== -1 ? s.tip : 0,
+    treue: s.treue === 'menu' || s.treue === 'bonus' ? s.treue : '',
+    voucher: kasseGutscheinOk(s.voucher),
+  };
+}
+/* Nach jedem Aufbau des Warenkorbs (Hülle um renderCart) und nach jeder Wahl
+   in Schritt 3. Ein Tab im Hintergrund schreibt nicht, sonst überschriebe er
+   den Stand des Tabs, in dem gerade bestellt wird. */
+function kasseMerken() {
+  if (!KASSE_BEREIT) return;
+  if (checkoutStep === 'success') { kasseVergessen(); return; }
+  if (document.hidden) return;
+  try {
+    if (!cartItemCount()) { localStorage.removeItem(KASSE_KEY); return; }
+    localStorage.setItem(KASSE_KEY, JSON.stringify(KASSE_GEMERKT || {
+      at: Date.now(), step: checkoutStep, mode: checkoutMode, pay: kasseZahlart, time: kasseZeit, tip: tipPercent,
+      treue: loyaltyApplied ? loyaltyKind : '', voucher: kasseGutscheinOk(voucherApplied || gutscheinInPruefung),
+    }));
+  } catch (e) {}
+}
+// Bestellt: Die nächste Bestellung fängt frisch an, ohne die Liste der Gruppe
+function kasseVergessen() {
+  KASSE_GEMERKT = null; kasseZahlart = ''; kasseZeit = '';
+  try { localStorage.removeItem(KASSE_KEY); } catch (e) {}
+  gruppeKasseMerken('');
+}
+// Seitenstart, nach loadCart(): Stand lesen, noch nicht einsetzen
+function kasseHolen() {
+  KASSE_BEREIT = true;
+  var voll = cartItemCount() > 0, s = null;
+  try { s = JSON.parse(localStorage.getItem(KASSE_KEY) || 'null'); } catch (e) {}
+  KASSE_GEMERKT = voll ? kasseGueltig(s) : null;
+  if (!KASSE_GEMERKT) { try { localStorage.removeItem(KASSE_KEY); } catch (e) {} }
+  if (voll) gruppeKasseLesen(); else gruppeKasseMerken('');
+}
+// Warenkorb geht zum ersten Mal auf: Stand einsetzen
+function kasseEinsetzen() {
+  var s = kasseGueltig(KASSE_GEMERKT);
+  KASSE_GEMERKT = null;
+  if (!s || !cartItemCount()) return;
+  checkoutMode = s.mode;
+  if (checkoutStep === 'cart' && !groupJoin && !SHOP_STATUS.paused) checkoutStep = s.step;
+  kasseZahlart = s.pay;
+  kasseZeit = s.time;
+  tipPercent = s.tip;
+  if (s.treue && loyaltyRewardAvailable()) { loyaltyKind = s.treue; loyaltyApplied = true; }
+  if (s.voucher && !voucherApplied) gutscheinNeuPruefen(s.voucher, gutscheinPruefMail(), gutscheinPruefTel());
+}
+/* Schritt 3 frisch gezeichnet: Abholzeit und Zahlart wieder wählen. Gibt es
+   die Zeit nicht mehr (Laden hat zu), bleibt die Vorgabe. */
+function kasseAuswahlSetzen() {
+  var zeit = document.getElementById('co-pickup-time');
+  if (zeit) {
+    if (Array.prototype.some.call(zeit.options, function (o) { return o.value === kasseZeit; })) zeit.value = kasseZeit;
+    zeit.addEventListener('change', function () { kasseZeit = zeit.value; kasseMerken(); });
+  }
+  var bar = kasseZahlart === 'cash' && !firmaGewaehlt() && document.querySelector('input[name="pay"][value="cash"]');
+  if (bar) {
+    bar.checked = true;
+    tipPercent = 0;   // Bar/EC: kein Online-Trinkgeld, wie onPayChange
+    var sec = document.getElementById('tipSection');
+    if (sec) sec.style.display = 'none';
+  }
+}
+/* Gutschein nach dem Neuladen oder der Rückkehr von SumUp: Er kann inzwischen
+   verbraucht oder abgelaufen sein, also fragt die Seite den Server neu. So
+   lange steht im Warenkorb „Gutschein wird geprüft“. Ohne Antwort (kein Netz,
+   429 der Bremse, Serverfehler) gilt er wie gemerkt, wie in submitOrder: Den
+   Preis rechnet der Server beim Bestellen verbindlich. */
+function gutscheinNeuPruefen(g, email, phone) {
+  voucherChecking = true;
+  gutscheinInPruefung = g;
+  var fertig = function (neu, hinweis) {
+    voucherChecking = false;
+    gutscheinInPruefung = null;
+    document.querySelectorAll('.voucher-checking').forEach(function (el) { el.remove(); });
+    // Bestellung läuft schon oder der Gast hat inzwischen etwas anderes gewählt
+    if (checkoutBusy || voucherApplied) return;
+    if (neu) {
+      voucherApplied = neu;
+      if (!neu.combinable) { promoApplied = false; loyaltyApplied = false; }
+      renderCart(); updateCartUI();
+      document.querySelectorAll('#coTotal, #cartTotalVal').forEach(function (el) {
+        el.classList.remove('total-flash'); void el.offsetWidth; el.classList.add('total-flash');
+      });
+    } else {
+      kasseMerken();
+      if (hinweis) flashCartNotice(hinweis);
+    }
+  };
+  var wieGemerkt = function () { fertig(g.value > 0 ? g : null); };
+  fetchMitFrist('/voucher-check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code: g.code, email: email || '', phone: phone || '', mode: checkoutMode, app: istInApp() }),
+  }, FRISTEN.gutschein).then(function (r) {
+    return r.status === 429 || r.status >= 500 ? null : r.json();
+  }).then(function (d) {
+    if (!d) { wieGemerkt(); return; }
+    if (d.kind === 'test') { fertig(null); return; }
+    if (!d.valid) { fertig(null, t('promo.voucher_removed')); return; }
+    fertig({
+      code: g.code, kind: d.kind || 'personal', giftcard: !!d.giftcard, type: d.type || 'fixed',
+      value: d.value || 3, maxDiscount: d.maxDiscount || 0, minOrder: d.minOrder || 0,
+      combinable: !!d.combinable, mode: d.mode || 'any',
+    });
+  }).catch(wieGemerkt);
+}
+// Aufschlüsselung der Gruppe setzen und merken; leer löscht sie
+function gruppeKasseMerken(note) {
+  groupOrderNote = note || '';
+  try {
+    if (!groupOrderNote) { localStorage.removeItem(GRUPPE_KASSE_KEY); return; }
+    var f = firmaCheckout && firmaCheckout.termin ? { code: firmaCheckout.code, termin: firmaCheckout.termin } : null;
+    localStorage.setItem(GRUPPE_KASSE_KEY, JSON.stringify({ at: Date.now(), note: groupOrderNote, firma: f }));
+  } catch (e) {}
+}
+function gruppeKasseLesen() {
+  var g = null;
+  try { g = JSON.parse(localStorage.getItem(GRUPPE_KASSE_KEY) || 'null'); } catch (e) {}
+  var alter = g && typeof g.at === 'number' ? Date.now() - g.at : -1;
+  if (!g || typeof g.note !== 'string' || !(alter >= 0 && alter < GRUPPE_KASSE_MAX_MS)) { gruppeKasseMerken(''); return; }
+  groupOrderNote = g.note.slice(0, 1200);
+  // Firmen-Mittag wie in importGroup: Schritt 3 prüft den Code von selbst neu
+  if (g.firma && typeof g.firma.code === 'string' && g.firma.termin && !firmaCheckout) {
+    firmaCheckout = { code: g.firma.code, offen: true, auto: true, termin: g.firma.termin };
+  }
 }
 function saveCustomerData() {
   try {
@@ -11373,6 +11548,7 @@ function addToCart(menuId, isDouble = false, ev = null) {
   if (isSoldOut(menuId)) { flashCartNotice(t('shop.soldout_notice')); return; }
   // Neuer Artikel aus dem Menü → zurück zu Step 1 (Abhol-/Lieferwahl neu bestätigen)
   if (checkoutStep === 'options' || checkoutStep === 'details') checkoutStep = 'cart';
+  if (KASSE_GEMERKT) KASSE_GEMERKT.step = 'cart';
   // Startpunkt der Flug-Animation: dort, wo tatsächlich getippt/geklickt wurde
   const srcRect = gestureOrigin(ev, ev && ev.currentTarget);
   // Produkte mit inkludiertem Dip (Pommes/Süßkartoffelpommes) → Dip-Auswahl öffnen
@@ -12001,13 +12177,16 @@ function cartGrandTotal() {
 function setTip(pct) {
   tipPercent = pct;
   refreshTipUI();
+  kasseMerken();
 }
 function onPayChange() {
   const m = currentPaymentMethod();
   const sec = document.getElementById('tipSection');
   if (sec) sec.style.display = m === 'sumup' ? '' : 'none';
   if (m !== 'sumup') tipPercent = 0; // Bar/EC: kein Online-Trinkgeld
+  if (m !== 'firma') kasseZahlart = m === 'cash' ? 'cash' : '';
   refreshTipUI();
+  kasseMerken();
   firmaZahlartGeaendert(m);
 }
 function refreshTipUI() {
@@ -12630,6 +12809,7 @@ function unlockBodyScroll() {
    des Schließen-Knopfs (z. B. der Hinweis im Prüfzustand, zahlPruef). */
 function openCart(o) {
   const fokusId = o && typeof o.fokus === 'string' ? o.fokus : '';
+  kasseEinsetzen();   // Stand von vor dem Neuladen, nur beim ersten Öffnen
   if (checkoutStep === 'success' && cartItemCount() === 0 && !lastCompletedOrder) {
     checkoutStep = 'cart';
   }
@@ -12906,6 +13086,7 @@ function cartGoBack() {
     barUnklarZeigen(false);
     if (window.kassenFussPruefen) kassenFussPruefen();
     if (window.updateCartScrollEdges) requestAnimationFrame(window.updateCartScrollEdges);
+    kasseMerken();   // Schritt und Auswahl überstehen das Neuladen
     return r;
   };
 })();
@@ -13664,6 +13845,9 @@ function renderCart() {
     if (checkoutMode === 'delivery' && _savedCust && _savedCust.street && _savedCust.zip) {
       checkDeliveryAddress(_savedCust.street, _savedCust.zip, _savedCust.city || 'Bielefeld');
     }
+
+    // Abholzeit und Zahlart von vor dem Neuaufbau
+    kasseAuswahlSetzen();
 
     // Submit-Button + Hint je nach gewählter Zahlungsmethode aktualisieren
     const updateSubmitButton = () => {
@@ -16335,9 +16519,9 @@ async function importGroup(btn) {
       });
       saveCart();
       // Pro-Person-Aufschlüsselung für Küche & Mails
-      groupOrderNote = '— ' + t('grp.note_head').replace('{host}', g.host) + ' —\n'
+      const liste = '— ' + t('grp.note_head').replace('{host}', g.host) + ' —\n'
         + g.contributions.map(c => c.person + ': ' + c.lines.map(l => Number(l.qty) + '× ' + l.name).join(', ')).join('\n');
-      if (groupOrderNote.length > 1200) groupOrderNote = groupOrderNote.slice(0, 1197) + '…';
+      gruppeKasseMerken(liste.length > 1200 ? liste.slice(0, 1197) + '…' : liste);
       // Gruppe schließen (keine weiteren Beiträge)
       groupApi({ action: 'close', id: groupHost.id, hostKey: groupHost.hostKey }).catch(() => {});
       localStorage.removeItem(GROUP_HOST_KEY);
@@ -16495,7 +16679,7 @@ function discardGroup() {
       history.replaceState(history.state, '', u.pathname + (u.search || '') + u.hash);
     } catch (e) {}
   }
-  groupOrderNote = '';
+  gruppeKasseMerken('');
   updateGroupEntryBtn();
   closeGroupOverlay();
   renderCart();
@@ -16510,7 +16694,7 @@ function discardGroup() {
   zeigeRueckgaengig(t('grp.discarded'), function () {
     erledigt = true;
     window.removeEventListener('pagehide', endgueltig);
-    groupHost = vorher.host; groupJoin = vorher.join; groupOrderNote = vorher.note;
+    groupHost = vorher.host; groupJoin = vorher.join; gruppeKasseMerken(vorher.note);
     if (groupHost) { try { localStorage.setItem(GROUP_HOST_KEY, JSON.stringify(groupHost)); } catch (e) {} }
     if (groupJoin) { try { history.replaceState(history.state, '', vorher.url); } catch (e) {} }
     updateGroupEntryBtn();
@@ -19816,42 +20000,17 @@ function stelleKasseWieder(order) {
 
     checkoutStep = 'details';
 
-    /* Gutschein: nur der Code war gespeichert, die Konditionen nicht. Der
-       Server muss ihn ohnehin erneut pruefen – ein Gutschein kann zwischen-
-       durch aufgebraucht oder abgelaufen sein. Laeuft im Hintergrund; faellt
-       die Antwort negativ aus, sieht der Kunde schlicht den Preis ohne ihn. */
+    /* Die Bestellung hat Vorrang vor dem gemerkten Stand der Kasse, nur die
+       Abholzeit steht dort und nicht in der Bestellung. */
+    const gemerkt = KASSE_GEMERKT;
+    KASSE_GEMERKT = null;
+    kasseZahlart = '';
+    if (gemerkt) kasseZeit = gemerkt.time;
+
+    // Gutschein: läuft im Hintergrund, die Bedingungen kennt der gemerkte Stand
+    const bekannt = [voucherApplied, gemerkt && gemerkt.voucher].find(v => v && v.code === order.voucherCode);
     voucherApplied = null;
-    if (order.voucherCode) {
-      /* Waehrend der Pruefung steht im Warenkorb "Gutschein wird geprueft";
-         aendert sich danach die Summe, leuchtet sie kurz auf. Ohne Gutschein
-         verschwindet nur die Zeile, ohne das Formular neu aufzubauen. */
-      voucherChecking = true;
-      const pruefungFertig = () => {
-        voucherChecking = false;
-        document.querySelectorAll('.voucher-checking').forEach(el => el.remove());
-      };
-      fetchMitFrist('/voucher-check', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: order.voucherCode, email: order.email || '', phone: order.phone || '', mode: checkoutMode, app: istInApp() }),
-      }, FRISTEN.gutschein)
-        .then(r => r.json())
-        .then(d => {
-          pruefungFertig();
-          if (!d || !d.valid || d.kind === 'test') return;
-          voucherApplied = {
-            code: order.voucherCode, kind: d.kind || 'personal', type: d.type || 'fixed',
-            value: d.value || 3, maxDiscount: d.maxDiscount || 0, minOrder: d.minOrder || 0,
-            combinable: !!d.combinable, mode: d.mode || 'any',
-          };
-          if (!voucherApplied.combinable) { promoApplied = false; loyaltyApplied = false; }
-          renderCart(); updateCartUI();
-          document.querySelectorAll('#coTotal, #cartTotalVal').forEach(el => {
-            el.classList.remove('total-flash'); void el.offsetWidth; el.classList.add('total-flash');
-          });
-        })
-        .catch(pruefungFertig);
-    }
+    if (order.voucherCode) gutscheinNeuPruefen(bekannt || { code: order.voucherCode }, order.email, order.phone);
   } catch (e) {
     // Im Zweifel wenigstens den Schritt setzen – lieber Schritt 3 ohne
     // Feinheiten als der Kunde wieder ganz oben auf der Startseite.
@@ -20548,6 +20707,7 @@ async function sendOwnerOrderNotification(orderData) {
    INIT
    ==================================================================== */
 loadCart();
+kasseHolen();   // Schritt, Abholzeit, Zahlart, Gutschein: eingesetzt erst beim Öffnen des Warenkorbs
 barOffenBeimLaden();   // offene Barbestellung mit passendem Korb: „Kam deine Bestellung an?“ statt frisch absenden
 renderMenu(true);
 loadShopStatus();  // Laden-Status (Pause/Ausverkauft) serverseitig holen + anwenden
