@@ -382,13 +382,14 @@
 
   /* ============ BESTELLUNGEN ============ */
   .ord{border:1px solid var(--border);border-radius:var(--r-md);margin-bottom:.55rem;overflow:hidden;background:var(--card2)}
-  .ord-head{display:flex;align-items:center;gap:.6rem;padding:.7rem .8rem;cursor:pointer;user-select:none;-webkit-user-select:none}
+  /* Reicht die Breite nicht, rutscht der Betrag in die zweite Zeile, nicht der Name in Buchstaben */
+  .ord-head{display:flex;flex-wrap:wrap;align-items:center;gap:.3rem .6rem;padding:.7rem .8rem;cursor:pointer;user-select:none;-webkit-user-select:none}
   .ord-head:active{background:rgba(255,255,255,.02)}
   .ord-when{font-family:var(--mono);font-size:.68rem;color:var(--faint);line-height:1.35;flex:none;width:52px}
-  .ord-main{flex:1;min-width:0}
+  .ord-main{flex:1 1 10rem;min-width:0}
   .ord-name{font-weight:700;font-size:.9rem;overflow-wrap:anywhere}   /* bricht um statt "Lena Schul…": der Nachname bleibt sichtbar */
   .ord-ref{font-family:var(--mono);font-size:.66rem;color:var(--faint)}
-  .ord-sum{font-family:var(--mono);font-weight:700;font-size:.92rem;color:var(--ember-hi);flex:none}
+  .ord-sum{font-family:var(--mono);font-weight:700;font-size:.92rem;color:var(--ember-hi);flex:none;margin-left:auto}
   .badges{display:flex;gap:.3rem;flex-wrap:wrap;margin-top:.2rem}
   .bdg{font-size:.6rem;font-weight:800;letter-spacing:.05em;padding:.14rem .42rem;border-radius:6px;border:1px solid var(--border);color:var(--dim);text-transform:uppercase}
   .bdg.delivery{color:var(--ember-hi);border-color:rgba(232,90,36,.4)}
@@ -421,13 +422,13 @@
   .ord-body{display:none;border-top:1px dashed var(--border);padding:.75rem .85rem;font-size:.83rem}
   .ord.open .ord-body{display:block}
   .ord-items{margin:0 0 .6rem;padding:0;list-style:none}
-  .ord-items li{display:flex;justify-content:space-between;gap:.8rem;padding:.28rem 0;border-bottom:1px solid #201B14}
+  .ord-items li{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 .8rem;padding:.28rem 0;border-bottom:1px solid #201B14}
   .ord-items li:last-child{border-bottom:none}
   .ord-items .q{font-family:var(--mono);color:var(--ember-hi);flex:none}
-  .ord-items .nm{flex:1;color:var(--cream)}
-  .ord-items .pr{font-family:var(--mono);color:var(--dim);flex:none}
+  .ord-items .nm{flex:1 1 5.5rem;min-width:0;overflow-wrap:anywhere;color:var(--cream)}
+  .ord-items .pr{font-family:var(--mono);color:var(--dim);flex:none;margin-left:auto}
   .ord-meta{color:var(--dim);font-size:.78rem;line-height:1.7}
-  .ord-meta b{color:var(--cream)}
+  .ord-meta b{color:var(--cream);overflow-wrap:anywhere}
 
   .team-row{display:flex;align-items:center;justify-content:space-between;gap:.7rem;
     padding:.8rem 0;border-bottom:1px solid var(--border);flex-wrap:wrap}

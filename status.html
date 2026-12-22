@@ -16,15 +16,16 @@
   body{min-height:100svh;background:#0C0B09;color:#F5E9D0;font-family:'Inter',-apple-system,sans-serif;
     background-image:radial-gradient(circle at 50% -10%, rgba(232,90,36,0.10), transparent 55%);}
   .wrap{max-width:440px;margin:0 auto;padding:0 1.1rem 3rem;}
-  header{padding:1.2rem 0 1rem;display:flex;align-items:center;justify-content:space-between;gap:.8rem;}
-  .brand{font-family:'Bowlby One',cursive;font-size:1.05rem;letter-spacing:.08em;color:#F5E9D0;text-decoration:none;}
+  /* Große Schrift: Kopf wächst nur mit der Schirmbreite, Karten brechen um */
+  header{padding:1.2rem 0 1rem;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.8rem;}
+  .brand{font-family:'Bowlby One',cursive;font-size:min(1.05rem,5.25vw);letter-spacing:.08em;color:#F5E9D0;text-decoration:none;}
   .kopf-links{display:flex;align-items:center;gap:.55rem;min-width:0;}
-  .zurueck{display:inline-flex;align-items:center;gap:.15rem;min-height:44px;padding:0 .7rem 0 .45rem;border-radius:999px;border:1px solid #2E2820;background:#17140F;color:#F5E9D0;text-decoration:none;font-size:.85rem;font-weight:700;white-space:nowrap;}
+  .zurueck{display:inline-flex;align-items:center;gap:.15rem;min-height:44px;padding:0 .7rem 0 .45rem;border-radius:999px;border:1px solid #2E2820;background:#17140F;color:#F5E9D0;text-decoration:none;font-size:min(.85rem,4.25vw);font-weight:700;white-space:nowrap;}
   .zurueck[hidden]{display:none;}
   .zurueck svg{width:18px;height:18px;}
   .zurueck:active{transform:scale(.97);}
   .native-tabbar .wrap{padding-bottom:110px;}
-  .refpill{font-family:ui-monospace,Menlo,monospace;font-size:.72rem;color:#C9BCA4;background:#17140F;border:1px solid #2E2820;border-radius:999px;padding:.35rem .7rem;white-space:nowrap;}
+  .refpill{font-family:ui-monospace,Menlo,monospace;font-size:min(.72rem,3.6vw);color:#C9BCA4;background:#17140F;border:1px solid #2E2820;border-radius:999px;padding:.35rem .7rem;white-space:nowrap;}
   .card{background:#14110D;border:1px solid #2E2820;border-radius:16px;padding:1.1rem 1.15rem;margin-bottom:.9rem;}
   .eta{display:flex;align-items:center;gap:.8rem;}
   .eta .big{font-size:1.35rem;font-weight:700;}
@@ -47,8 +48,10 @@
   .pushcard p{flex:1;font-size:.8rem;color:#C9BCA4;line-height:1.45;}
   .btn{background:#CC4715;color:#fff;border:none;font:inherit;font-weight:700;font-size:.8rem;padding:.55rem 1rem;border-radius:999px;cursor:pointer;}
   .btn[disabled]{opacity:.55;cursor:default;}
-  .items div{display:flex;justify-content:space-between;gap:.8rem;font-size:.82rem;color:#C9BCA4;padding:.22rem 0;}
-  .items div span:last-child{color:#F5E9D0;white-space:nowrap;}
+  .items div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 .8rem;font-size:.82rem;color:#C9BCA4;padding:.22rem 0;}
+  .items div span:first-child{flex:1 1 7rem;min-width:0;overflow-wrap:anywhere;}
+  .items div span:last-child{color:#F5E9D0;white-space:nowrap;flex:none;margin-left:auto;}
+  .items .sum span:first-child{flex:0 1 auto;}
   .items .sum{border-top:1px solid #2E2820;margin-top:.4rem;padding-top:.5rem;font-weight:700;color:#F5E9D0;}
   .actions{display:flex;gap:.6rem;}
   .actions a{flex:1;text-align:center;border:1px solid #3a342b;color:#C9BCA4;font-size:.8rem;text-decoration:none;padding:.65rem 0;border-radius:12px;}
@@ -100,10 +103,11 @@
   }
 
   /* ============ ABHOLNUMMER + FEEDBACK (Paket bestellfluss) ============ */
-  .nrcard{display:flex;align-items:center;justify-content:space-between;gap:.9rem;border-color:#4A3E30;background:linear-gradient(180deg,#1A150F,#14110D);}
+  .nrcard{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.9rem;border-color:#4A3E30;background:linear-gradient(180deg,#1A150F,#14110D);}
+  .nrcard>div:first-child{flex:1 1 6rem;min-width:0;overflow-wrap:break-word;}
   .nrcard .lbl{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:#C9BCA4;font-weight:700;}
   .nrcard .hint{font-size:.74rem;color:#8F8471;margin-top:.25rem;line-height:1.4;}
-  .nrcard .nr{font-family:'Bowlby One','GNC Display Ext',cursive;font-size:clamp(2.2rem,11vw,3rem);line-height:1.22;color:#FF7A3D;white-space:nowrap;flex:none;}
+  .nrcard .nr{font-family:'Bowlby One','GNC Display Ext',cursive;font-size:clamp(min(2.2rem,11vw),11vw,3rem);line-height:1.22;color:#FF7A3D;white-space:nowrap;flex:none;}
   .fbcard h2{font-family:'Bowlby One','GNC Display Ext',cursive;font-weight:400;font-size:1.15rem;line-height:1.25;letter-spacing:.02em;margin:0 0 .3rem;}
   .fbcard .fb-lead{font-size:.82rem;color:#C9BCA4;line-height:1.5;margin:0 0 .7rem;}
   .stars{display:flex;gap:.25rem;margin:0 0 .85rem;}

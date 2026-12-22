@@ -137,10 +137,20 @@ async function auditLog(who, area, text) {
   } catch (e) {}
 }
 
+/* Menünamen sind bis gut 110 Zeichen lang („Burger-Menü (Double Patty) [Beilage,
+   Getränk, Dip]“). Kürzen nur im Notfall, dann am Wortende und mit „…“. */
+function kurzName(name, max = 140) {
+  const s = String(name || '').trim();
+  if (s.length <= max) return s;
+  const teil = s.slice(0, max - 1);
+  const wort = teil.lastIndexOf(' ');
+  return (wort > max / 2 ? teil.slice(0, wort) : teil).replace(/[\s,(\[]+$/, '') + '…';
+}
+
 function publicStatus(rec, ref) {
   const o = rec.order || {};
   const items = Array.isArray(o.items)
-    ? o.items.slice(0, 20).map(it => ({ name: String(it.name || '').slice(0, 60), qty: Math.min(99, Math.max(1, parseInt(it.qty, 10) || 1)), price: typeof it.price === 'number' && isFinite(it.price) ? it.price : 0 }))
+    ? o.items.slice(0, 20).map(it => ({ name: kurzName(it.name), qty: Math.min(99, Math.max(1, parseInt(it.qty, 10) || 1)), price: typeof it.price === 'number' && isFinite(it.price) ? it.price : 0 }))
     : [];
   return {
     reference: ref,

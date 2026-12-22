@@ -142,11 +142,17 @@ function buildInvoicePdf(order) {
       doc.font(F).fontSize(8).fillColor(grau).text('RECHNUNGSEMPFÄNGER', L, y);
       y += 13;
       const a = order.invoiceAddress || {};
-      doc.font(FB).fontSize(11).fillColor(dunkel).text(T(order.company || ''), L, y);
-      y += 15;
+      // Höhe messen wie bei den Positionen: eine zweizeilige Firma lief sonst in die Straße
+      const anschrift = (txt, zeilenhoehe) => {
+        const mehr = doc.heightOfString(txt, { width: B }) - doc.heightOfString('X', { width: B });
+        doc.text(txt, L, y, { width: B });
+        y += zeilenhoehe + Math.max(0, mehr);
+      };
+      doc.font(FB).fontSize(11).fillColor(dunkel);
+      anschrift(T(order.company || ''), 15);
       doc.font(F).fontSize(10).fillColor(dunkel);
-      if (a.street) { doc.text(T(a.street), L, y); y += 13; }
-      if (a.zip || a.city) { doc.text(T(`${a.zip || ''} ${a.city || ''}`.trim()), L, y); y += 13; }
+      if (a.street) anschrift(T(a.street), 13);
+      if (a.zip || a.city) anschrift(T(`${a.zip || ''} ${a.city || ''}`.trim()), 13);
       if (order.ustIdKunde) { doc.fillColor(grau).fontSize(9).text(`USt-IdNr. ${T(order.ustIdKunde)}`, L, y); y += 13; doc.fillColor(dunkel); }
       if (order.sammel) {
         y += 10;

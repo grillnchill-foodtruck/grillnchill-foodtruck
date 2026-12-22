@@ -775,9 +775,11 @@ h1, h2, h3, .display {
 }
 /* Laufweite ist groessenabhaengig: grosse Display-Zeilen minimal enger */
 h1, h2 { letter-spacing: -0.01em; }
-h1 { font-size: clamp(2.4rem, 8vw, 5rem); }
-h2 { font-size: clamp(1.8rem, 5.5vw, 3.2rem); }
-h3 { font-size: clamp(1.3rem, 3vw, 1.8rem); }
+/* Untergrenze min(x rem, 5x vw): bei normaler Schrift unverändert, bei großer
+   Systemschrift wachsen Überschriften nur so weit, wie der Schirm hergibt. */
+h1 { font-size: clamp(min(2.4rem, 12vw), 8vw, 5rem); }
+h2 { font-size: clamp(min(1.8rem, 8.4vw), 5.5vw, 3.2rem); }   /* 8.4: „Bestellterminal“ passt bei 320 px in eine Zeile */
+h3 { font-size: clamp(min(1.3rem, 6.5vw), 3vw, 1.8rem); }
 
 .eyebrow {
   font-family: var(--font-body);
@@ -1276,13 +1278,14 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   display: block;
 }
 .hero-rating {
-  display: inline-flex;
+  display: inline-flex; flex-wrap: wrap; justify-content: center;
+  max-width: 100%;
   align-items: center;
   gap: 0.5rem;
   background: rgba(245, 233, 208, 0.08);
   border: 1px solid var(--color-border-bright);
   padding: 0.45rem 1rem;
-  border-radius: var(--radius-full);
+  border-radius: 1.3rem;   /* einzeilig rund, mehrzeilig eine Karte */
   font-size: 0.85rem;
   color: var(--color-cream-dim);
   margin-bottom: 1.2rem;
@@ -1361,7 +1364,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .hero-trust-row strong { color: var(--color-cream); font-weight: 700; }
 /* Handy: 2 × 2 statt Fließen, sonst stand „Lieferung in Bielefeld“ allein in Zeile drei (Jury R5, m-01) */
 @media (max-width: 879px) {
-  .hero-trust-row { display: grid; grid-template-columns: repeat(2, auto); justify-content: center; gap: 0.55rem 1.5rem; }
+  .hero-trust-row { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); justify-content: center; gap: 0.55rem 1.5rem; }
 }
 
 @media (min-width: 880px) {
@@ -1427,7 +1430,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   justify-content: center;
   gap: 0.5rem;
   line-height: 1.25; /* nicht vom Umfeld erben – sonst unterschiedlich hohe Buttons */
-  padding: 0.9rem 1.5rem;
+  padding: 0.9rem min(1.5rem, 7.5vw);
   border-radius: var(--radius-full);
   font-weight: 700;
   font-size: 0.95rem;
@@ -1472,7 +1475,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 }
 .btn-ghost:hover { color: var(--color-cream); }
 .btn-block { width: 100%; }
-.btn-lg { padding: 1.1rem 2rem; font-size: 1rem; }
+.btn-lg { padding: 1.1rem min(2rem, 10vw); font-size: 1rem; }
 .btn-sm { padding: 0.55rem 1rem; font-size: 0.82rem; min-height: 38px; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
 
@@ -1541,7 +1544,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 }
 .comparison-platform {
   font-family: var(--font-display);
-  font-size: 1.2rem;
+  font-size: min(1.2rem, 6vw);
   text-transform: uppercase;
   color: var(--color-cream-dim);
   margin-bottom: 0.4rem;
@@ -1549,7 +1552,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .comparison-card.highlight .comparison-platform { color: var(--color-orange-bright); }
 .comparison-price {
   font-family: var(--font-display);
-  font-size: 2.4rem;
+  font-size: min(2.4rem, 12vw);
   color: var(--color-cream);
   margin: 0.7rem 0;
   line-height: 1;
@@ -1879,6 +1882,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   margin: 0.8rem 0;
 }
 .allergen-list li {
+  overflow-wrap: anywhere;
   background: var(--color-bg);
   padding: 0.6rem 0.9rem;
   border-radius: var(--radius-sm);
@@ -3435,19 +3439,20 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   transform: translateX(-50%) translateY(calc(100% + 0.8rem + var(--safe-bottom) + 24px));
   background: var(--color-orange);
   color: #140D06;   /* WCAG AA, siehe .filter-chip.active */
-  padding: 0.9rem 1.4rem;
+  padding: min(0.9rem, 16px) min(1.4rem, 7vw);
   border-radius: var(--radius-full);
   font-weight: 700;
-  display: flex; align-items: center; gap: 0.8rem;
+  display: flex; align-items: center; gap: min(0.8rem, 4vw);
+  white-space: nowrap;
   z-index: 95;
   box-shadow: 0 12px 32px rgba(232, 90, 36, 0.5);
   transition: transform 220ms var(--ease-out), visibility 0s linear 220ms;
   visibility: hidden;
   cursor: pointer;
   min-width: 280px;
-  max-width: calc(100% - 2rem);
+  max-width: calc(100% - min(2rem, 10vw));
   justify-content: space-between;
-  font-size: 0.95rem;
+  font-size: min(0.95rem, 4.75vw, 20px);
   min-height: 52px;
 }
 .sticky-cart.show { transform: translateX(-50%) translateY(0); visibility: visible; transition: transform 220ms var(--ease-out), visibility 0s; }
@@ -3505,19 +3510,22 @@ body:has(#dipOverlay.open) .to-top { display: none; }
   background: rgba(10, 10, 10, 0.92);
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   border-top: 1px solid var(--color-border);
-  padding: 0.3rem max(0.4rem, env(safe-area-inset-left)) calc(0.3rem + var(--safe-bottom)) max(0.4rem, env(safe-area-inset-right));
+  padding: 5px max(6px, env(safe-area-inset-left)) calc(5px + var(--safe-bottom)) max(6px, env(safe-area-inset-right));
 }
 .app-tab {
-  flex: 1;
+  flex: 1; min-width: 0;   /* fünf gleich breite Tabs, auch bei großer Schrift */
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  min-height: 48px; padding: 0.35rem 0.2rem;
+  min-height: 51px; padding: 5px 2px;
   background: none; border: none; cursor: pointer;
   color: var(--color-text-muted);
-  font-family: inherit; font-size: 0.62rem; font-weight: 600; letter-spacing: 0.02em;
+  /* Wie bei iOS wächst die Tab-Beschriftung nicht mit; die Leiste bleibt 62 px hoch,
+     darauf bauen der Abstand der Warenkorb-Pille und des Seitenendes. */
+  font-family: inherit; font-size: min(0.62rem, 3.1vw, 13px); line-height: 16px; font-weight: 600; letter-spacing: 0.02em;
   border-radius: 10px; text-decoration: none;
   transition: color .15s, transform var(--dur-press) var(--ease-out);
 }
-.app-tab svg { width: 22px; height: 22px; }
+.app-tab svg { width: 22px; height: 22px; flex: none; }
+.app-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .app-tab.active { color: var(--color-orange-bright); }
 .app-tab:active { transform: scale(0.96); }
 /* Tab-Bar & App-Layout NUR im App-Modus (?app=1 / PWA) – normale Mobil-Seite bleibt One-Pager */
@@ -4045,14 +4053,14 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
   max-width: 420px;
 }
 .success-row {
-  display: flex; justify-content: space-between; align-items: center; gap: 1rem;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0 1rem;   /* große Schrift: Wert in eigener Zeile */
   padding: 0.6rem 0;
   border-bottom: 1px solid var(--color-border);
   font-size: 0.9rem;
 }
 .success-row:last-child { border-bottom: 0; }
 .success-row .label { color: var(--color-text-muted); }
-.success-row .value { color: var(--color-cream); font-weight: 700; text-align: right; }
+.success-row .value { color: var(--color-cream); font-weight: 700; text-align: right; margin-left: auto; min-width: 0; overflow-wrap: anywhere; }
 .success-addr {
   text-align: left;
   background: var(--color-bg-soft);
@@ -4065,7 +4073,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
   display: block; font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase;
   color: var(--color-orange-bright); font-weight: 700; margin-bottom: 0.4rem;
 }
-.success-addr .addr-lines { color: var(--color-cream); line-height: 1.55; font-size: 0.95rem; }
+.success-addr .addr-lines { color: var(--color-cream); line-height: 1.55; font-size: 0.95rem; overflow-wrap: anywhere; }
 .success-addr .addr-note { color: var(--color-text-muted); font-size: 0.82rem; margin-top: 0.55rem; line-height: 1.45; }
 .success-addr a.addr-maps {
   display: inline-block; margin-top: 0.6rem; color: var(--color-orange-bright);
@@ -4349,11 +4357,12 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
 .reviews-dots.viele .reviews-dot::before { inset: -18px -4px; }
 .reviews-google-btn {
   display: inline-flex;
-  align-items: center;
+  align-items: center; justify-content: center;
+  max-width: 100%; text-align: center;
   background: #fff;
   color: #1a1a1a;
-  padding: 0.8rem 1.6rem;
-  border-radius: var(--radius-full);
+  padding: 0.8rem min(1.6rem, 8vw);
+  border-radius: 1.75rem;
   font-weight: 700;
   font-size: 0.9rem;
   text-decoration: none;
@@ -4477,7 +4486,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
   margin-bottom: 0.35rem;
 }
 
-.contact-line { display: inline-flex; align-items: center; gap: 0.5rem; }
+.contact-line { display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%; overflow-wrap: anywhere; }
 .contact-line svg { width: 16px; height: 16px; flex: none; opacity: 0.75; }
 
 .hours-card {
@@ -5133,7 +5142,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
 }
 .signature-copy h2 {
   font-family: var(--font-display);
-  font-size: clamp(2rem, 6vw, 3.2rem);
+  font-size: clamp(min(2rem, 10vw), 6vw, 3.2rem);
   line-height: 1.02;
   color: var(--color-cream);
   margin: 0.35rem 0 0.7rem;
@@ -5296,7 +5305,7 @@ section[id], footer[id] { scroll-margin-top: 84px; }
 .footer-wordmark::before { content: attr(data-wort); }
 .footer-wordmark {
   font-family: var(--font-display);
-  font-size: clamp(2.6rem, 11vw, 8.5rem);
+  font-size: clamp(min(2.6rem, 13vw), 11vw, 8.5rem);
   line-height: 0.95;
   text-align: center;
   color: rgba(245, 233, 208, 0.05);
@@ -5536,8 +5545,9 @@ body:has(#dipOverlay.open) .cart-fab { display: none; }
 /* ---------- A11y: Skip-Link + Screenreader-only ---------- */
 .skip-link {
   position: fixed;
-  top: -100px; left: 50%;
-  transform: translateX(-50%);
+  top: 0; left: 50%;
+  max-width: 100%;
+  transform: translate(-50%, -120%);   /* nach eigener Höhe versteckt, auch bei großer Schrift */
   z-index: 6000;
   /* Nur fuer Tastatur-Nutzer sichtbar: maximaler Kontrast vor Markenfarbe */
   background: #140D06;
@@ -5546,9 +5556,9 @@ body:has(#dipOverlay.open) .cart-fab { display: none; }
   padding: 0.7rem 1.2rem;
   border-radius: 0 0 var(--radius-md) var(--radius-md);
   font-weight: 700;
-  transition: top .2s;
+  transition: transform .2s;
 }
-.skip-link:focus { top: 0; color: var(--color-cream); }
+.skip-link:focus { transform: translate(-50%, 0); color: var(--color-cream); }
 .visually-hidden {
   position: absolute !important;
   width: 1px; height: 1px;
@@ -5992,15 +6002,15 @@ a.nav-status:hover { color: var(--color-cream); border-color: var(--color-orange
 /* Mobil: Konto und Sprache wandern ins Menü */
 @media (max-width: 879px) {
   .nav-lang, #accountBtn { display: none; }
-  .nav-actions { gap: 0.45rem; }
+  .nav-actions { gap: min(0.45rem, 2.25vw); }
 }
 @media (max-width: 359px) {
   .nav-inner {
-    padding-left: max(0.85rem, env(safe-area-inset-left, 0px));
-    padding-right: max(0.85rem, env(safe-area-inset-right, 0px));
-    gap: 0.4rem;
+    padding-left: max(min(0.85rem, 4.25vw), env(safe-area-inset-left, 0px));
+    padding-right: max(min(0.85rem, 4.25vw), env(safe-area-inset-right, 0px));
+    gap: min(0.4rem, 2vw);
   }
-  .nav-cart-btn { padding: 0.6rem 0.75rem; }
+  .nav-cart-btn { padding-inline: min(0.75rem, 3.75vw); }
 }
 
 /* App-Modus: zweite Navigation oben entfällt */
@@ -6019,7 +6029,7 @@ body.app-forced .nav-logo { margin-right: auto; }
     -webkit-tap-highlight-color: transparent;
   }
   /* Haupttext schrumpft nicht mit (sonst kappt schon ein Bruchteil eines Pixels das Wort); nur bei sehr langen Sprachen greift max-width */
-  .promo-bar > span:first-child { flex: 0 0 auto; max-width: calc(100% - 5.5rem); overflow: hidden; text-overflow: ellipsis; }
+  .promo-bar > span:first-child { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .promo-bar .code-pill { flex: none; }
   .promo-bar small { display: block; flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-wrap: nowrap; }
   .promo-bar.auf { flex-wrap: wrap; white-space: normal; row-gap: 0.25rem; }
@@ -6038,6 +6048,92 @@ body.app-forced .nav-logo { margin-right: auto; }
 }
 @media (max-height: 720px) and (min-width: 640px) and (max-width: 879px) {
   h1 { font-size: clamp(2.2rem, 6.4vw, 4rem); }   /* App quer auf dem Duo (867×611) */
+}
+
+/* Handy quer (unter 500 px hoch): erst Titel und Bestell-Knopf, dann der Text */
+@media (max-height: 500px) and (max-width: 1023px) {
+  .hero { padding: 0.8rem 0 1.4rem; }
+  .hero-content { display: flex; flex-direction: column; align-items: center; }
+  .hero-content h1 { font-size: clamp(min(1.7rem, 8.5vw), 4.8vw, 2.7rem); margin-bottom: 0.7rem; }
+  .hero-actions { order: 1; margin-bottom: 1.1rem; }
+  .hero-rating { order: 2; margin-bottom: 0.8rem; }
+  .hero-lead { order: 3; margin-bottom: 1rem; }
+  .hero-trust-row { order: 4; }
+  /* Quer steht die Artikelzahl schon im Kopf; die Pille läge auf dem Bestell-Knopf */
+  body:has(.nav:not(.nav-hidden)) .sticky-cart { display: none; }
+}
+@media (max-height: 340px) and (max-width: 1023px) {
+  .hero { padding-top: 0.2rem; }
+  .hero-content h1 { margin-bottom: 0.5rem; }
+}
+@media (max-height: 500px) and (min-width: 880px) and (max-width: 1023px) {
+  .hero-content { align-items: flex-start; }
+}
+
+/* ============================================
+   GROSSE SCHRIFT (Dynamic Type, Android-Schriftgröße, bis 200 %)
+   Inhalte wachsen mit und brechen um. Feste Leisten wachsen nur bis
+   min(x rem, 5x vw): Was bei 320 px und normaler Schrift passt, passt immer.
+   ============================================ */
+:is(.hero-grid, .signature-inner, .story-grid, .location-grid, .catering-grid, .catering-terms, .menu-grid, .allergen-list, .comparison-grid, .footer-grid, .partner-band) > * { min-width: 0; }
+@media (max-width: 879px) {
+  body { overflow-wrap: break-word; }   /* bricht nur Wörter, die sonst über den Rand liefen */
+  main .btn { white-space: normal; text-align: center; text-wrap: balance; max-width: 100%; }
+  .partner-band { padding-inline: min(2rem, 10vw); }
+  .zones-toggle, .zones .mini-btn { max-width: 100%; }
+  .zones-toggle-label { min-width: 0; overflow-wrap: anywhere; }
+  .partner-band .btn { flex: 0 1 auto; }
+  .catering-features li, .mehrweg-hinweis { overflow-wrap: anywhere; }
+  .hours-card { padding: min(1.5rem, 7.5vw); }
+  .hours-list li.today { margin-inline: calc(-1 * min(1.5rem, 7.5vw)); padding-left: calc(min(1.5rem, 7.5vw) - 3px); padding-right: min(1.5rem, 7.5vw); }
+  .hours-title { font-size: min(1.35rem, 6.75vw); }
+  .catering-form { padding: min(1.5rem, 7.5vw); }
+  .catering-form h3 { font-size: min(1.35rem, 6.75vw); }
+  .allergen-info { padding: min(1.8rem, 9vw); }
+  .partner-band h2 { font-size: clamp(min(1.4rem, 7vw), 3vw, 1.8rem); }
+  .nav-actions { min-width: 0; }
+  .nav-status { min-width: 0; }
+  .nav-status-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .nav-cart-btn { flex: none; font-size: min(0.85rem, 4.25vw, 18px); padding-block: min(0.6rem, 3vw); }
+  .nav-cart-badge { font-size: min(0.72rem, 3.6vw, 15px); }
+  .nav-burger { flex: none; }
+}
+@media (max-width: 599px) {
+  .container { padding-inline: min(1.2rem, 6vw); }
+}
+@media (min-width: 360px) and (max-width: 879px) {
+  .nav-inner {
+    padding-left: max(min(1.2rem, 6vw), env(safe-area-inset-left, 0px));
+    padding-right: max(min(1.2rem, 6vw), env(safe-area-inset-right, 0px));
+    gap: min(0.4rem, 2vw);   /* Mindestabstand; der Rest verteilt sich, solange Platz ist */
+  }
+  .nav-cart-btn { padding-inline: min(0.9rem, 4.5vw); }
+}
+@media (max-width: 760px) {
+  .nav-status { padding: min(0.34rem, 1.7vw) min(0.6rem, 3vw); font-size: min(0.68rem, 3.4vw); }
+}
+@media (min-width: 360px) and (max-width: 374px) {
+  /* „Abierto hasta las 20:30“ und „Aperto fino alle 20:30“ brauchen hier jeden Pixel */
+  html:is([lang="es"], [lang="it"]) .nav-status { padding-inline: min(0.4rem, 2vw); }
+  html:is([lang="es"], [lang="it"]) .nav-actions { gap: min(0.3rem, 1.5vw); }
+}
+@media (max-width: 640px) {
+  .promo-bar { font-size: min(0.82rem, 4.1vw); padding-left: min(0.8rem, 4vw); padding-right: min(0.8rem, 4vw); }
+  .promo-bar .code-pill { font-size: min(0.85rem, 4.25vw); padding-inline: min(0.5rem, 2.5vw); margin-inline: min(0.3rem, 1.5vw); }
+}
+@media (min-width: 720px) and (max-width: 879px) {
+  .comparison-platform { font-size: min(1.2rem, 2.6vw); }   /* drei Karten nebeneinander */
+}
+@media (max-width: 459px) {
+  /* Erst die Uhrzeit in eine eigene Zeile, wenn sie neben dem Tag keinen Platz hat */
+  .hours-list li { flex-wrap: wrap; }
+  .hours-list .day { max-width: max(min(100%, 9em), calc(100% - 7.6em)); }   /* 7.6em: Platz für „16:00 – 20:30“ */
+  .hours-list li.closed .day { max-width: max(min(100%, 9em), calc(100% - 6.2em)); }   /* „Geschlossen“ ist schmaler */
+  .hours-list .time { margin-left: auto; }
+  /* „Hamburguesas“, „Hambúrgueres“ und „Bielefeld'de“ sind länger als „Bielefeld“ */
+  html:is([lang="es"], [lang="pt"], [lang="tr"]) .hero-content h1 { font-size: min(2.4rem, 9.1vw); }
+  .footer-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
+  .story-stats { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
 }
 
 /* Einspaltig, aber breit (Duo innen hochkant 669 px, App quer 867 px):
@@ -9173,7 +9269,7 @@ function renderAccProfile(el) {
     </details>` : '';
   const voll = !accountKompakt;
   el.innerHTML = `
-    <p style="margin:0 0 0.9rem;font-weight:700;">${t('acc.hello').replace('{name}', escG(p.name || p.email))}</p>
+    <p style="margin:0 0 0.9rem;font-weight:700;overflow-wrap:anywhere;">${t('acc.hello').replace('{name}', escG(p.name || p.email))}</p>
     <div class="loyalty-card" style="margin:0 0 1.1rem;">
       <div class="loyalty-card-head"><span class="loyalty-title">${t('loyalty.title')}</span><span class="loyalty-count">${formatPrice(L.spent)} / ${formatPrice(L.goal)}</span></div>
       <div class="loyalty-stamps">${dots}</div>
@@ -9228,7 +9324,7 @@ ${voll ? `    <div style="margin:0 0 0.3rem;font-weight:700;font-size:0.85rem;">
       <p class="field-note">${t('acc.biz_note')}</p>
     </div>
 
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;margin-bottom:0.5rem;">
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7rem),1fr));gap:0.5rem;margin-bottom:0.5rem;">
       <div class="form-group" style="margin:0;">
         <label for="accName">${t('acc.f_name')}</label>
         <input type="text" id="accName" class="form-input" maxlength="60" placeholder="${t('co.name_ph')}" value="${escG(p.name || '')}">
@@ -12900,8 +12996,9 @@ function renderCart() {
         ${card}
         ${(!accountLoggedIn() && o.email) ? `
         <div style="background:var(--color-bg-elev);border:1px solid var(--color-orange);border-radius:14px;padding:0.95rem 1rem;margin:0.9rem 0;text-align:center;">
-          <div style="font-weight:800;font-size:0.95rem;margin-bottom:0.55rem;">${t('acc.claim_title')}</div>
-          <button type="button" class="btn btn-primary btn-block" style="white-space:normal;overflow-wrap:anywhere;line-height:1.35;" data-on-click="accClaimStamps('${escG(o.email)}')">${t('acc.claim_btn').replace('{email}', escG(o.email))}</button>
+          <div style="font-weight:800;font-size:0.95rem;">${t('acc.claim_title')}</div>
+          <p style="margin:0.25rem 0 0.7rem;font-size:0.88rem;line-height:1.4;color:var(--color-cream-dim);overflow-wrap:anywhere;">${escG(o.email)}</p>
+          <button type="button" class="btn btn-primary btn-block" data-on-click="accClaimStamps('${escG(o.email)}')">${t('acc.send_code')}</button>
           <button type="button" class="mini-btn" style="margin-top:0.55rem;" data-on-click="openAccountOverlay('kompakt')">${t('acc.claim_alt')}</button>
         </div>` : ''}
         ${addr}
@@ -13422,7 +13519,7 @@ function renderCart() {
 
         <div class="form-group" style="display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.82rem; color: var(--color-cream-dim);">
           <input type="checkbox" id="co-agb" required style="margin-top: 4px; accent-color: var(--color-orange); width: 20px; height: 20px;" />
-          <label for="co-agb" style="margin: 0; font-weight: 400;">
+          <label for="co-agb" style="margin: 0; font-weight: 400; min-width: 0; overflow-wrap: anywhere;">
             ${t('co.agb_a')} <a href="#" data-on-click="openModal('agb'); return false;">${t('co.agb_terms')}</a> ${t('co.agb_and')}
             <a href="#" data-on-click="openModal('datenschutz'); return false;">${t('co.agb_privacy')}</a>.
           </label>
@@ -16116,19 +16213,19 @@ async function renderGroupHost(preloaded, refresh) {
   const total = (g.contributions || []).reduce((s2, c) => s2 + (c.total || 0), 0);
   const rows = (g.contributions || []).map(c =>
     `<div style="padding:0.55rem 0;border-bottom:1px solid var(--color-border);">
-       <div style="display:flex;justify-content:space-between;font-weight:700;font-size:0.9rem;"><span>${escG(c.person)}</span><span style="color:var(--color-orange-bright);">${formatPrice(c.total || 0)}</span></div>
+       <div style="display:flex;justify-content:space-between;gap:0.75rem;font-weight:700;font-size:0.9rem;"><span style="min-width:0;overflow-wrap:anywhere;">${escG(c.person)}</span><span style="flex:none;color:var(--color-orange-bright);">${formatPrice(c.total || 0)}</span></div>
        <div style="color:var(--color-text-muted);font-size:0.78rem;">${((c.entries && grpZeilen(c.entries, false).length) ? grpZeilen(c.entries, false) : c.lines).map(l => Number(l.qty) + '× ' + escG(l.name)).join(' · ')}</div>
      </div>`).join('');
   document.getElementById('groupBody').innerHTML = `
     ${grpFirmaBannerHtml(g.firmenMittag)}
     <p style="color:var(--color-cream-dim);font-size:0.88rem;margin:0 0 0.9rem;">${t('grp.host_intro').replace('{host}', escG(g.host))}</p>
-    <div style="display:flex;gap:0.5rem;margin-bottom:1rem;">
-      <input type="text" class="form-input" readonly value="${link}" id="grpLinkField" style="font-size:0.8rem;flex:1;">
+    <div style="display:flex;flex-wrap:wrap;gap:0.5rem;margin-bottom:1rem;">
+      <input type="text" class="form-input" readonly value="${link}" id="grpLinkField" style="font-size:0.8rem;flex:1 1 7rem;min-width:0;">
       <button class="btn btn-secondary" style="flex:none;padding:0.7rem 1rem;" data-on-click="copyGroupLink(this)">${t('grp.copy')}</button>
     </div>
     ${shareBtn}
     ${GNC_IMESSAGE ? '' : `<a ${hrefAttr(wa)} target="_blank" rel="noopener" class="btn ${canShare ? 'btn-secondary' : 'btn-primary'} btn-block" style="text-align:center;text-decoration:none;margin-bottom:1.2rem;">${t('grp.whatsapp')}</a>`}
-    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:0.3rem;">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;margin-bottom:0.3rem;">
       <strong style="font-size:0.9rem;">${t('grp.list_title').replace('{n}', (g.contributions || []).length)}</strong>
       <button data-on-click="refreshGroupHost(this)" style="background:none;border:none;color:var(--color-orange-bright);font-weight:700;font-size:0.8rem;cursor:pointer;">${t('grp.refresh')}</button>
     </div>
@@ -16136,7 +16233,7 @@ async function renderGroupHost(preloaded, refresh) {
     <p id="grpErr" class="grp-err" role="alert" hidden></p>
     <div style="margin-bottom:1rem;">${rows || '<p style="color:var(--color-text-muted);font-size:0.84rem;padding:0.6rem 0;">' + t('grp.empty') + '</p>'}</div>
     ${(g.contributions || []).length ? `
-      <div style="display:flex;justify-content:space-between;font-weight:800;margin-bottom:1rem;"><span>${t('grp.sum')}</span><span style="color:var(--color-orange-bright);">${formatPrice(total)}</span></div>
+      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;font-weight:800;margin-bottom:1rem;"><span>${t('grp.sum')}</span><span style="color:var(--color-orange-bright);">${formatPrice(total)}</span></div>
       <button class="btn btn-primary btn-block" data-on-click="importGroup(this)">${t('grp.import')}</button>` : ''}
     <div class="grp-discard-center">
       <button type="button" class="grp-discard-btn" data-on-click="discardGroup()">
