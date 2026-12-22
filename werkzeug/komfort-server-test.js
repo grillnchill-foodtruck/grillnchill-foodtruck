@@ -178,6 +178,22 @@ const SK = require(path.join(__dirname, '..', 'speisekarte.js'));
   ok('Telegram gestört (500): kein zweiter Versuch, die Mails gehen trotzdem raus', alarm().length === 1 && mails.length === 2, [telegramm.length, mails.length]);
   telegramAntwort = () => 200;
 
+  // A13: Gutschein-Meldung. Nur intern erreichbar, der Name kommt vom Käufer
+  const { internHeader } = require(F + '/lib/bremse.js');
+  const gutscheinMail = async (gift) => {
+    telegramm.length = 0; mails.length = 0;
+    const antw = await mail.handler({ httpMethod: 'POST', headers: { 'x-nf-client-connection-ip': '10.9.0.1', ...internHeader() }, body: JSON.stringify({ type: 'giftcard', gift }) });
+    return antw.statusCode;
+  };
+  const verkauft = () => telegramm.filter((t) => (t.text || '').includes('GUTSCHEIN VERKAUFT'));
+  let gs = await gutscheinMail({ amount: 30, code: 'GNCTEST01', email: 'a&b@example.org', buyerName: 'Mia <3 & Co', recipientName: 'Opa <Heinz>', reference: 'GNC-GC-1' });
+  a = verkauft()[0] || { text: '' };
+  ok('A13 Gutschein-Meldung: Name und Adresse vollständig und maskiert', gs === 200 && verkauft().length === 1 && a.text.includes('Mia &lt;3 &amp; Co') && a.text.includes('a&amp;b@example.org') && a.text.includes('Opa &lt;Heinz&gt;') && a.text.includes('GNCTEST01'), a.text);
+  telegramAntwort = (b) => (b.parse_mode ? 400 : 200);
+  gs = await gutscheinMail({ amount: 30, code: 'GNCTEST02', email: 'mia@example.org', buyerName: 'Mia', reference: 'GNC-GC-2' });
+  ok('… lehnt Telegram das HTML ab, kommt sie als einfacher Text', gs === 200 && verkauft().length === 2 && !verkauft()[1].parse_mode && verkauft()[1].status === 200, telegramm);
+  telegramAntwort = () => 200;
+
   /* ============================ A10: Catering-Mail ========================== */
   log('\nA10 Catering-Mail und Notizen');
   mails.length = 0;

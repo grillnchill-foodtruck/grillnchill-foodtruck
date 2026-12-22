@@ -30,6 +30,7 @@ const originalLoad = Module._load;
 const SPEICHER = {};
 const kaputt = new Set();
 const schreibfehler = new Set();      // set() wirft für diese Speicher
+let schreibfehlerText = '';   // eigener Fehlertext, leer = Vorgabe
 const versionen = {};                 // ETag je Speicher und Schlüssel
 let laufend = 0;
 let spitze = 0;                       // höchste Zahl gleichzeitiger Lesezugriffe
@@ -64,7 +65,7 @@ const ablage = (name) => ({
     return { data: JSON.parse(JSON.stringify(v)), etag: etagVon(name, k), metadata: {} };
   },
   set: async (k, v, o) => {
-    if (schreibfehler.has(name)) throw new Error('Speicher "' + name + '" nimmt nichts an');
+    if (schreibfehler.has(name)) throw new Error(schreibfehlerText || 'Speicher "' + name + '" nimmt nichts an');
     if (!bedingt(name, k, o)) return { modified: false };
     return schreibe(name, k, v);
   },
@@ -90,8 +91,13 @@ process.env.TELEGRAM_BOT_TOKEN = 'test-token';
 process.env.TELEGRAM_CHAT_ID = '1';
 const meldungen = [];
 global.fetch = async (url, o) => {
-  if (String(url).includes('api.telegram.org')) meldungen.push(JSON.parse((o && o.body) || '{}').text || '');
-  return { ok: true, json: async () => ({}) };
+  if (String(url).includes('api.telegram.org')) {
+    const b = JSON.parse((o && o.body) || '{}');
+    // Wie das echte Telegram: rohes < außerhalb der erlaubten Tags gibt 400, die Nachricht kommt nicht an
+    if (b.parse_mode === 'HTML' && /<(?!\/?(b|i|a|u|s|code|pre)\b[^<>]*>)/i.test(b.text || '')) return { ok: false, status: 400, json: async () => ({}) };
+    meldungen.push(b.text || '');
+  }
+  return { ok: true, status: 200, json: async () => ({}) };
 };
 
 const basis = path.join(__dirname, '..', 'netlify', 'functions');
@@ -313,6 +319,17 @@ function befuelle() {
   const nochmal = JSON.parse((await wochenlauf()).body);
   pruefe('ein weiterer Lauf ändert nichts mehr', nochmal.uebersprungen === true
     && schluessel('kopf:').length === AUFBEWAHREN);
+
+  console.log('\nAlarm bei Fehlertext mit spitzen Klammern');
+  // Etwa wenn der Speicher eine HTML-Fehlerseite statt JSON liefert
+  befuelle();
+  meldungen.length = 0;
+  schreibfehlerText = 'Unexpected token \'<\', "<!DOCTYPE html> & mehr" is not valid JSON';
+  schreibfehler.add('backups');
+  const klammerLauf = await wochenlauf();
+  schreibfehler.delete('backups'); schreibfehlerText = '';
+  pruefe('Alarm kommt trotzdem an', klammerLauf.statusCode === 500 && meldungen.length === 1
+    && meldungen[0].includes('FEHLGESCHLAGEN') && meldungen[0].includes('DOCTYPE html'), JSON.stringify(meldungen));
 
   console.log('\n' + '─'.repeat(74));
   console.log((anzahlPruefungen - fehler) + ' von ' + anzahlPruefungen + ' grün');

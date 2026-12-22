@@ -39,6 +39,7 @@
  */
 
 const { sammle, baueArchiv, store } = require('./lib/sicherung');
+const { telegram, esc } = require('./lib/telegram');
 
 /* Acht Tage mit Sicherung, also bei einem Lauf pro Woche acht Wochen Vorlauf:
    lange genug, um ein Versehen zu bemerken, das erst nach ein paar Wochen
@@ -52,18 +53,8 @@ const UEBERNAHME_MS = 10 * 60 * 1000;
 
 const tagVon = (iso) => String(iso).slice(0, 10);
 
-async function melde(text) {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chat = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chat) return;
-  try {
-    await fetch('https://api.telegram.org/bot' + token + '/sendMessage', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text, parse_mode: 'HTML' }),
-    });
-  } catch (e) { /* eine ausgefallene Meldung darf die Sicherung nicht kippen */ }
-}
+// Über lib/telegram: Lehnt Telegram das HTML ab, kommt der Alarm als einfacher Text
+const melde = (text) => telegram(text, { html: true });
 
 /**
  * Marke lauf:<tag> für diesen Lauf beanspruchen.
@@ -211,7 +202,7 @@ exports.handler = async () => {
       ? `\nHinweis: Der Lauf vom ${abgebrochen.join(', ')} wurde nicht beendet.` : '';
     await melde((fehlend.length
       ? `⚠️ <b>Datensicherung mit Lücken</b>\n${tag} · ${gesamt} Einträge · ${mb} MB\n`
-        + `Nicht gelesen: ${fehlend.map((b) => b.speicher).join(', ')}\nBitte im Admin-Tool prüfen.`
+        + `Nicht gelesen: ${esc(fehlend.map((b) => b.speicher).join(', '))}\nBitte im Admin-Tool prüfen.`
       : `💾 <b>Datensicherung erstellt</b>\n${tag} · ${gesamt} Einträge · ${mb} MB\n`
         + `Im Admin-Tool unter „Rechnungen“ herunterladbar.`) + abbruchHinweis);
 
@@ -230,7 +221,7 @@ exports.handler = async () => {
     }
     // Eine stillschweigend ausgefallene Sicherung ist schlimmer als gar keine,
     // deshalb hier auf jeden Fall Bescheid geben.
-    await melde(`❌ <b>Datensicherung FEHLGESCHLAGEN</b>\n${String((e && e.message) || e).slice(0, 300)}`);
+    await melde(`❌ <b>Datensicherung FEHLGESCHLAGEN</b>\n${esc(String((e && e.message) || e).slice(0, 300))}`);
     // 500, damit Netlify den Aufruf wiederholt; die Marke ist ja wieder frei.
     return { statusCode: 500, body: JSON.stringify({ ok: false, error: String(e && e.message) }) };
   }

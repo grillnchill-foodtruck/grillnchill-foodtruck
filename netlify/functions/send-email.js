@@ -1654,17 +1654,10 @@ const mailHandler = async (event, context) => {
         { email: gift.email, name: gift.buyerName || '' },
         `Dein Grill'n Chill Geschenkgutschein über ${amountStr}`,
         html);
-      // Betreiber-Info via Telegram (best effort)
-      try {
-        const token = process.env.TELEGRAM_BOT_TOKEN, chatId = process.env.TELEGRAM_CHAT_ID;
-        if (token && chatId) {
-          await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chat_id: chatId, parse_mode: 'HTML',
-              text: `\u{1F381} <b>GUTSCHEIN VERKAUFT</b>\n${amountStr} \u00b7 Code ${gift.code}\nK\u00e4ufer: ${String(gift.buyerName || '').replace(/[<>]/g,'') || '-'} (${gift.email})${gift.recipientName ? '\nF\u00fcr: ' + String(gift.recipientName).replace(/[<>]/g,'') : ''}` }),
-          });
-        }
-      } catch (e) {}
+      // Betreiber-Info via Telegram (best effort, telegram() wirft nie)
+      await telegram(`\u{1F381} <b>GUTSCHEIN VERKAUFT</b>\n${amountStr} \u00b7 Code ${telegramEsc(gift.code)}\n`
+        + `K\u00e4ufer: ${telegramEsc(gift.buyerName || '-')} (${telegramEsc(gift.email)})`
+        + (gift.recipientName ? '\nF\u00fcr: ' + telegramEsc(gift.recipientName) : ''), { html: true });
       return json(200, { sent: 1, type });
     } catch (err) {
       { console.error('Gutschein-Mail:', err.message); return json(502, { error: 'Gutschein-Mail fehlgeschlagen' }); }
