@@ -21,7 +21,7 @@
  * ----------------------------------------------------------------------------
  */
 
-const { berlinDatum, berlinWochentag, OEFFNUNG } = require('./standing');
+const { berlinDatum, berlinWochentag, OEFFNUNG, faelltAus } = require('./standing');
 
 const TAG = 86400000;
 const BLICK_TAGE = 70;          // nur Bestellungen der letzten 10 Wochen zählen
@@ -110,7 +110,7 @@ function faellig(rec, jetzt, status) {
   if (!fav) return { ja: false, grund: 'kein_lieblingstag' };
   const heute = berlinDatum(jetzt);
   if (berlinWochentag(jetzt) !== fav.wd) return { ja: false, grund: 'anderer_tag', fav };
-  if (!OEFFNUNG[fav.wd] || istFeiertag(heute)) return { ja: false, grund: 'geschlossen', fav };
+  if (!OEFFNUNG[fav.wd] || istFeiertag(heute) || faelltAus(heute, zeitText(fav.minute))) return { ja: false, grund: 'geschlossen', fav };
   const min = berlinMinute(jetzt);
   if (min < fav.erinnerung || min >= fav.erinnerung + SLOT_MIN) return { ja: false, grund: 'nicht_jetzt', fav };
   if (lt.zuletzt && jetzt.getTime() - Date.parse(lt.zuletzt) < ABSTAND_TAGE * TAG) return { ja: false, grund: 'diese_woche', fav };

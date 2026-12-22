@@ -30,7 +30,7 @@
 
 const crypto = require('crypto');
 const { getStore } = require('@netlify/blobs');
-const { berlinDatum, berlinWochentag, berlinZeitpunkt } = require('./standing');
+const { berlinDatum, berlinWochentag, berlinZeitpunkt, faelltAus } = require('./standing');
 
 function store(name) {
   const opts = { name: name || 'firmen', consistency: 'strong' };
@@ -132,10 +132,11 @@ function plusTage(isoDatum, n) {
 function mittagTermin(jetzt) {
   const nun = jetzt ? new Date(jetzt) : new Date();
   const heute = berlinDatum(nun);
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 21; i++) {   // über die Feiertage fallen auch mal zwei Wochen aus
     const datum = plusTage(heute, i);
     const wt = berlinWochentag(new Date(datum + 'T12:00:00Z'));
     if (!FIRMEN_MITTAG.tage.includes(wt)) continue;
+    if (faelltAus(datum, FIRMEN_MITTAG.lieferung)) continue;
     const schluss = berlinZeitpunkt(datum, FIRMEN_MITTAG.schluss);
     if (schluss <= nun) continue;
     return {

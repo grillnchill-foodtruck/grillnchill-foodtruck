@@ -146,6 +146,12 @@
       "closes": "20:30"
     }
   ],
+  "specialOpeningHoursSpecification": [
+    { "@type": "OpeningHoursSpecification", "validFrom": "2026-12-24", "validThrough": "2026-12-27", "opens": "00:00", "closes": "00:00" },
+    { "@type": "OpeningHoursSpecification", "validFrom": "2026-12-28", "validThrough": "2026-12-30", "opens": "16:00", "closes": "20:30" },
+    { "@type": "OpeningHoursSpecification", "validFrom": "2026-12-31", "validThrough": "2027-01-01", "opens": "00:00", "closes": "00:00" },
+    { "@type": "OpeningHoursSpecification", "validFrom": "2027-01-02", "validThrough": "2027-01-02", "opens": "16:00", "closes": "20:30" }
+  ],
   "areaServed": [
     "Bielefeld",
     "Brackwede",
@@ -4457,6 +4463,13 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
   border-radius: var(--radius-md);
   padding: 1.5rem;
 }
+.hours-title { font-size: 1.35rem; margin: 1rem 0 0.9rem; }
+#specialHours + .hours-title { margin-top: 1.6rem; }
+#specialHours[hidden] + .hours-title { margin-top: 1rem; }
+/* Zeiträume sind länger als ein Wochentag: Abstand zu „Heute“ und Uhrzeit halten */
+#specialHoursList li { column-gap: 0.6rem; }
+#specialHoursList .day-today { margin-left: 0; }
+#specialHoursList .time { white-space: nowrap; }
 .hours-list {
   list-style: none;
   margin-top: 0.8rem;
@@ -7354,7 +7367,11 @@ body { background-image: none; }
     <div class="location-grid">
       <div class="hours-card reveal">
         <div id="openStatus" class="open-status"><svg class="status-flame" viewBox="0 0 16 20" aria-hidden="true"><path class="flame-body" d="M8 1.3c2.4 2.9 1.2 4.6 2.5 5.9.9 1 1.9-.2 1.9-1.5 1.5 1.8 2.3 3.8 2.3 5.8 0 3.6-3 6.7-6.7 6.7S1.3 15.1 1.3 11.5c0-3.7 2.3-6 3.9-7.8C6.6 2 7.6 2 8 1.3z"/><path class="flame-core" d="M8 9.4c1 1.2.5 2 1 2.6.4.4.8-.1.8-.7.6.8 1 1.6 1 2.5 0 1.6-1.3 2.8-2.8 2.8s-2.8-1.2-2.8-2.8c0-1.6 1-2.6 1.7-3.4C7.4 9.7 7.8 9.7 8 9.4z"/></svg><span id="openStatusText" data-i18n="location.loading">Wird geladen…</span></div>
-        <h3 style="font-size: 1.35rem; margin: 1rem 0 0.9rem;" data-i18n="location.hours_title">Öffnungszeiten</h3>
+        <div id="specialHours" hidden>
+          <h3 class="hours-title" data-i18n="location.special_title">Feiertagszeiten</h3>
+          <ul class="hours-list" id="specialHoursList"></ul>
+        </div>
+        <h3 class="hours-title" id="hoursTitle" data-i18n="location.hours_title">Öffnungszeiten</h3>
         <ul class="hours-list" id="hoursList">
           <li data-day="1"><span class="day" data-i18n="location.mon">Montag</span><span class="time">12:00 – 20:30</span></li>
           <li data-day="2"><span class="day" data-i18n="location.tue">Dienstag</span><span class="time">12:00 – 20:30</span></li>
@@ -17258,8 +17275,21 @@ const HOURS = {
 // Einmalige Tages-Ausnahmen (lokales Datum YYYY-MM-TT). Überschreibt die regulären
 // Öffnungszeiten NUR für den genannten Tag und läuft danach automatisch ab.
 // pickupOnly:true → an diesem Tag ist ausschließlich Abholung möglich (Lieferung aus).
+// closed:true → ganzer Tag zu. Kommende Ausnahmen stehen im Standort-Abschnitt als
+// „Feiertagszeiten“ (sonderzeitenZeigen). Dieselben Tage gehören nach AUSNAHMEN in
+// netlify/functions/lib/standing.js und ins JSON-LD oben (specialOpeningHoursSpecification);
+// werkzeug/feiertage-test.js vergleicht alle drei.
 const DAY_OVERRIDES = {
-  '2026-06-27': { open: '17:00', close: '20:30', pickupOnly: true }, // Sa 27.06.: Ausnahme – erst ab 17 Uhr, nur Abholung
+  '2026-12-24': { closed: true },
+  '2026-12-25': { closed: true },
+  '2026-12-26': { closed: true },
+  '2026-12-27': { closed: true },
+  '2026-12-28': { open: '16:00', close: '20:30' },
+  '2026-12-29': { open: '16:00', close: '20:30' },
+  '2026-12-30': { open: '16:00', close: '20:30' },
+  '2026-12-31': { closed: true },
+  '2027-01-01': { closed: true },
+  '2027-01-02': { open: '16:00', close: '20:30' },
 };
 function dateKey(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -17267,7 +17297,7 @@ function dateKey(d) {
 // Öffnungszeiten für ein Datum unter Berücksichtigung der Ausnahmen
 function hoursFor(d) {
   const ov = DAY_OVERRIDES[dateKey(d)];
-  if (ov) return { open: ov.open, close: ov.close };
+  if (ov) return ov.closed ? null : { open: ov.open, close: ov.close };
   return HOURS[d.getDay()];
 }
 // Ist an diesem Datum nur Abholung erlaubt?
@@ -17278,7 +17308,7 @@ function pickupOnlyFor(d) {
 // Frühester Lieferzeitpunkt ("HH:MM") an einem Datum – Tages-Ausnahmen ersetzen die Regel
 function deliveryFromFor(d) {
   const ov = DAY_OVERRIDES[dateKey(d)];
-  if (ov) return ov.open;
+  if (ov) return ov.closed ? null : ov.open;
   const h = HOURS[d.getDay()];
   return h ? (h.deliveryFrom || h.open) : null;
 }
@@ -18566,7 +18596,64 @@ function gncOnbMaybeStart() {
 }
 
 
-function highlightToday() {  const today = new Date().getDay();
+// Kommende Tages-Ausnahmen als Liste, gleiche Nachbartage zusammengefasst
+// („Do., 24.12. – So., 27.12. Geschlossen“). Ohne Ausnahme in den nächsten
+// 21 Tagen bleibt der Block weg und die Wochenliste heißt „Öffnungszeiten“.
+function sonderzeitenGruppen(now) {
+  const gruppen = [];
+  for (let i = 0; i <= 21; i++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const ov = DAY_OVERRIDES[dateKey(d)];
+    if (!ov) continue;
+    const zeit = ov.closed ? '' : ov.open + ' – ' + ov.close;
+    const letzte = gruppen[gruppen.length - 1];
+    if (letzte && letzte.zeit === zeit && letzte.index === i - 1) { letzte.bis = d; letzte.index = i; }
+    else gruppen.push({ von: d, bis: d, zeit, index: i, heute: i === 0 });
+  }
+  return gruppen;
+}
+function sonderzeitenZeigen() {
+  const box = document.getElementById('specialHours');
+  const liste = document.getElementById('specialHoursList');
+  if (!box || !liste) return;
+  const gruppen = sonderzeitenGruppen(new Date());
+  const loc = (typeof LANG_LOCALES !== 'undefined' && LANG_LOCALES[currentLang]) || 'de-DE';
+  const fmt = new Intl.DateTimeFormat(loc, { weekday: 'short', day: '2-digit', month: '2-digit' });
+  liste.textContent = '';
+  gruppen.forEach(g => {
+    const li = document.createElement('li');
+    li.classList.toggle('closed', !g.zeit);
+    const tag = document.createElement('span');
+    tag.className = 'day';
+    tag.textContent = fmt.format(g.von) + (g.bis > g.von ? ' – ' + fmt.format(g.bis) : '');
+    li.appendChild(tag);
+    if (g.heute) {
+      li.classList.add('today');
+      li.setAttribute('aria-current', 'date');
+      const marker = document.createElement('span');
+      marker.className = 'day-today';
+      marker.textContent = t('location.today');
+      li.appendChild(marker);
+    }
+    const zeit = document.createElement('span');
+    zeit.className = 'time';
+    zeit.textContent = g.zeit || t('nav.closed');
+    li.appendChild(zeit);
+    liste.appendChild(li);
+  });
+  box.hidden = !gruppen.length;
+  const titel = document.getElementById('hoursTitle');
+  if (titel) {
+    titel.dataset.i18n = gruppen.length ? 'location.hours_regular' : 'location.hours_title';
+    titel.textContent = t(titel.dataset.i18n);
+  }
+}
+
+function highlightToday() {
+  sonderzeitenZeigen();
+  const now = new Date();
+  // Gilt heute eine Ausnahme, trägt deren Zeile das „Heute“, nicht der Wochentag
+  const today = DAY_OVERRIDES[dateKey(now)] ? -1 : now.getDay();
   document.querySelectorAll('#hoursList li').forEach(li => {
     const isToday = parseInt(li.dataset.day) === today;
     li.classList.toggle('today', isToday);

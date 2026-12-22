@@ -17,7 +17,7 @@
 
 const crypto = require('crypto');
 const { getStore } = require('@netlify/blobs');
-const { naechsterTermin, berlinDatum } = require('./lib/standing');
+const { naechsterTermin, berlinDatum, faelltAus } = require('./lib/standing');
 
 const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
 
@@ -125,7 +125,9 @@ exports.handler = async () => {
 
       // Vergangenen Termin auf den naechsten nachziehen (siehe unten, warum
       // das nicht mehr direkt nach dem Versand passiert).
-      if (!rec.paused && (!rec.nextRun || new Date(rec.nextRun).getTime() <= Date.now())) {
+      // Ebenso, wenn der gespeicherte Termin auf einen geschlossenen Tag fällt.
+      if (!rec.paused && (!rec.nextRun || new Date(rec.nextRun).getTime() <= Date.now()
+          || faelltAus(berlinDatum(new Date(rec.nextRun)), rec.time))) {
         const neu = naechsterTermin(Number(rec.weekday), rec.time, rec.skipUntil);
         if (neu !== rec.nextRun) {
           rec.nextRun = neu;

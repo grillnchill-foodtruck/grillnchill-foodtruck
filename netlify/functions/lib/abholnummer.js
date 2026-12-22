@@ -33,16 +33,17 @@
  * Vorbestellung außerhalb der Öffnungszeit (abends, nachts, sonntags) =
  * nächster Öffnungstag laut OEFFNUNG in lib/standing.js. Sonst bekäme eine
  * Vorbestellung von Montagabend eine Montagsnummer und könnte am Dienstag
- * mit einer gleichen Nummer zusammenfallen. Feiertage kennt der Server nicht
- * (nur index.html); eine Vorbestellung über einen Feiertag hinweg zählt
- * dann im Feiertag mit. Das bleibt harmlos, solange am Feiertag zu ist.
+ * mit einer gleichen Nummer zusammenfallen. Geschlossene Tage aus AUSNAHMEN
+ * (lib/standing.js) überspringt die Suche: Wer am 23.12. abends für den 28.12.
+ * vorbestellt, bekommt eine Nummer vom 28.12. Andere Feiertage kennt der
+ * Server nicht, sie zählen im Feiertag mit.
  * ----------------------------------------------------------------------------
  */
 
 const { getStore } = require('@netlify/blobs');
 
-let OEFFNUNG = null;
-try { OEFFNUNG = require('./standing').OEFFNUNG; } catch (e) { OEFFNUNG = null; }
+let OEFFNUNG = null, oeffnungAmDatum = null;
+try { ({ OEFFNUNG, oeffnungAmDatum } = require('./standing')); } catch (e) { OEFFNUNG = null; }
 
 function store() {
   const opts = { name: 'abholnr', consistency: 'strong' };
@@ -84,7 +85,7 @@ function minuten(hhmm) {
 /** Öffnungszeit für einen Tag oder null (Ruhetag). */
 function oeffnungAm(tag) {
   if (!OEFFNUNG) return null;
-  return OEFFNUNG[wochentag(tag)] || null;
+  return oeffnungAmDatum(tag);
 }
 
 /** Hat der Truck laut OEFFNUNG gerade offen? */

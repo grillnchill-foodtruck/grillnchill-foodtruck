@@ -31,8 +31,21 @@
   // Einmalige Tages-Ausnahmen (lokales Datum YYYY-MM-TT). Überschreibt die regulären
   // Öffnungszeiten NUR für den genannten Tag und läuft danach automatisch ab.
   // pickupOnly:true → an diesem Tag ist ausschließlich Abholung möglich (Lieferung aus).
+  // closed:true → ganzer Tag zu. Kommende Ausnahmen stehen im Standort-Abschnitt als
+  // „Feiertagszeiten“ (sonderzeitenZeigen). Dieselben Tage gehören nach AUSNAHMEN in
+  // netlify/functions/lib/standing.js und ins JSON-LD oben (specialOpeningHoursSpecification);
+  // werkzeug/feiertage-test.js vergleicht alle drei.
   const DAY_OVERRIDES = {
-    '2026-06-27': { open: '17:00', close: '20:30', pickupOnly: true }, // Sa 27.06.: Ausnahme – erst ab 17 Uhr, nur Abholung
+    '2026-12-24': { closed: true },
+    '2026-12-25': { closed: true },
+    '2026-12-26': { closed: true },
+    '2026-12-27': { closed: true },
+    '2026-12-28': { open: '16:00', close: '20:30' },
+    '2026-12-29': { open: '16:00', close: '20:30' },
+    '2026-12-30': { open: '16:00', close: '20:30' },
+    '2026-12-31': { closed: true },
+    '2027-01-01': { closed: true },
+    '2027-01-02': { open: '16:00', close: '20:30' },
   };
   function dateKey(d) {
     return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -40,7 +53,7 @@
   // Öffnungszeiten für ein Datum unter Berücksichtigung der Ausnahmen
   function hoursFor(d) {
     const ov = DAY_OVERRIDES[dateKey(d)];
-    if (ov) return { open: ov.open, close: ov.close };
+    if (ov) return ov.closed ? null : { open: ov.open, close: ov.close };
     return HOURS[d.getDay()];
   }
   // Ist an diesem Datum nur Abholung erlaubt?
@@ -51,7 +64,7 @@
   // Frühester Lieferzeitpunkt ("HH:MM") an einem Datum – Tages-Ausnahmen ersetzen die Regel
   function deliveryFromFor(d) {
     const ov = DAY_OVERRIDES[dateKey(d)];
-    if (ov) return ov.open;
+    if (ov) return ov.closed ? null : ov.open;
     const h = HOURS[d.getDay()];
     return h ? (h.deliveryFrom || h.open) : null;
   }

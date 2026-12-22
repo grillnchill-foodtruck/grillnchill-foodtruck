@@ -61,6 +61,7 @@ function naechsterTermin(weekday, zeit, nach) {
     // Wochentag des Kalendertags bestimmen (12:00 UTC liegt sicher im Tag)
     const wt = berlinWochentag(new Date(datumIso + 'T12:00:00Z'));
     if (wt !== weekday) continue;
+    if (faelltAus(datumIso, zeit)) continue;   // Feiertag oder an dem Tag noch zu
 
     const zeitpunkt = berlinZeitpunkt(datumIso, zeit);
     if (zeitpunkt <= jetzt) continue;      // schon vorbei
@@ -96,6 +97,38 @@ const OEFFNUNG = {
   5: { open: '12:00', close: '20:30', deliveryFrom: '14:30' },
   6: { open: '12:00', close: '20:30' },
 };
+/* Tages-Ausnahmen (Feiertage, verkürzte Tage), Schlüssel JJJJ-MM-TT in Berlin.
+   Muss zu DAY_OVERRIDES in index.html passen, werkzeug/feiertage-test.js prüft das. */
+const AUSNAHMEN = {
+  '2026-12-24': { closed: true },
+  '2026-12-25': { closed: true },
+  '2026-12-26': { closed: true },
+  '2026-12-27': { closed: true },
+  '2026-12-28': { open: '16:00', close: '20:30' },
+  '2026-12-29': { open: '16:00', close: '20:30' },
+  '2026-12-30': { open: '16:00', close: '20:30' },
+  '2026-12-31': { closed: true },
+  '2027-01-01': { closed: true },
+  '2027-01-02': { open: '16:00', close: '20:30' },
+};
+
+/** Öffnungszeit an einem Datum (JJJJ-MM-TT) samt Ausnahmen, null = zu. */
+function oeffnungAmDatum(datumIso) {
+  const a = AUSNAHMEN[datumIso];
+  if (a) return a.closed ? null : a;
+  return OEFFNUNG[new Date(datumIso + 'T12:00:00Z').getUTCDay()] || null;
+}
+
+/** Fällt eine Uhrzeit an diesem Datum wegen einer Ausnahme aus?
+    Ohne Ausnahme immer false, die regulären Zeiten prüfen andere Stellen. */
+function faelltAus(datumIso, zeit) {
+  const a = AUSNAHMEN[datumIso];
+  if (!a) return false;
+  if (a.closed) return true;
+  const m = minuten(zeit);
+  return m != null && (m < minuten(a.open) || m >= minuten(a.close));
+}
+
 const SLOT_MIN = 15;
 const LETZTER_VOR_SCHLUSS_MIN = 30;
 const KAPAZITAET_STANDARD = 6;
@@ -315,7 +348,7 @@ function tagesplan(reihen, datumIso, SK) {
 
 module.exports = {
   naechsterTermin, berlinDatum, berlinWochentag, berlinZeitpunkt,
-  OEFFNUNG, SLOT_MIN, KAPAZITAET_STANDARD, KAPAZITAET_MAX,
+  OEFFNUNG, AUSNAHMEN, oeffnungAmDatum, faelltAus, SLOT_MIN, KAPAZITAET_STANDARD, KAPAZITAET_MAX,
   minuten, wochentagAus, slotsFuer, istSlot, slotVon, kapazitaetAus,
   belegung, slotUebersicht, naechsteFreie, pruefeSlot,
   tagesplan, ausgesetztAm,
