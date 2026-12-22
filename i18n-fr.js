@@ -81,6 +81,9 @@ I18N.fr = {
     "catering.f_consent": "J'accepte que mes données soient utilisées pour traiter cette demande.",
     "catering.f_privacy": "Confidentialité", "catering.f_submit": "Envoyer la demande",
     "catering.f_hint": "Nous te recontactons au plus vite.",
+    "catering.ok_title": "Demande envoyée", "catering.ok_text": "Merci, {name} ! Nous avons bien reçu ta demande de traiteur. Tu reçois sous 24 heures un e-mail avec une offre sans engagement.",
+    "catering.err_fast": "Vérifie tes informations, puis envoie-les à nouveau.", "catering.err_fields": "Remplis tous les champs obligatoires (*) et accepte la politique de confidentialité.", "catering.err_bot": "Confirme que tu n'es pas un robot (case ci-dessus).",
+    "acc.unsaved": "Pas encore enregistré",
 
     "franchise.eyebrow": "Deviens partenaire", "franchise.h2": "On grandit ensemble ?",
     "franchise.lead": "On grandit étape par étape et on cherche des partenaires dans la région : pour des événements, de nouveaux emplacements ou des collaborations avec des entreprises et des associations. Dis-nous ce que tu as en tête.",

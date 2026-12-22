@@ -81,6 +81,9 @@ I18N.pt = {
     "catering.f_consent": "Aceito que os meus dados sejam usados para tratar este pedido.",
     "catering.f_privacy": "Privacidade", "catering.f_submit": "Enviar pedido",
     "catering.f_hint": "Entraremos em contacto contigo o mais rápido possível.",
+    "catering.ok_title": "Pedido enviado", "catering.ok_text": "Obrigado, {name}! Recebemos o teu pedido de catering. No prazo de 24 horas enviamos-te por e-mail uma proposta sem compromisso.",
+    "catering.err_fast": "Verifica os teus dados e envia-os novamente.", "catering.err_fields": "Preenche todos os campos obrigatórios (*) e aceita a política de privacidade.", "catering.err_bot": "Confirma que não és um bot (caixa acima).",
+    "acc.unsaved": "Ainda não guardado",
 
     "franchise.eyebrow": "Torna-te parceiro", "franchise.h2": "Crescer juntos?",
     "franchise.lead": "Estamos a crescer passo a passo e procuramos parceiros da região: para eventos, novas localizações ou colaboração com empresas e clubes. Conta-nos o que tens em mente.",

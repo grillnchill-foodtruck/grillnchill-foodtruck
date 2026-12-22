@@ -88,6 +88,9 @@ const I18N = {
     "catering.f_consent": "Ich bin damit einverstanden, dass meine Angaben zur Bearbeitung der Anfrage verwendet werden.",
     "catering.f_privacy": "Datenschutz", "catering.f_submit": "Anfrage senden",
     "catering.f_hint": "Wir melden uns schnellstmöglich bei dir zurück.",
+    "catering.ok_title": "Anfrage gesendet", "catering.ok_text": "Vielen Dank, {name}! Deine Catering-Anfrage ist bei uns eingegangen. Wir melden uns innerhalb von 24 Stunden per E-Mail mit einem unverbindlichen Angebot.",
+    "catering.err_fast": "Bitte prüfe kurz deine Angaben und sende sie dann noch einmal.", "catering.err_fields": "Bitte fülle alle Pflichtfelder (*) aus und stimme dem Datenschutz zu.", "catering.err_bot": "Bitte bestätige kurz, dass du kein Bot bist (Häkchen oben).",
+    "acc.unsaved": "Noch nicht gespeichert",
 
     "franchise.eyebrow": "Partner werden", "franchise.h2": "Gemeinsam wachsen?",
     "franchise.lead": "Wir wachsen Schritt für Schritt und suchen Partner aus der Region: für Events, neue Standorte oder die Zusammenarbeit mit Firmen und Vereinen. Erzähl uns, was du vorhast.",

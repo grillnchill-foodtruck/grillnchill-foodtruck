@@ -81,6 +81,9 @@ I18N.nl = {
     "catering.f_consent": "Ik ga ermee akkoord dat mijn gegevens worden gebruikt om deze aanvraag te verwerken.",
     "catering.f_privacy": "Privacy", "catering.f_submit": "Aanvraag versturen",
     "catering.f_hint": "We nemen zo snel mogelijk contact met je op.",
+    "catering.ok_title": "Aanvraag verstuurd", "catering.ok_text": "Bedankt, {name}! We hebben je cateringaanvraag ontvangen. Binnen 24 uur krijg je per e-mail een vrijblijvende offerte van ons.",
+    "catering.err_fast": "Controleer je gegevens en verstuur ze daarna opnieuw.", "catering.err_fields": "Vul alle verplichte velden (*) in en ga akkoord met de privacyverklaring.", "catering.err_bot": "Bevestig even dat je geen bot bent (vinkje hierboven).",
+    "acc.unsaved": "Nog niet opgeslagen",
 
     "franchise.eyebrow": "Word partner", "franchise.h2": "Samen groeien?",
     "franchise.lead": "We groeien stap voor stap en zoeken partners uit de regio: voor events, nieuwe locaties of samenwerking met bedrijven en verenigingen. Vertel ons wat je van plan bent.",

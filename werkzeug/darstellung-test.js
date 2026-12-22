@@ -39,7 +39,7 @@ ok('Handy quer: Pille weicht, solange der Kopf die Artikelzahl zeigt', /body:has
 ok('AGB-Zeile der Kasse bricht um', /<label for="co-agb" style="[^"]*min-width: 0; overflow-wrap: anywhere/.test(H));
 
 /* Lange Namen */
-ok('Stempel-Knopf trägt keine E-Mail-Adresse', !/acc\.claim_btn/.test(H) && /accClaimStamps\('[^']*'\)"[^>]*>\$\{t\('acc\.send_code'\)\}/.test(H));
+ok('Stempel-Knopf trägt keine E-Mail-Adresse', !/acc\.claim_btn/.test(H) && /accClaimStamps\(\)"[^>]*>\$\{t\('acc\.send_code'\)\}/.test(H));
 const os = lies('netlify/functions/order-status.js');
 const kn = /function kurzName\([\s\S]*?\n\}/.exec(os);
 const kurzName = kn ? new Function(kn[0] + '; return kurzName;')() : () => '';

@@ -81,6 +81,9 @@ I18N.tr = {
     "catering.f_consent": "Bilgilerimin bu talebin işlenmesi için kullanılmasını kabul ediyorum.",
     "catering.f_privacy": "Gizlilik", "catering.f_submit": "Talep gönder",
     "catering.f_hint": "En kısa sürede sana geri döneriz.",
+    "catering.ok_title": "Talep gönderildi", "catering.ok_text": "Teşekkürler, {name}! Catering talebin bize ulaştı. 24 saat içinde sana e-postayla bağlayıcı olmayan bir teklif göndeririz.",
+    "catering.err_fast": "Lütfen bilgilerini kontrol et ve tekrar gönder.", "catering.err_fields": "Lütfen tüm zorunlu alanları (*) doldur ve veri korumayı onayla.", "catering.err_bot": "Lütfen bot olmadığını onayla (yukarıdaki kutucuk).",
+    "acc.unsaved": "Henüz kaydedilmedi",
 
     "franchise.eyebrow": "Partner ol", "franchise.h2": "Birlikte büyüyelim mi?",
     "franchise.lead": "Adım adım büyüyoruz ve bölgeden ortaklar arıyoruz: etkinlikler, yeni lokasyonlar ya da şirket ve derneklerle iş birliği için. Aklındakini bize anlat.",

@@ -81,6 +81,9 @@ I18N.it = {
     "catering.f_consent": "Accetto che i miei dati vengano usati per gestire questa richiesta.",
     "catering.f_privacy": "Privacy", "catering.f_submit": "Invia richiesta",
     "catering.f_hint": "Ti ricontatteremo il prima possibile.",
+    "catering.ok_title": "Richiesta inviata", "catering.ok_text": "Grazie, {name}! Abbiamo ricevuto la tua richiesta di catering. Entro 24 ore ti scriviamo per email con un'offerta senza impegno.",
+    "catering.err_fast": "Controlla i tuoi dati e inviali di nuovo.", "catering.err_fields": "Compila tutti i campi obbligatori (*) e accetta l'informativa sulla privacy.", "catering.err_bot": "Conferma di non essere un bot (casella qui sopra).",
+    "acc.unsaved": "Non ancora salvato",
 
     "franchise.eyebrow": "Diventa partner", "franchise.h2": "Cresciamo insieme?",
     "franchise.lead": "Cresciamo passo dopo passo e cerchiamo partner della zona: per eventi, nuove sedi o collaborazioni con aziende e associazioni. Raccontaci cosa hai in mente.",

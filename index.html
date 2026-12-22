@@ -3083,6 +3083,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .co-firmacode-toggle { margin: 0.7rem 0 0; }
 .field-note.co-firma-ok { color: var(--color-success); }
 .field-note.co-firma-err { color: #FF8A6B; }
+.field-note.acc-offen { color: var(--color-orange-bright); font-weight: 600; margin: 0.35rem 0 0.7rem; }
 .payment-option-firma { border-color: rgba(109, 190, 69, 0.45); }
 .payment-option-firma:has(input:checked) { border-color: var(--color-success); background: rgba(109, 190, 69, 0.08); }
 .payment-option-firma input[type="radio"] { accent-color: var(--color-success); }
@@ -5299,7 +5300,7 @@ html { scrollbar-color: var(--color-orange-deep) var(--color-bg); scrollbar-widt
 ::-webkit-scrollbar-track { background: var(--color-bg); }
 ::-webkit-scrollbar-thumb { background: var(--color-orange-deep); border-radius: 5px; border: 2px solid var(--color-bg); }
 ::-webkit-scrollbar-thumb:hover { background: var(--color-orange); }
-section[id], footer[id] { scroll-margin-top: 84px; }
+section[id], footer[id], #cateringForm { scroll-margin-top: 84px; }
 
 /* ---------- Footer-Wortmarke ---------- */
 .footer-wordmark::before { content: attr(data-wort); }
@@ -8800,9 +8801,12 @@ async function accountApi(action, body) {
 function accErrText(r) { return r && r.status === 0 ? t('acc.err_network') : t('acc.error'); }
 async function refreshAccount() {
   if (!ACCOUNT || !ACCOUNT.token) return;
+  const profilVorher = ACCOUNT.profile;
   const treueVorher = JSON.stringify((ACCOUNT.profile && ACCOUNT.profile.loyalty) || null);
   try {
     const r = await accountApi('get');
+    // Inzwischen gespeichert oder abgemeldet: Diese Antwort ist die ältere
+    if (!ACCOUNT || ACCOUNT.profile !== profilVorher) return;
     if (r.ok) { ACCOUNT.profile = r.d.profile; saveAccount(); }
     else if (r.status === 401) { ACCOUNT = null; saveAccount(); }
     updateAccountUI();
@@ -8829,7 +8833,70 @@ function updateAccountUI() {
   const b = document.getElementById('accountBtn');
   if (b) b.style.borderColor = accountLoggedIn() ? 'var(--color-orange-bright)' : 'var(--color-border)';
   const ov = document.getElementById('accountOverlay');
-  if (ov && ov.style.display === 'flex') renderAccount();
+  if (!ov || ov.style.display !== 'flex') return;
+  // Gerade tippt jemand: Neuzeichnen würde Feld und Tastatur schließen
+  if (accountLoggedIn() && accFeldAktiv()) { accNeuOffen = true; return; }
+  accNeuOffen = false;
+  renderAccount();
+}
+/* ---- Ungespeichertes im Konto (Befunde E3 und Z5) ----
+   Das Konto zeichnet sich neu, sobald der Server antwortet, und schließt mit
+   Zurück ohne Rückfrage. Beides verwarf, was jemand schon getippt hatte.
+   accEntwurf hält diese Eingaben, nur im Arbeitsspeicher und nur für dieses
+   Konto. Nach jedem Zeichnen kommen sie zurück in die Felder, darunter steht
+   „Noch nicht gespeichert“. Gleich dem gespeicherten Wert heißt: kein Entwurf. */
+var ACC_FELDER = ['accName', 'accPhone', 'accBirthday', 'accDeliveryNote', 'accBizOn', 'accBizCompany', 'accBizStreet', 'accBizZip', 'accBizCity', 'accAdrLabel', 'accAdrStreet', 'accAdrZip', 'accAdrCity', 'accAdrRename'];
+var accEntwurf = {};
+var accEntwurfMail = '';
+var accNeuOffen = false;   // Neuzeichnen steht aus, bis niemand mehr tippt
+function accEntwurfMerken(ev) {
+  const el = ev && ev.target;
+  if (!el || ACC_FELDER.indexOf(el.id) === -1 || !accountLoggedIn()) return;
+  const haken = el.type === 'checkbox';
+  accEntwurfMail = ACCOUNT.email;
+  if (haken ? el.checked === el.defaultChecked : el.value === el.defaultValue) delete accEntwurf[el.id];
+  else accEntwurf[el.id] = haken ? el.checked : el.value;
+  accOffenZeigen();
+}
+// Nach dem Zeichnen: Getipptes wieder einsetzen
+function accEntwurfEinsetzen() {
+  if (accEntwurfMail !== ACCOUNT.email) accEntwurf = {};
+  Object.keys(accEntwurf).forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;   // Kurzansicht: Felder fehlen dort, der Entwurf bleibt
+    if (el.disabled) { delete accEntwurf[id]; return; }
+    if (el.type === 'checkbox') el.checked = accEntwurf[id]; else el.value = accEntwurf[id];
+    const zu = el.closest('details');
+    if (zu) zu.open = true;
+  });
+  const box = document.getElementById('accBizBox');
+  if (box && 'accBizOn' in accEntwurf) box.hidden = !accEntwurf.accBizOn;
+  accOffenZeigen();
+}
+/* Gespeichert: Entwurf dieser Felder verwerfen. werte: was abgeschickt wurde.
+   Wer währenddessen weitergetippt hat, behält das Neue als ungespeichert. */
+function accEntwurfGespeichert(werte) {
+  Object.keys(werte).forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && el.type === 'checkbox') el.defaultChecked = werte[id]; else if (el) el.defaultValue = werte[id];
+    if (accEntwurf[id] === werte[id]) delete accEntwurf[id];
+  });
+  accOffenZeigen();
+}
+function accOffenZeigen() {
+  document.querySelectorAll('#accountBody .acc-offen').forEach((h) => {
+    h.hidden = !h.dataset.felder.split(' ').some((id) => id in accEntwurf);
+  });
+}
+function accFeldAktiv() {
+  const a = document.activeElement;
+  return !!(a && ACC_FELDER.indexOf(a.id) !== -1 && a.type !== 'checkbox');
+}
+/* Feld verlassen: ausstehendes Neuzeichnen nachholen. Mit Abstand, sonst
+   verschwindet der Knopf „Speichern“ unter dem Finger, der ihn gerade tippt. */
+function accFeldVerlassen() {
+  if (!accNeuOffen) return;
+  setTimeout(() => { if (accNeuOffen) updateAccountUI(); }, 600);
 }
 /* Zwei Ansichten desselben Overlays:
    'kompakt' – Schnellzugriff hinterm Kopfzeilen-Symbol: Stempelkarte,
@@ -8854,10 +8921,17 @@ function openAccountOverlay(modus) {
 }
 function closeAccountOverlay() {
   alVideoStopp();
+  if (accountLoggedIn() && Object.keys(accEntwurf).length) showToast(t('acc.unsaved'));   // bleibt beim nächsten Öffnen stehen
   document.getElementById('accountOverlay').style.display = 'none';
   document.body.style.overflow = '';
   try { if (accVorherFokus && accVorherFokus.focus) accVorherFokus.focus(); } catch (e) {}
 }
+(function () {
+  const el = document.getElementById('accountBody');
+  if (!el) return;
+  el.addEventListener('input', accEntwurfMerken);
+  el.addEventListener('focusout', accFeldVerlassen);
+})();
 let accLoginEmail = '';
 /* Für data-on-* (ereignisse.js), dort sind nur einfache Aufrufe erlaubt */
 function accSprache(code) { setLang(code); setTimeout(renderAccount, 150); }
@@ -9272,8 +9346,11 @@ window.addEventListener('apple-login-result', (ev) => {
    bekannt – ein Tipper schickt den Code und oeffnet direkt die Eingabe.
    Meldet der Server "too_soon", wurde gerade eben schon einer geschickt –
    dann genuegt die Eingabe des vorhandenen Codes, kein Fehlerlaerm. */
-async function accClaimStamps(email) {
-  accLoginEmail = String(email || '').trim().toLowerCase();
+/* Die Adresse kommt aus der Bestellung, nicht aus dem Aufruf: Im Attribut
+   data-on-click beendete ein Apostroph (Pat.O'Brien@…) die Zeichenkette, und
+   der Knopf tat nichts (Befund A8). */
+async function accClaimStamps() {
+  accLoginEmail = String((lastCompletedOrder && lastCompletedOrder.email) || '').trim().toLowerCase();
   openAccountOverlay('kompakt');
   // Gleich in den Code-Schritt: Feld gesperrt, bis der Code wirklich unterwegs ist
   renderAccount('code');
@@ -9440,6 +9517,7 @@ function renderAccProfile(el) {
           <input type="text" id="accAdrCity" class="form-input" maxlength="40" placeholder="${t('co.city')}">
         </div>
         <button class="btn btn-primary" type="button" data-on-click="accAddAddress(this)">${t('acc.save_address')}</button>
+        <p class="field-note acc-offen" data-felder="accAdrLabel accAdrStreet accAdrZip accAdrCity" role="status" hidden>${t('acc.unsaved')}</p>
       </div>
     </details>` : '';
   const voll = !accountKompakt;
@@ -9495,6 +9573,7 @@ ${voll ? `    <div style="margin:0 0 0.3rem;font-weight:700;font-size:0.85rem;">
           <input type="text" id="accBizCity" class="form-input" maxlength="40" placeholder="${t('co.city')}" value="${escG((p.business||{}).city || '')}">
         </div>
         <button type="button" class="mini-btn" style="justify-self:start;" data-on-click="accSaveBiz(false, this)">${t('acc.save')}</button>
+        <p class="field-note acc-offen" data-felder="accBizOn accBizCompany accBizStreet accBizZip accBizCity" role="status" hidden>${t('acc.unsaved')}</p>
       </div>
       <p class="field-note">${t('acc.biz_note')}</p>
     </div>
@@ -9509,6 +9588,7 @@ ${voll ? `    <div style="margin:0 0 0.3rem;font-weight:700;font-size:0.85rem;">
         <input type="tel" id="accPhone" class="form-input" maxlength="30" placeholder="${t('co.phone_ph')}" value="${escG(p.phone || '')}">
       </div>
     </div>
+    <p class="field-note acc-offen" data-felder="accName accPhone" role="status" hidden>${t('acc.unsaved')}</p>
     <div style="margin-bottom:0.9rem;">
       <label for="accBirthday" class="acc-field-label">${t('acc.f_birthday')}</label>
       <div style="display:flex;gap:0.5rem;align-items:stretch;">
@@ -9520,6 +9600,7 @@ ${voll ? `    <div style="margin:0 0 0.3rem;font-weight:700;font-size:0.85rem;">
       <p style="font-size:0.7rem;color:var(--color-text-muted);margin:0.35rem 0 0;line-height:1.4;">${
         p.birthdayLocked ? t('acc.birthday_locked')
         : (p.birthday ? t('acc.birthday_once') : t('acc.birthday_hint'))}</p>
+      <p class="field-note acc-offen" data-felder="accBirthday" role="status" hidden>${t('acc.unsaved')}</p>
     </div>` : ''}
     ${p.refCode ? `
     <div style="background:var(--color-bg-elev);border:1px solid var(--color-border);border-radius:12px;padding:0.8rem 0.9rem;margin-bottom:0.9rem;">
@@ -9537,6 +9618,7 @@ ${voll ? `    <div style="margin-bottom:0.3rem;font-weight:700;font-size:0.85rem
     <div style="margin:1rem 0 0.25rem;font-weight:700;font-size:0.85rem;">${t('acc.dnote_title')}</div>
     <p style="font-size:0.72rem;color:var(--color-text-muted);margin:0 0 0.4rem;line-height:1.45;">${t('acc.dnote_hint')}</p>
     <textarea id="accDeliveryNote" class="form-input" rows="2" maxlength="200" placeholder="${t('acc.dnote_ph')}" style="width:100%;resize:vertical;">${escG(p.deliveryNote || '')}</textarea>
+    <p class="field-note acc-offen" data-felder="accDeliveryNote" role="status" hidden>${t('acc.unsaved')}</p>
     <button class="btn btn-primary btn-block" id="accSaveProfileBtn" style="margin-top:1rem;" data-on-click="accSaveProfile(this)">${t('acc.save')}</button>
     <div id="standingBox"></div>
 ` : ''}
@@ -9559,6 +9641,7 @@ ${voll ? `    <div style="margin-bottom:0.3rem;font-weight:700;font-size:0.85rem
   renderStanding();
   if (accountLoggedIn()) loadStanding();
   gncJahrRender();
+  accEntwurfEinsetzen();
 }
 /* Abzeichen und "Dein Burger-Jahr" (burger-jahr.js, laedt mit defer nach) */
 var gncJahrReady = false;
@@ -9748,7 +9831,8 @@ async function accSaveBirthday(btn) {
   if (!r) return;   // zweiter Tipp waehrend des Wartens
   if (r.ok) {
     ACCOUNT.profile = r.d.profile; saveAccount();
-    inp.value = ACCOUNT.profile.birthday || '';
+    accEntwurfGespeichert({ accBirthday: inp.value });
+    inp.value = inp.defaultValue = ACCOUNT.profile.birthday || '';
     inp.style.borderColor = '';
     accSavedTick(btn, label);
     showSavedToast(t('acc.saved'));
@@ -9757,14 +9841,14 @@ async function accSaveBirthday(btn) {
   }
 }
 async function accSaveProfile(btn) {
+  const wert = (id) => (document.getElementById(id) || { value: undefined }).value;
+  const werte = { accName: wert('accName'), accPhone: wert('accPhone'), accBirthday: wert('accBirthday'), accDeliveryNote: wert('accDeliveryNote') };
   const r = await withBusy(btn, () => accountApi('save', {
-    name: document.getElementById('accName').value,
-    phone: document.getElementById('accPhone').value,
-    birthday: (document.getElementById('accBirthday') || { value: undefined }).value,
-    deliveryNote: (document.getElementById('accDeliveryNote') || { value: undefined }).value,
+    name: werte.accName, phone: werte.accPhone, birthday: werte.accBirthday, deliveryNote: werte.accDeliveryNote,
   }));
   if (!r) return;   // zweiter Tipp waehrend des Wartens
   if (r.ok) {
+    accEntwurfGespeichert(werte);
     ACCOUNT.profile = r.d.profile; saveAccount(); renderAccount();
     accSavedTick(document.getElementById('accSaveProfileBtn'));   // neu gezeichneter Knopf
     showSavedToast(t('acc.saved'));
@@ -9801,9 +9885,12 @@ async function accSaveBiz(nurKennzeichen, btn) {
   };
   if (an && !nurKennzeichen && !daten.company) { flashAccMsg(t('acc.biz_need_name'), btn); return; }
   const label = btn ? (btn.dataset.label || btn.innerHTML) : '';
+  const roh = { accBizOn: an };
+  ['accBizCompany', 'accBizStreet', 'accBizZip', 'accBizCity'].forEach((id) => { roh[id] = document.getElementById(id)?.value || ''; });
   const r = await withBusy(btn, () => accountApi('save', { business: daten }));
   if (!r) return;   // zweiter Tipp waehrend des Wartens
   if (r.ok) {
+    accEntwurfGespeichert(roh);
     ACCOUNT.profile = r.d.profile; saveAccount();
     if (!nurKennzeichen) { accSavedTick(btn, label); showSavedToast(t('acc.saved')); }
   } else flashAccMsg(accErrText(r), btn);
@@ -10340,12 +10427,13 @@ function accPickLabel(targetId, key) {
   const tag = ADR_TAGS.find(x => x.key === key);
   if (!el || !tag) return;
   el.value = t(tag.i18n);
+  accEntwurfMerken({ target: el });
   el.focus();
 }
 
 let accEditingAdr = null;   // Index der Adresse, die gerade umbenannt wird
-function accRenameAddress(i) { accEditingAdr = i; renderAccount(); }
-function accCancelRename() { accEditingAdr = null; renderAccount(); }
+function accRenameAddress(i) { accEditingAdr = i; delete accEntwurf.accAdrRename; renderAccount(); }
+function accCancelRename() { accEditingAdr = null; delete accEntwurf.accAdrRename; renderAccount(); }
 async function accSaveLabel(i, btn) {
   const el = document.getElementById('accAdrRename');
   const list = [...(ACCOUNT.profile.addresses || [])];
@@ -10356,8 +10444,8 @@ async function accSaveLabel(i, btn) {
   accEditingAdr = null;
   const r = await withBusy(btn, () => accountApi('save', { addresses: list }));
   if (!r) return;   // zweiter Tipp waehrend des Wartens
-  if (r.ok) { ACCOUNT.profile = r.d.profile; saveAccount(); renderAccount(); showSavedToast(t('acc.saved')); }
-  else { renderAccount(); flashAccMsg(accErrText(r)); }
+  if (r.ok) { delete accEntwurf.accAdrRename; ACCOUNT.profile = r.d.profile; saveAccount(); renderAccount(); showSavedToast(t('acc.saved')); }
+  else { accEditingAdr = i; renderAccount(); flashAccMsg(accErrText(r)); }   // Feld mit dem getippten Namen bleibt offen
 }
 
 async function accAddAddress(btn) {
@@ -10372,12 +10460,17 @@ async function accAddAddress(btn) {
   if (!a.street.trim() || !a.zip.trim()) { flashAccMsg(t('acc.adr_incomplete'), btn); return; }
   const vorher = [...(ACCOUNT.profile.addresses || [])];
   const list = [...vorher, a].slice(0, 3);
+  const felder = { accAdrLabel: rawLabel, accAdrStreet: a.street, accAdrZip: a.zip, accAdrCity: a.city };
+  accEntwurfGespeichert(felder);
   // Optimistisch: Die Adresse steht sofort in der Liste, der Server bestätigt
   // im Hintergrund. Klappt das nicht, kommt die alte Liste zurück, mit Hinweis.
   ACCOUNT.profile.addresses = list; saveAccount(); renderAccount(); showSavedToast(t('acc.saved'));
   const r = await accountApi('save', { addresses: list });
   if (r.ok) { ACCOUNT.profile = r.d.profile; saveAccount(); renderAccount(); }
   else {
+    // Getippte Adresse zurück ins Formular
+    Object.keys(felder).forEach((id) => { if (felder[id] && !(id in accEntwurf)) accEntwurf[id] = felder[id]; });
+    accEntwurfMail = ACCOUNT.email;
     ACCOUNT.profile.addresses = vorher; saveAccount(); renderAccount();
     flashAccMsg(accErrText(r), document.getElementById('accountBody'));
   }
@@ -10417,6 +10510,7 @@ async function accLogout() {
   // accountApi liest E-Mail und Token beim Aufruf, also VOR dem Zuruecksetzen.
   accountApi('logout').catch(() => {});
   ACCOUNT = null;
+  accEntwurf = {};
   // Auch die geladenen Dauerbestellungen verwerfen. Sonst blitzen sie beim
   // naechsten Anmelden auf demselben Geraet kurz beim FALSCHEN Kunden auf,
   // bis die Antwort des Servers sie ersetzt.
@@ -13179,7 +13273,7 @@ function renderCart() {
         <div style="background:var(--color-bg-elev);border:1px solid var(--color-orange);border-radius:14px;padding:0.95rem 1rem;margin:0.9rem 0;text-align:center;">
           <div style="font-weight:800;font-size:0.95rem;">${t('acc.claim_title')}</div>
           <p style="margin:0.25rem 0 0.7rem;font-size:0.88rem;line-height:1.4;color:var(--color-cream-dim);overflow-wrap:anywhere;">${escG(o.email)}</p>
-          <button type="button" class="btn btn-primary btn-block" data-on-click="accClaimStamps('${escG(o.email)}')">${t('acc.send_code')}</button>
+          <button type="button" class="btn btn-primary btn-block" data-on-click="accClaimStamps()">${t('acc.send_code')}</button>
           <button type="button" class="mini-btn" style="margin-top:0.55rem;" data-on-click="openAccountOverlay('kompakt')">${t('acc.claim_alt')}</button>
         </div>` : ''}
         ${addr}
@@ -15242,7 +15336,12 @@ const LEGAL = {
       <p>
         Wir nutzen ausschließlich den lokalen Speicher deines Browsers (localStorage), und zwar
         nur für Funktionen, die du selbst angefordert hast: Warenkorb, Sprachwahl, Kundenkonto,
-        Treuestand, Benachrichtigungs-Einstellung und offene Zahlungen. Diese Daten bleiben auf
+        Treuestand, Benachrichtigungs-Einstellung, offene Zahlungen, deine Angaben an der Kasse
+        (z.&nbsp;B. Abholzeit, Zahlart und Gutscheincode, höchstens 2 Stunden), bei einer
+        Gruppenbestellung die Liste, wer was bekommt (höchstens 48 Stunden), und eine angefangene
+        Catering-Anfrage (höchstens 7 Tage). Nach dem Absenden der Bestellung oder Anfrage löschen
+        wir die letzten drei sofort. Ist die Frist abgelaufen, nutzen wir sie nicht mehr und löschen
+        sie bei deinem nächsten Besuch. Diese Daten bleiben auf
         deinem Gerät. Weil sie für den angeforderten Dienst erforderlich sind, ist dafür nach
         § 25 Abs. 2 Nr. 2 TDDDG keine Einwilligung nötig – deshalb siehst du bei uns auch kein
         Einwilligungs-Banner.
@@ -15976,11 +16075,15 @@ function closeModal() {
 // Paket-Karte angeklickt → Formular vorbefüllen und hinscrollen
 function selectCateringPackage(key) {
   const map = { classic: "Classic (21 €/P)", gnc: "Grill'n Chill (26 €/P)", flat: "All-in Flat (32 €/P)" };
-  const sel = document.getElementById('cf-package');
-  if (sel && map[key]) sel.value = map[key];
+  // Karte im Formular mitmarkieren: Schritt 2 zeigte sonst weiter „Noch offen“
+  if (map[key]) { cfunWaehlen('cfunPackage', 'cf-package', map[key]); cateringMerken(); }
   const form = document.getElementById('cateringForm');
   if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  setTimeout(() => { const n = document.getElementById('cf-name'); if (n) n.focus({ preventScroll: true }); }, 450);
+  setTimeout(() => {
+    // Erstes Feld des sichtbaren Schritts, am Handy ohne Fokus (sonst geht der Kalender auf)
+    const n = document.querySelector('.cfun-step:not([hidden]) input:not([type=hidden]), .cfun-step:not([hidden]) textarea');
+    if (n && window.matchMedia('(min-width: 768px)').matches) n.focus({ preventScroll: true });
+  }, 450);
 }
 
 /* ================= FIRMEN-MITTAG (Paket firmen) =================
@@ -16215,7 +16318,8 @@ try { groupHost = JSON.parse(localStorage.getItem(GROUP_HOST_KEY) || 'null'); } 
 
 /* Netzwerkfehler werfen nicht mehr, sondern kommen als { ok:false, d:{}, net:true }
    zurueck. net unterscheidet "keine Verbindung" von einer Ablehnung durch den
-   Server: nur bei einer echten Ablehnung darf die gemerkte Gruppe weg. */
+   Server: nur bei einer echten Ablehnung darf die gemerkte Gruppe weg.
+   Serverfehler (5xx) und die Bremse (429) sind auch keine Ablehnung. */
 async function groupApi(payload) {
   try {
     const res = await fetch(GROUP_API, {
@@ -16223,7 +16327,7 @@ async function groupApi(payload) {
       body: JSON.stringify(payload),
     });
     const d = await res.json().catch(() => ({}));
-    return { ok: res.ok, d };
+    return { ok: res.ok, d, net: res.status >= 500 || res.status === 429 };
   } catch (e) {
     return { ok: false, d: {}, net: true };
   }
@@ -16498,8 +16602,12 @@ async function importGroup(btn) {
   return withBusy(btn, async () => {
     groupImporting = true;
     try {
-      const r = await groupApi({ action: 'get', id: groupHost.id });
-      if (!r.ok) { alert(t('grp.error')); return; }
+      /* Erst schließen, dann genau diesen Stand übernehmen. Vorher kam das
+         Schließen zuletzt: Wer dazwischen noch etwas schickte, sah „Angekommen“
+         und fehlte in der Bestellung. Schließen geht beliebig oft, ein zweiter
+         Versuch nach einem Netzfehler bekommt denselben Stand. */
+      const r = await groupApi({ action: 'close', id: groupHost.id, hostKey: groupHost.hostKey });
+      if (!r.ok) { alert(t(r.net ? 'acc.err_network' : 'grp.error')); return; }
       const g = r.d.group;
       if (!(g.contributions || []).length) return;
       // Firmen-Mittag: Kasse mit Firmencode, Lieferung und Termin vorbereiten
@@ -16522,8 +16630,6 @@ async function importGroup(btn) {
       const liste = '— ' + t('grp.note_head').replace('{host}', g.host) + ' —\n'
         + g.contributions.map(c => c.person + ': ' + c.lines.map(l => Number(l.qty) + '× ' + l.name).join(', ')).join('\n');
       gruppeKasseMerken(liste.length > 1200 ? liste.slice(0, 1197) + '…' : liste);
-      // Gruppe schließen (keine weiteren Beiträge)
-      groupApi({ action: 'close', id: groupHost.id, hostKey: groupHost.hostKey }).catch(() => {});
       localStorage.removeItem(GROUP_HOST_KEY);
       groupHost = null; updateGroupEntryBtn();
       closeGroupOverlay();
@@ -16578,26 +16684,64 @@ function gncAppSuche() {
   } catch (e) {}
 })();
 
-/* ---- Teilnehmer-Modus (?g=ID) ---- */
+/* ---- Teilnehmer-Modus (?g=ID) ----
+   Kein Netz beim Öffnen des Links (Befund E6): Die Gruppe bleibt, die Seite
+   versucht es von selbst weiter. Vorher flog der Gast aus der Gruppe und
+   bestellte womöglich allein. Nur eine Absage des Servers beendet sie. */
+var GRUPPE_NEU_MS = [3000, 8000, 20000];
+var gruppeVersuch = 0;
+var gruppeUhr = 0;
+var gruppeLaeuft = false;
+async function gruppeBeitreten() {
+  if (gruppeLaeuft || !groupJoin || !groupJoin.loading) return;
+  const id = groupJoin.id;
+  clearTimeout(gruppeUhr);
+  gruppeLaeuft = true;
+  const r = await groupApi({ action: 'get', id });
+  gruppeLaeuft = false;
+  if (!groupJoin || groupJoin.id !== id) return;   // inzwischen verworfen
+  if (!r.ok && r.net) {
+    if (gruppeVersuch === 0) toastNachAufbau('acc.err_network');
+    gruppeUhr = setTimeout(gruppeBeitreten, GRUPPE_NEU_MS[Math.min(gruppeVersuch++, GRUPPE_NEU_MS.length - 1)]);
+    return;
+  }
+  if (!r.ok || !r.d.group || r.d.group.status !== 'open') {
+    const geschlossen = r.ok && r.d.group && r.d.group.status !== 'open';
+    groupJoin = null; updateGroupEntryBtn();
+    toastNachAufbau(geschlossen ? 'grp.closed' : 'grp.error');
+    return;
+  }
+  groupJoin.loading = false;
+  groupJoin.host = r.d.group.host;
+  groupJoin.firmenMittag = r.d.group.firmenMittag || null;
+  updateGroupEntryBtn();
+  setTimeout(openGroupOverlay, 700);
+}
+/* Kennung eines Beitrags (Befund D7): bleibt gleich, bis der Server ihn
+   bestätigt hat, auch nach dem Neuladen. Kam der erste Versuch doch an und nur
+   die Antwort ging verloren, zählt der zweite nicht doppelt (group-order.js). */
+var GRUPPE_BEITRAG_KEY = 'gnc_gruppe_beitrag_v1';
+function gruppeBeitragId() {
+  if (!groupJoin.bid) {
+    let g = null;
+    try { g = JSON.parse(localStorage.getItem(GRUPPE_BEITRAG_KEY) || 'null'); } catch (e) {}
+    groupJoin.bid = g && g.id === groupJoin.id && typeof g.bid === 'string' ? g.bid : idemSchluessel('gruppe');
+    try { localStorage.setItem(GRUPPE_BEITRAG_KEY, JSON.stringify({ id: groupJoin.id, bid: groupJoin.bid })); } catch (e) {}
+  }
+  return groupJoin.bid;
+}
+function gruppeBeitragWeg() {
+  groupJoin.bid = '';
+  try { localStorage.removeItem(GRUPPE_BEITRAG_KEY); } catch (e) {}
+}
 (function initGroupJoin() {
   try {
     const gid = new URLSearchParams(location.search).get('g');
     if (gid && /^[A-Z2-9]{8}$/i.test(gid)) {
       groupJoin = { id: gid.toUpperCase(), host: '', loading: true };
       updateGroupEntryBtn();
-      groupApi({ action: 'get', id: groupJoin.id }).then(r => {
-        if (!r.ok || !r.d.group || r.d.group.status !== 'open') {
-          const geschlossen = r.ok && r.d.group && r.d.group.status !== 'open';
-          groupJoin = null; updateGroupEntryBtn();
-          toastNachAufbau(geschlossen ? 'grp.closed' : 'grp.error');
-          return;
-        }
-        groupJoin.loading = false;
-        groupJoin.host = r.d.group.host;
-        groupJoin.firmenMittag = r.d.group.firmenMittag || null;
-        updateGroupEntryBtn();
-        setTimeout(openGroupOverlay, 700);
-      });
+      gruppeBeitreten();
+      window.addEventListener('online', gruppeBeitreten);
     }
   } catch(e) {}
 })();
@@ -16630,7 +16774,7 @@ async function submitToGroup(btn) {
   gncBusy(sendBtn, true);
   let r;
   try {
-    r = await groupApi({ action: 'add', id: groupJoin.id, person, entries: cart, lines, total: cartSubtotal() });
+    r = await groupApi({ action: 'add', id: groupJoin.id, person, entries: cart, lines, total: cartSubtotal(), bid: gruppeBeitragId() });
   } finally {
     groupSending = false;
     gncBusy(sendBtn, false);
@@ -16638,9 +16782,10 @@ async function submitToGroup(btn) {
   if (!r.ok) {
     alert(r.d && r.d.error === 'closed' ? t('grp.closed')
       : r.d && r.d.error === 'schluss' ? t('grp.firma_schluss').replace('{time}', (groupJoin.firmenMittag && groupJoin.firmenMittag.schlussZeit) || '11:00')
-      : t('grp.error'));
+      : t(r.net ? 'acc.err_network' : 'grp.error'));
     return;
   }
+  gruppeBeitragWeg();
   cart = {}; saveCart(); renderCart(); updateCartUI();
   if (typeof closeCart === 'function') { try { closeCart(); } catch(e) {} }
   groupJoin.sent = true;
@@ -16718,6 +16863,53 @@ let cateringFormShownAt = Date.now();
 
 /* ---- Catering-Funnel: 3 Schritte, Validierung pro Schritt ---- */
 let cfunStep = 1;
+// Ein Schlüssel je Anfrage, bis sie durch ist: Ein neuer Versuch nach einem
+// Netzfehler schickt Kubi keine zweite Mail, falls die erste doch ankam
+let cateringSchluessel = '';
+
+/* ---- Entwurf der Anfrage (Befund E2) ----
+   Alle Eingaben überstehen Neuladen und Verlassen der Seite, höchstens 7 Tage
+   und nur auf diesem Gerät. Nach dem Absenden ist der Entwurf weg. Die
+   Einwilligung wird nicht gespeichert, die muss jedes Mal neu gesetzt werden. */
+var CATERING_KEY = 'gnc_catering_v1';
+var CATERING_MAX_MS = 7 * 24 * 60 * 60 * 1000;
+var CATERING_FELDER = ['cf-date', 'cf-guests', 'cf-location', 'cf-package', 'cf-msg', 'cf-name', 'cf-email', 'cf-phone', 'cf-contactpref'];
+var CATERING_WAHL = { 'cf-guests': 'cfunGuests', 'cf-package': 'cfunPackage', 'cf-contactpref': 'cfunPref' };   // Feld → Knopfgruppe
+function cateringMerken() {
+  const f = {};
+  let voll = false;
+  CATERING_FELDER.forEach((id) => {
+    const el = document.getElementById(id);
+    f[id] = el ? String(el.value || '').slice(0, 2000) : '';
+    if (f[id] && id !== 'cf-contactpref') voll = true;   // der Kontaktweg ist vorbelegt
+  });
+  try {
+    if (voll) localStorage.setItem(CATERING_KEY, JSON.stringify({ at: Date.now(), step: cfunStep, schluessel: cateringSchluessel, f }));
+    else localStorage.removeItem(CATERING_KEY);
+  } catch (e) {}
+}
+function cateringVergessen() {
+  try { localStorage.removeItem(CATERING_KEY); } catch (e) {}
+}
+function cateringHolen() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(CATERING_KEY) || 'null'); } catch (e) {}
+  const alter = d && typeof d.at === 'number' ? Date.now() - d.at : -1;
+  if (!d || !d.f || typeof d.f !== 'object' || !(alter >= 0 && alter < CATERING_MAX_MS)) { cateringVergessen(); return; }
+  const wert = (id) => (typeof d.f[id] === 'string' ? d.f[id] : '');
+  CATERING_FELDER.forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el || !wert(id)) return;
+    if (CATERING_WAHL[id]) cfunWaehlen(CATERING_WAHL[id], id, wert(id));
+    else el.value = wert(id);
+  });
+  // Termin inzwischen vorbei: neu wählen lassen
+  const datum = document.getElementById('cf-date');
+  if (datum && datum.value && datum.value < new Date().toISOString().split('T')[0]) datum.value = '';
+  if (typeof d.schluessel === 'string') cateringSchluessel = d.schluessel;
+  const eins = ['cf-date', 'cf-guests', 'cf-location'].every((id) => { const el = document.getElementById(id); return el && el.value.trim(); });
+  cfunStep = eins && (d.step === 2 || d.step === 3) ? d.step : 1;
+}
 const CFUN_TITLE_KEYS = { 1: 'catering.fun_step1', 2: 'catering.fun_step2', 3: 'catering.fun_step3' };
 function cfunRender(focus) {
   document.querySelectorAll('.cfun-step').forEach(s => { s.hidden = parseInt(s.dataset.cfun) !== cfunStep; });
@@ -16756,15 +16948,60 @@ function cfunValid() {
   }
   return true;
 }
-document.getElementById('cfunNext').addEventListener('click', () => {
+/* Schritte im Verlauf (Befund Z3): Am Handy und in der App ging „Zurück“ aus
+   Schritt 2 oder 3 von der Seite weg. Jetzt hat jeder Schritt einen Eintrag,
+   Zurück geht einen Schritt zurück. cfun: Schritt dieses Eintrags. cfunVor:
+   Der Eintrag davor ist der vorige Schritt; nur dann darf der Knopf „Zurück“
+   im Formular den Eintrag mitnehmen. Am Desktop bleibt „Zurück“ die Seite. */
+function cfunWeiter() {
   if (!cfunValid()) return;
-  cfunStep = Math.min(3, cfunStep + 1);
+  const n = Math.min(3, cfunStep + 1);
+  if (zurueckAktiv() && n !== cfunStep) {
+    try {
+      const st = history.state || {};
+      history.replaceState(Object.assign({}, st, { cfun: cfunStep, cfunVor: st.cfun === cfunStep && !!st.cfunVor }), '');
+      history.pushState(Object.assign({}, st, { cfun: n, cfunVor: true }), '');
+    } catch (e) {}
+  }
+  cfunStep = n;
   cfunRender(true);
-});
-document.getElementById('cfunBack').addEventListener('click', () => {
+  cateringMerken();
+}
+var cfunKnopf = false;   // „Zurück“ kam vom Knopf im Formular
+function cfunZurueck() {
+  const st = history.state;
+  if (zurueckAktiv() && st && st.cfun === cfunStep && st.cfunVor) { cfunKnopf = true; history.back(); return; }   // weiter in cfunVerlauf
   cfunStep = Math.max(1, cfunStep - 1);
+  if (st && st.cfun) { try { history.replaceState(Object.assign({}, st, { cfun: cfunStep }), ''); } catch (e) {} }
   cfunRender(true);
-});
+  cateringMerken();
+}
+function cfunVerlauf(e) {
+  const st = e.state, knopf = cfunKnopf;
+  cfunKnopf = false;
+  if (!zurueckAktiv() || !st || [1, 2, 3].indexOf(st.cfun) === -1) return;
+  // Anfrage ist raus: Die Schritte gibt es nicht mehr, ihre Einträge überspringen
+  if (!document.getElementById('cfunNext')) { if (st.cfunVor) { e.stopImmediatePropagation(); history.back(); } return; }
+  // Kopie des Eintrags (Fenster war beim Neuladen offen): Der Knopf geht noch einen weiter
+  if (st.cfun === cfunStep) { if (knopf) cfunZurueck(); return; }
+  cfunStep = st.cfun;
+  cfunRender(true);
+  cateringMerken();
+  // Gleiche Ansicht der App: nicht auch noch die Ansicht neu setzen (springt nach oben)
+  if (appViewActive() && (st.appview || 'home') === currentAppView) e.stopImmediatePropagation();
+}
+document.getElementById('cfunNext').addEventListener('click', cfunWeiter);
+document.getElementById('cfunBack').addEventListener('click', cfunZurueck);
+// Wert einer Knopfgruppe setzen und den Knopf markieren. Unbekannte Werte ändern nichts.
+function cfunWaehlen(groupId, inputId, wert) {
+  const group = document.getElementById(groupId), feld = document.getElementById(inputId);
+  if (!group || !feld) return;
+  const knoepfe = Array.from(group.querySelectorAll('[data-val]'));
+  const ziel = knoepfe.find(b => b.dataset.val === wert);
+  if (!ziel) return;
+  knoepfe.forEach(b => b.classList.toggle('active', b === ziel));
+  feld.value = wert;
+}
 // Chip-/Karten-Auswahl → Hidden-Input setzen
 function cfunBindChoice(groupId, inputId) {
   const group = document.getElementById(groupId);
@@ -16772,9 +17009,8 @@ function cfunBindChoice(groupId, inputId) {
   group.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-val]');
     if (!btn) return;
-    group.querySelectorAll('.active').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById(inputId).value = btn.dataset.val;
+    cfunWaehlen(groupId, inputId, btn.dataset.val);
+    cateringMerken();
     group.classList.remove('cfun-invalid');
     const err = document.getElementById('cfunErr');
     if (err) err.hidden = true;
@@ -16783,7 +17019,28 @@ function cfunBindChoice(groupId, inputId) {
 cfunBindChoice('cfunGuests', 'cf-guests');
 cfunBindChoice('cfunPackage', 'cf-package');
 cfunBindChoice('cfunPref', 'cf-contactpref');
+cateringHolen();
 cfunRender(false);
+document.getElementById('cateringForm').addEventListener('input', cateringMerken);
+
+// Hinweis unter dem Formular
+function cfHinweis(text) {
+  const hint = document.getElementById('cfHint');
+  if (!hint) return;
+  hint.textContent = text;
+  hint.style.color = 'var(--color-error)';
+}
+/* Danke-Seite nach dem Absenden. Der Name kommt vom Gast und wird als Text
+   eingesetzt, nie als HTML (Befund A9). */
+function cfErfolgHtml(name) {
+  const vor = String(name || '').trim().split(/\s+/)[0];
+  return `
+      <div class="success-screen">
+        <div class="success-icon">✓</div>
+        <h3 style="color: var(--color-cream); margin-bottom: 1rem;">${t('catering.ok_title')}</h3>
+        <p style="color: var(--color-cream-dim); overflow-wrap: anywhere;">${escG(t('catering.ok_text')).replace('{name}', () => escG(vor))}</p>
+      </div>`;
+}
 
 document.getElementById('cateringForm').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -16803,33 +17060,20 @@ document.getElementById('cateringForm').addEventListener('submit', async (e) => 
   // --- Bot-Schutz 1: Honeypot. Wenn das versteckte Feld ausgefüllt ist → Bot. ---
   // Wir tun nach außen so, als wäre alles ok (damit der Bot nichts merkt), senden aber nichts.
   if (honeypot) {
-    form.innerHTML = `
-      <div class="success-screen">
-        <div class="success-icon">✓</div>
-        <h3 style="color: var(--color-cream); margin-bottom: 1rem;">Anfrage gesendet</h3>
-        <p style="color: var(--color-cream-dim);">Danke. Wir melden uns bald bei dir.</p>
-      </div>`;
+    form.innerHTML = cfErfolgHtml(name);
     return;
   }
 
   // --- Bot-Schutz 2: Zeitfalle. Menschen brauchen länger als 3 Sek zum Ausfüllen. ---
   const elapsed = Date.now() - cateringFormShownAt;
   if (elapsed < 3000) {
-    const hint = document.getElementById('cfHint');
-    if (hint) {
-      hint.textContent = 'Bitte nimm dir einen kurzen Moment und prüfe deine Angaben, dann erneut senden.';
-      hint.style.color = 'var(--color-error)';
-    }
+    cfHinweis(t('catering.err_fast'));
     return;
   }
 
   // Pflichtfelder + Einwilligung prüfen (Telefon ist Pflicht für Rückfragen)
   if (!name || !email || !phone || !date || !guests || !location || !form['cf-consent'].checked) {
-    const hint = document.getElementById('cfHint');
-    if (hint) {
-      hint.textContent = 'Bitte fülle alle Pflichtfelder (*) aus und stimme dem Datenschutz zu.';
-      hint.style.color = 'var(--color-error)';
-    }
+    cfHinweis(t('catering.err_fields'));
     // Fehlende Felder des sichtbaren Schritts markieren und das erste fokussieren
     const leer = ['cf-name', 'cf-email', 'cf-phone'].map(id => form[id]).filter(f => f && !String(f.value || '').trim());
     if (form['cf-consent'] && !form['cf-consent'].checked) leer.push(form['cf-consent']);
@@ -16844,11 +17088,7 @@ document.getElementById('cateringForm').addEventListener('submit', async (e) => 
     turnstileToken = (typeof turnstile !== 'undefined' && turnstile.getResponse)
       ? turnstile.getResponse() : '';
     if (!turnstileToken) {
-      const hint = document.getElementById('cfHint');
-      if (hint) {
-        hint.textContent = 'Bitte bestätige kurz, dass du kein Bot bist (Häkchen oben).';
-        hint.style.color = 'var(--color-error)';
-      }
+      cfHinweis(t('catering.err_bot'));
       return;
     }
   }
@@ -16862,16 +17102,9 @@ document.getElementById('cateringForm').addEventListener('submit', async (e) => 
   if (ok) {
     // Hoehe halten, damit die Seite beim Tausch nicht springt; Erfolg weich einblenden
     form.style.minHeight = form.offsetHeight + 'px';
-    form.innerHTML = `
-      <div class="success-screen">
-        <div class="success-icon">✓</div>
-        <h3 style="color: var(--color-cream); margin-bottom: 1rem;">Anfrage gesendet</h3>
-        <p style="color: var(--color-cream-dim);">
-          Vielen Dank, ${name.split(' ')[0]}! Deine Catering-Anfrage ist bei uns eingegangen.
-          Wir melden uns innerhalb von 24 Stunden per E-Mail mit einem unverbindlichen Angebot.
-        </p>
-      </div>
-    `;
+    form.innerHTML = cfErfolgHtml(name);
+    cateringVergessen();
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });   // Häkchen lag sonst unter der Kopfleiste
     const erfolg = form.querySelector('.success-screen');
     if (erfolg) {
       erfolg.style.opacity = '0';
@@ -16894,18 +17127,20 @@ document.getElementById('cateringForm').addEventListener('submit', async (e) => 
 });
 
 // Catering-Anfrage per E-Mail über send-email Function
-// Ein Schlüssel je Anfrage, bis sie durch ist: Ein neuer Versuch nach einem
-// Netzfehler schickt Kubi keine zweite Mail, falls die erste doch ankam
-let cateringSchluessel = '';
-async function sendCateringRequest(data) {
+async function sendCateringRequest(data, nochmal) {
   try {
-    cateringSchluessel = cateringSchluessel || idemSchluessel('catering');
+    if (!cateringSchluessel) { cateringSchluessel = idemSchluessel('catering'); cateringMerken(); }
     const res = await fetch('/.netlify/functions/send-email', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': cateringSchluessel },
       body: JSON.stringify({ type: 'catering_request', catering: data, turnstileToken: data.turnstileToken || '' }),
     });
     if (res.ok) cateringSchluessel = '';
+    /* 422: Unter diesem Schlüssel kennt der Server schon eine Anfrage mit
+       anderem Inhalt. Die erste kam also an, nur die Antwort nicht, und der
+       Gast hat danach etwas geändert (Befund E7). Das ist eine neue Anfrage:
+       einmal mit neuem Schlüssel senden. */
+    if (res.status === 422 && !nochmal) { cateringSchluessel = ''; return sendCateringRequest(data, true); }
     return res.ok;
   } catch (e) {
     console.warn('Catering-Anfrage fehlgeschlagen:', e);
@@ -17950,6 +18185,8 @@ if (APP_FORCED || ZURUECK_WEB) {
   // Der Beobachter bündelt Änderungen schon je Durchlauf; die Prüfung ist billig
   new MutationObserver(ovHistSync).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden'] });
 }
+// Schritte des Catering-Formulars: nach den Fenstern, vor den Ansichten der App
+window.addEventListener('popstate', cfunVerlauf);
 window.addEventListener('popstate', (e) => {
   if (!appViewActive()) return;
   setAppView((e.state && e.state.appview) || 'home', { noHistory: true });

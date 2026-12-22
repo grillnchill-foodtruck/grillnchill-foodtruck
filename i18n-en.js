@@ -81,6 +81,9 @@ I18N.en = {
     "catering.f_consent": "I agree that my details may be used to process this request.",
     "catering.f_privacy": "Privacy", "catering.f_submit": "Send request",
     "catering.f_hint": "We'll get back to you as soon as possible.",
+    "catering.ok_title": "Request sent", "catering.ok_text": "Thank you, {name}! We've received your catering request. You'll hear from us by email within 24 hours with a non-binding quote.",
+    "catering.err_fast": "Please check your details, then send them again.", "catering.err_fields": "Please fill in all required fields (*) and agree to the privacy terms.", "catering.err_bot": "Please confirm that you're not a bot (checkbox above).",
+    "acc.unsaved": "Not saved yet",
 
     "franchise.eyebrow": "Become a partner", "franchise.h2": "Growing together?",
     "franchise.lead": "We're growing step by step and looking for partners from the region: for events, new locations or working with companies and clubs. Tell us what you have in mind.",
