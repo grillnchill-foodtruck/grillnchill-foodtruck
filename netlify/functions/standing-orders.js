@@ -158,6 +158,36 @@ async function teamZugang(event, b, mitGeraet) {
 
 const clean = (v, max) => String(v == null ? '' : v).replace(/[<>]/g, '').trim().slice(0, max);
 
+/* Artikel einer neuen Dauerbestellung prüfen, Form wie itemsAusKorb() in
+   index.html, Muster wie group-order.js. Die Zeilen landen später in der
+   Erinnerungsmail, im Tagesplan und wieder im Warenkorb. Was nicht passt,
+   fällt weg. Summen sind nur Anzeige, der Warenkorb rechnet neu. */
+const KEY_RE = /^[A-Za-z0-9_-]{1,120}$/;
+const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+function pruefeArtikel(roh) {
+  const out = [];
+  for (const i of Array.isArray(roh) ? roh.slice(0, 40) : []) {
+    if (!i || typeof i !== 'object' || typeof i.menuId !== 'string' || !ID_RE.test(i.menuId)) continue;
+    if (!Number.isInteger(i.qty) || i.qty < 1 || i.qty > 99) continue;
+    if (i.key != null && (typeof i.key !== 'string' || !KEY_RE.test(i.key))) continue;
+    const wahl = {};
+    let gut = true;
+    for (const f of ['side', 'drink', 'dip']) {
+      if (i[f] == null || i[f] === '') wahl[f] = null;
+      else if (typeof i[f] === 'string' && ID_RE.test(i[f])) wahl[f] = i[f];
+      else gut = false;
+    }
+    if (!gut) continue;
+    out.push({
+      ...(i.key != null ? { key: i.key } : {}),
+      menuId: i.menuId, name: clean(i.name, 80), qty: i.qty,
+      total: Math.round(Math.max(0, Math.min(5000, Number(i.total) || 0)) * 100) / 100,
+      double: i.double === true, isMenu: i.isMenu === true, ...wahl,
+    });
+  }
+  return out;
+}
+
 /* Alle Dauerbestellungen aller Kunden - fuer Belegung und Tagesplan. */
 async function alleReihen(s) {
   const { blobs } = await s.list({ prefix: 'so:' });
@@ -327,7 +357,7 @@ exports.handler = async (event) => {
       if (vorhandene.length >= 3) {
         return json(400, { error: 'limit', hint: 'Höchstens drei stehende Bestellungen je Konto' });
       }
-      const items = Array.isArray(b.items) ? b.items.slice(0, 40) : [];
+      const items = pruefeArtikel(b.items);
       if (!items.length) return json(400, { error: 'empty' });
       const mode = b.mode === 'delivery' ? 'delivery' : 'pickup';
       const weekday = wochentagAus(b.weekday);

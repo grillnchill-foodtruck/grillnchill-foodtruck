@@ -9,13 +9,22 @@
  *
  *   POST { action: 'create', host }                → { id, hostKey }
  *   POST { action: 'get', id }                     → { group } (ohne hostKey)
- *   POST { action: 'add', id, person, entries, lines, total }
+ *   POST { action: 'add', id, person, entries, lines, total, bid? }
  *   POST { action: 'close', id, hostKey }          → { group } (sperrt Beiträge)
  *
  * Sicherheit: Die Gruppen-ID ist der Zugriffs-Schlüssel (Capability-Link),
  * der hostKey berechtigt zusätzlich zum Schließen. Preise werden hier NICHT
  * vertraut – der Gastgeber-Warenkorb berechnet beim Import alles neu aus der
  * Speisekarte. Gruppen verfallen nach 48 Stunden (Lazy-Cleanup + Cron).
+ *
+ * Gleichzeitige Beiträge: Alle Beiträge liegen in EINEM Datensatz. Lesen,
+ * anhängen, schreiben allein reicht nicht, der zweite Schreiber würde den
+ * ersten Beitrag überschreiben. Deshalb wird bedingt geschrieben (ETag,
+ * aendern() unten, wie lib/abholnummer.js): Hat inzwischen jemand anderes
+ * geschrieben, wird neu gelesen und neu geprüft.
+ *
+ * bid: Kennung eines Beitrags aus dem Browser. Geht nur die Antwort verloren
+ * und die Person schickt noch einmal, bleibt es bei einem Beitrag.
  *
  * Firmen-Mittag (Paket firmen): create mit firmaCode legt eine Gruppe für
  * eine Firma an. Beiträge gehen bis 11:00 Uhr, geliefert wird um 12:00 Uhr,
@@ -72,6 +81,7 @@ const cleanText = (x, n) => String(x || '').replace(/[<>]/g, '').trim().slice(0,
    und Aufrufe ein, deshalb kommt nur durch, was dem Muster entspricht. */
 const KEY_RE = /^[A-Za-z0-9_-]{1,120}$/;
 const ID_RE = /^[A-Za-z0-9_-]{1,60}$/;
+const BID_RE = /^[A-Za-z0-9-]{12,60}$/;
 const MAX_ENTRIES = 40;
 
 function cleanEntries(raw) {
@@ -101,7 +111,35 @@ function cleanEntries(raw) {
 
 function publicView(g) {
   const { hostKey, ...rest } = g;
-  return rest;
+  return { ...rest, contributions: (g.contributions || []).map(({ bid, ...c }) => c) };
+}
+
+/* Gruppe lesen, ändern und nur schreiben, wenn sie seitdem niemand geändert
+   hat. fn(g) prüft und ändert g und liefert { antwort } (nichts schreiben)
+   oder null (schreiben). Bei einem Konflikt läuft fn mit dem neuen Stand noch
+   einmal, höchstens 7 Sekunden lang (Functions enden nach 10). Liefert die
+   Antwort für den Aufrufer. */
+const AENDERN_MS = 7000;
+const warte = (versuch) => new Promise((r) => setTimeout(r, 5 + Math.floor(Math.random() * 20 * Math.min(versuch + 1, 8))));
+
+async function aendern(s, key, fn) {
+  const ende = Date.now() + AENDERN_MS;
+  for (let versuch = 0; Date.now() < ende; versuch++) {
+    let g = null, etag = null;
+    if (typeof s.getWithMetadata === 'function') {
+      const m = await s.getWithMetadata(key, { type: 'json' });
+      if (m) { g = m.data; etag = m.etag || null; }
+    } else {
+      g = await s.get(key, { type: 'json' });
+    }
+    if (!g) return json(404, { error: 'not_found' });
+    const halt = fn(g);
+    if (halt) return halt.antwort;
+    const res = await s.setJSON(key, g, etag ? { onlyIfMatch: etag } : {});
+    if (res && res.modified === false) { await warte(versuch); continue; }
+    return json(200, { ok: true, group: publicView(g) });
+  }
+  return json(503, { error: 'busy' });
 }
 
 exports.handler = async (event) => {
@@ -166,37 +204,47 @@ exports.handler = async (event) => {
 
     // ---------- Beitrag hinzufügen ----------
     if (action === 'add') {
-      if (g.status !== 'open') return json(409, { error: 'closed' });
-      // Firmen-Mittag: Annahmeschluss 11:00 Uhr
-      if (g.firmenMittag && Date.now() > Date.parse(g.firmenMittag.schluss)) return json(409, { error: 'schluss' });
-      if (g.contributions.length >= MAX_CONTRIBUTIONS) return json(409, { error: 'full' });
       const person = cleanText(input.person, 30);
-      if (!person) return json(400, { error: 'missing_person' });
       const entries = cleanEntries(input.entries);
       const lines = Array.isArray(input.lines) ? input.lines.slice(0, 25).map(l => ({
         name: cleanText(l && l.name, 120),
         qty: Math.max(1, Math.min(20, parseInt(l && l.qty, 10) || 1)),
       })) : [];
-      if (!Object.keys(entries).length || !lines.length) return json(400, { error: 'missing_items' });
-      if (JSON.stringify(entries).length > MAX_ENTRY_BYTES) return json(413, { error: 'too_large' });
-      g.contributions.push({
+      const neu = {
         person,
         entries,
         lines,
         total: Math.max(0, Math.min(500, parseFloat(input.total) || 0)), // nur Anzeige – Import rechnet neu
         at: new Date().toISOString(),
+      };
+      const bid = BID_RE.test(String(input.bid || '')) ? String(input.bid) : '';
+      if (bid) neu.bid = bid;
+      const inhalt = (c) => JSON.stringify([c.person, c.entries, c.lines]);
+
+      return aendern(s, key, (g) => {
+        const stelle = bid ? g.contributions.findIndex((c) => c.bid === bid) : -1;
+        // Schon angekommen, nur die Antwort ging verloren: OK, auch nach dem Schließen
+        if (stelle >= 0 && inhalt(g.contributions[stelle]) === inhalt(neu)) return { antwort: json(200, { ok: true, group: publicView(g) }) };
+        if (g.status !== 'open') return { antwort: json(409, { error: 'closed' }) };
+        // Firmen-Mittag: Annahmeschluss 11:00 Uhr
+        if (g.firmenMittag && Date.now() > Date.parse(g.firmenMittag.schluss)) return { antwort: json(409, { error: 'schluss' }) };
+        if (stelle < 0 && g.contributions.length >= MAX_CONTRIBUTIONS) return { antwort: json(409, { error: 'full' }) };
+        if (!person) return { antwort: json(400, { error: 'missing_person' }) };
+        if (!Object.keys(entries).length || !lines.length) return { antwort: json(400, { error: 'missing_items' }) };
+        if (JSON.stringify(entries).length > MAX_ENTRY_BYTES) return { antwort: json(413, { error: 'too_large' }) };
+        if (stelle >= 0) g.contributions[stelle] = neu; else g.contributions.push(neu);
+        return null;
       });
-      await s.setJSON(key, g);
-      return json(200, { ok: true, group: publicView(g) });
     }
 
     // ---------- Gruppe schließen (nur Gastgeber) ----------
     if (action === 'close') {
-      if (String(input.hostKey || '') !== g.hostKey) return json(403, { error: 'forbidden' });
-      g.status = 'closed';
-      g.closedAt = new Date().toISOString();
-      await s.setJSON(key, g);
-      return json(200, { ok: true, group: publicView(g) });
+      return aendern(s, key, (g) => {
+        if (String(input.hostKey || '') !== g.hostKey) return { antwort: json(403, { error: 'forbidden' }) };
+        g.status = 'closed';
+        g.closedAt = new Date().toISOString();
+        return null;
+      });
     }
 
     return json(400, { error: 'unknown_action' });

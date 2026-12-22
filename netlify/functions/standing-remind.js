@@ -60,7 +60,7 @@ function baueMail(rec, siteUrl, token) {
   const tag = TAGE[rec.weekday] || '';
   const summe = (rec.items || []).reduce((n, i) => n + (Number(i.total) || 0), 0);
   const zeilen = (rec.items || []).map(i =>
-    `<tr><td style="padding:7px 14px;border-bottom:1px solid #eee;color:#333;">${esc(i.name)} <span style="color:#888;">× ${i.qty}</span></td>
+    `<tr><td style="padding:7px 14px;border-bottom:1px solid #eee;color:#333;">${esc(i.name)} <span style="color:#888;">× ${parseInt(i.qty, 10) || 1}</span></td>
          <td style="padding:7px 14px;border-bottom:1px solid #eee;text-align:right;color:#333;font-weight:600;">${preis(i.total)}</td></tr>`
   ).join('');
   const oeffnen = `${siteUrl}/?so=${encodeURIComponent(rec.id)}&t=${token}`;

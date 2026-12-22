@@ -38,12 +38,16 @@ function berlinToday() {
   return { ddmm: get('day') + '.' + get('month') + '.', year: get('year') };
 }
 
+const esc = (x) => String(x == null ? '' : x)
+  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
 async function sendBirthdayMail(email, name) {
   const apiKey = process.env.BREVO_API_KEY;
   const senderEmail = process.env.BREVO_SENDER_EMAIL;
   const senderName = process.env.BREVO_SENDER_NAME || 'Grilln Chill';
   if (!apiKey || !senderEmail) return false;
-  const hello = name ? name.split(' ')[0] : 'Burger-Fan';
+  // Roh für den Betreff (einfacher Text), im HTML nur mit esc()
+  const hello = String(name || '').trim().split(/\s+/)[0] || 'Burger-Fan';
   const siteUrl = (process.env.SITE_URL || 'https://grillnchill-foodtruck.de').replace(/\/$/, '');
   const html = `
   <div style="font-family:Arial,Helvetica,sans-serif;max-width:520px;margin:0 auto;background:#0F0D0A;border-radius:14px;overflow:hidden;">
@@ -52,7 +56,7 @@ async function sendBirthdayMail(email, name) {
       <div style="font-size:12px;color:#FFD9C4;letter-spacing:1px;">ALLES GUTE ZUM GEBURTSTAG</div>
     </div>
     <div style="padding:26px;background:#fff;">
-      <p style="margin:0 0 12px;color:#333;font-size:16px;"><b>Happy Birthday, ${hello}!</b></p>
+      <p style="margin:0 0 12px;color:#333;font-size:16px;"><b>Happy Birthday, ${esc(hello)}!</b></p>
       <p style="margin:0 0 16px;color:#555;">Zum Geburtstag haben wir dir <b>5&nbsp;€ Treuebonus</b> auf deine Stempelkarte gelegt.
       Einfach beim nächsten Online-Bestellen (ab 15&nbsp;€ Bestellwert) im Warenkorb einlösen – wir grillen, du feierst.</p>
       <div style="text-align:center;margin:22px 0;">

@@ -80,6 +80,7 @@ const { statusLink: statusLinkBauen } = require('./lib/statuslink');
 const { vergebeAbholnr, abholTagFuer, nrText } = require('./lib/abholnummer');
 const firmen = require('./lib/firmen');   // Firmen-Mittag auf Monatsrechnung (Paket firmen)
 const { abrufMitFrist } = require('./lib/kasse-abloesen');   // Aufruf mit Frist (AbortController)
+const { telegram, esc: telegramEsc, TELEGRAM_MAX } = require('./lib/telegram');
 
 /* Frist je Aufruf an Brevo und Telegram bei der Bestellbestätigung
    (Gesamtprüfung Minor 3). Hängt ein Dienst, bricht Netlify die Function
@@ -707,6 +708,16 @@ function esc(str) {
     .replace(/'/g, '&#39;');
 }
 
+// Wie esc(), Zeilenumbrüche bleiben sichtbar (Notizen, Nachrichten)
+function escZeilen(str) {
+  return esc(str).replace(/\r\n|\r|\n/g, '<br>');
+}
+
+// Kundenangabe im Betreff: einfacher Text, dort gibt es keine Entities
+function betreffText(str) {
+  return String(str || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
 function formatPrice(num) {
   return Number(num).toFixed(2).replace('.', ',') + ' €';
 }
@@ -832,7 +843,7 @@ function buildOrderConfirmationEmail(order) {
         ${addressBlock}
 
         ${order.note ? `<p style="margin:14px 0;padding:12px 16px;background:#F8F5EE;border-radius:6px;color:#555;font-size:14px;">
-          <strong>Deine Nachricht:</strong> ${esc(order.note)}
+          <strong>Deine Nachricht:</strong> ${escZeilen(order.note)}
         </p>` : ''}
 
         <p style="margin:22px 0 0;color:#888;font-size:13px;line-height:1.6;">
@@ -1069,7 +1080,7 @@ function buildOwnerNotificationEmail(order, statusUpdateBaseUrl) {
     </p>
 
     ${order.note ? `<div style="background:#FFC93C;color:#0A0A0A;padding:10px 14px;border-radius:6px;margin:12px 0;">
-      <strong>📝 Notiz vom Kunden:</strong> ${esc(order.note)}
+      <strong>📝 Notiz vom Kunden:</strong> ${escZeilen(order.note)}
     </div>` : ''}
 
     <div style="margin:24px 0 8px;text-align:center;">
@@ -1097,7 +1108,7 @@ function buildOwnerNotificationEmail(order, statusUpdateBaseUrl) {
 
 function buildCateringEmail(c) {
   return {
-    subject: `🚛 NEUE CATERING-ANFRAGE – ${esc(c.name)} (${esc(c.guests)} Gäste)`,
+    subject: `🚛 NEUE CATERING-ANFRAGE – ${betreffText(c.name)} (${betreffText(c.guests)} Gäste)`,
     html: `<!DOCTYPE html><html lang="de"><body style="margin:0;padding:20px;background:#0A0A0A;font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif;color:#F5E9D0;">
 <table width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;background:#141414;border-radius:12px;overflow:hidden;">
   <tr><td style="background:linear-gradient(135deg,#E85A24,#FF7A3D);padding:20px 24px;">
@@ -1123,7 +1134,7 @@ function buildCateringEmail(c) {
           <td style="padding:10px 14px;text-align:right;">${esc(c.location)}</td></tr>
     </table>
     ${c.msg ? `<div style="background:#FFC93C;color:#0A0A0A;padding:12px 16px;border-radius:6px;margin:16px 0;">
-      <strong>📝 Nachricht:</strong><br>${esc(c.msg)}
+      <strong>📝 Nachricht:</strong><br>${escZeilen(c.msg)}
     </div>` : ''}
     <p style="margin:20px 0 0;text-align:center;">
       <a href="mailto:${esc(c.email)}?subject=Dein%20Catering-Angebot%20von%20Grilln%20Chill" style="display:inline-block;background:#6DBE45;color:#fff;padding:14px 28px;border-radius:8px;text-decoration:none;font-weight:700;">✉️ Direkt antworten</a>
@@ -1222,12 +1233,21 @@ async function sendViaBreve(apiKey, senderEmail, senderName, recipient, subject,
 // ============================================================
 
 // --- Telegram-Bestellalarm (optional, via Env-Variablen TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID) ---
-// fristMs: optional, Frist in ms; Zeitablauf wird wie jeder Fehler geschluckt
+// fristMs: optional, Frist in ms. Fehler und Zeitablauf schluckt lib/telegram:
+// Telegram darf eine Bestellung niemals blockieren.
 async function sendTelegram(order, fristMs) {
-  const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) return; // nicht konfiguriert → still überspringen
-  const e = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  await telegram(telegramText(order), { html: true, fristMs });
+}
+
+/* Text des Alarms, höchstens TELEGRAM_MAX Zeichen. Zu lange Nachrichten lehnt
+   Telegram ganz ab, dann käme gar kein Alarm. Gekürzt wird deshalb hier und
+   gezielt: Kontaktfelder auf 200 Zeichen, lange Artikellisten mit „und N
+   weitere Positionen“, zuletzt die Notiz (bei Gruppen steht dort, wer was
+   bekommt). Betrag und Zahlart bleiben immer stehen, alles steht in der Mail.
+   Gekürzt wird vor dem Maskieren, sonst zerschnitte es eine Entity. */
+function telegramText(order) {
+  const kurz = (s, max) => { const z = Array.from(String(s == null ? '' : s)); return z.length > max ? z.slice(0, max - 1).join('') + '…' : z.join(''); };
+  const e = (s) => telegramEsc(kurz(s, 200));
   const L = [];
   if (order.isTest) L.push('🔧 TEST, kein echter Auftrag');
   L.push(`<b>NEUE BESTELLUNG</b>  #${e(order.reference)}`);
@@ -1246,7 +1266,17 @@ async function sendTelegram(order, fristMs) {
   if (order.scheduledFor) L.push(`Vorbestellung: ${e(order.scheduledFor)}`);
   else if (order.pickupTime) L.push(`Zeit: ${e(order.pickupTime)}`);
   L.push('');
-  (order.items || []).forEach(it => L.push(`• ${e(it.qty)}× ${e(it.name)}`));
+  const artikel = [];
+  let artikelLang = 0;
+  for (const it of order.items || []) {
+    const zeile = `• ${e(it.qty)}× ${e(it.name)}`;
+    if (artikelLang + zeile.length > 1800) break;
+    artikelLang += zeile.length + 1;
+    artikel.push(zeile);
+  }
+  L.push(...artikel);
+  const fehlen = (order.items || []).length - artikel.length;
+  if (fehlen > 0) L.push(`… und ${fehlen} weitere Positionen, alle in der Mail`);
   L.push('');
   const dealTg = Math.min(Number(order.dealDiscount) || 0, Number(order.discount) || 0);
   if (dealTg > 0) L.push(`🎂 Geburtstags-Deal: -${formatPrice(dealTg)}`);
@@ -1258,7 +1288,7 @@ async function sendTelegram(order, fristMs) {
   if (order.tip > 0) L.push(`Trinkgeld: ${formatPrice(order.tip)}`);
   L.push(`<b>Gesamt: ${formatPrice(order.total)}</b>`);
   L.push(`Zahlung: ${order.payment === 'firma' ? 'Firmenrechnung ' + e(order.firmaName) + ', nicht kassieren' : (order.payment === 'sumup' ? (order.paymentPending ? 'Online (ausstehend)' : 'Online bezahlt') : 'Bar/EC vor Ort')}`);
-  if (order.note) L.push(`Notiz: ${e(order.note)}`);
+  const notizStelle = L.length;
   if (order.customerOrderNo) L.push(`Stammkunden-Zähler: ${e(order.customerOrderNo)}. Bestellung`);
   if (order.loyaltyProgress) {
     let lp = `Treuekarte: ${formatPrice(order.loyaltyProgress.spent)} / ${formatPrice(order.loyaltyProgress.goal)}`;
@@ -1267,18 +1297,19 @@ async function sendTelegram(order, fristMs) {
     if (order.loyaltyProgress.applied && order.loyaltyDiscount) lp += ` · ${order.loyaltyType === 'menu' ? 'Menü aufs Haus' : 'Bonus'} eingelöst (−${formatPrice(order.loyaltyDiscount)})`;
     L.push(lp);
   }
-  try {
-    const url = `https://api.telegram.org/bot${token}/sendMessage`;
-    const optionen = {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: L.join('\n'), parse_mode: 'HTML', disable_web_page_preview: true }),
-    };
-    if (fristMs) await abrufMitFrist(url, optionen, fristMs);
-    else await fetch(url, optionen);
-  } catch (err) {
-    // Telegram darf eine Bestellung niemals blockieren
+  if (order.note) {
+    const kopf = 'Notiz: ', hinweis = '\n(Notiz gekürzt, ganz steht sie in der Mail)';
+    const platz = TELEGRAM_MAX - L.join('\n').length - 1 - kopf.length;
+    let notiz = telegramEsc(order.note);
+    if (notiz.length > platz) {
+      const zeichen = Array.from(String(order.note));
+      let lang = 0, bis = 0;
+      while (bis < zeichen.length && lang + telegramEsc(zeichen[bis]).length <= platz - hinweis.length - 1) lang += telegramEsc(zeichen[bis++]).length;
+      notiz = telegramEsc(zeichen.slice(0, bis).join('')) + '…' + hinweis;
+    }
+    L.splice(notizStelle, 0, kopf + notiz);
   }
+  return L.join('\n');
 }
 
 
@@ -1922,7 +1953,6 @@ const mailHandler = async (event, context) => {
         if (order.firma) {
           try { await firmen.bestellungVermerken(order); } catch (e) {
             console.error('Firmenbestellung vermerken:', e.message);
-            const { telegram } = require('./lib/telegram');
             await telegram('Firmenbestellung #' + order.reference + ' (' + (order.firmaName || order.firma)
               + ') fehlt in der Monatsrechnung. Im Admin unter Firmen auf Abgleich tippen.');
           }
