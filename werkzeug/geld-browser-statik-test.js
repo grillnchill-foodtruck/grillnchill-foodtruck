@@ -976,7 +976,7 @@ function miniDom() {
         document: dom.document, setTimeout: uhr.setTimeout, clearTimeout: uhr.clearTimeout,
         checkoutStep: 'details', cartItemCount: () => 1, lastCompletedOrder: null,
         renderCart: () => { if (!dom.document.getElementById('zahlPruef')) dom.mit('zahlPruef', body); },
-        kontoAuffrischen() {}, lockBodyScroll() {}, setViewportZoomLock() {}, zahlungPruefBoxSync() {},
+        kontoAuffrischen() {}, lockBodyScroll() {}, window: {}, zahlungPruefBoxSync() {},
       };
       vm.createContext(ctx);
       vm.runInContext(code, ctx);
