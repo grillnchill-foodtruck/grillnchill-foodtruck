@@ -9,6 +9,8 @@
  * Kopf der Unterseiten (Halal, Liefergebiet, Catering, Firmen, Gutscheine):
  *  - Status-Pille wie auf der Startseite: „Offen bis 20:30“, „Öffnet Mo 12:00“
  *  - Menü (<details>): schließt bei Escape, bei Tipp daneben und nach Linkwahl
+ *  - Bewegung wie auf der Startseite: flacherer Kopf beim Scrollen,
+ *    Navigationslinie, Einblenden, Akkordeons (kopiert aus feinschliff.js)
  *  - weicher Schatten unter der Leiste, sobald Inhalt darunter liegt
  *  - in der App (?app=1, iOS-Brücke, Vollbild) führen Links zur Startseite
  *    nach /?app=1…, damit man nicht in der Website-Ansicht landet
@@ -144,6 +146,147 @@
     }
     return null;
   }
+
+  /* ---- Bewegung, kopiert aus feinschliff.js ---- */
+  var gemeinsam = (function () {
+    var ruhig = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var KURVE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+    function alle(auswahl, tun) { Array.prototype.forEach.call(document.querySelectorAll(auswahl), tun); }
+
+    /* Kopf wird beim Scrollen flacher. Zwei Schwellen, damit er an der Grenze
+       nicht flattert. Bewegt wird nur per transform, der Inhalt rückt nicht. */
+    function kopfKlein(klein, y, start) { return klein ? y > start + 24 : y > start + 80; }
+    function kopf() {
+      var leiste = document.querySelector('.nav, .sk-kopf');
+      if (!leiste || ruhig) return;
+      var klein = false, bild = 0;
+      function pruefen() {
+        bild = 0;
+        // In der App blendet sich die Leiste selbst aus
+        var app = document.body.classList.contains('app-forced') || document.documentElement.classList.contains('sk-app');
+        var davor = leiste.previousElementSibling;
+        var start = davor && davor.offsetHeight ? Math.max(0, davor.getBoundingClientRect().bottom + window.scrollY) : 0;
+        var soll = !app && kopfKlein(klein, window.scrollY, start);
+        if (soll !== klein) { klein = soll; leiste.classList.toggle('kopf-klein', klein); }
+      }
+      window.addEventListener('scroll', function () { if (!bild) bild = requestAnimationFrame(pruefen); }, { passive: true });
+      pruefen();
+    }
+
+    /* Navigationslinie: eine Linie für alle Punkte. Sie läuft zum aktiven
+       Abschnitt oder zum Punkt unter der Maus, die hintere Kante eilt nach. */
+    function linienWeg(liste, ziel, vorher) {
+      var left = ziel.left - liste.left, right = liste.right - ziel.right;
+      return { left: left, right: right, richtung: !vorher || left >= vorher.left ? 'rechts' : 'links' };
+    }
+    function linie() {
+      alle('.nav-links, .sk-links', function (liste) {
+        var strich = document.createElement(liste.tagName === 'UL' ? 'li' : 'span');
+        strich.className = 'linie';
+        strich.setAttribute('aria-hidden', 'true');
+        liste.appendChild(strich);
+        liste.classList.add('hat-linie');
+        var maus = null, stand = null;
+        function malen(ohneWeg) {
+          var ziel = maus || liste.querySelector('a[aria-current]');
+          if (!ziel || !ziel.offsetWidth) { strich.classList.remove('an'); stand = null; return; }
+          var weg = linienWeg(liste.getBoundingClientRect(), ziel.getBoundingClientRect(), stand);
+          var frisch = !stand || ohneWeg === true;
+          strich.classList.remove('linie-rechts', 'linie-links');
+          if (!frisch) strich.classList.add('linie-' + weg.richtung);
+          strich.style.left = weg.left + 'px';
+          strich.style.right = weg.right + 'px';
+          if (frisch) void strich.offsetWidth;      // Lage sofort, dann erst aufziehen
+          strich.classList.add('an');
+          stand = weg;
+        }
+        liste.addEventListener('pointerover', function (e) {
+          var a = e.pointerType === 'mouse' && e.target.closest ? e.target.closest('a') : null;
+          if (a && a !== maus) { maus = a; malen(); }
+        });
+        liste.addEventListener('pointerleave', function () { if (maus) { maus = null; malen(); } });
+        if (window.MutationObserver) new MutationObserver(function () { malen(); }).observe(liste, { subtree: true, attributes: true, attributeFilter: ['aria-current'] });
+        if (window.ResizeObserver) new ResizeObserver(function () { malen(true); }).observe(liste);
+        document.addEventListener('gnc-sprache', function () { malen(true); });
+        malen(true);
+      });
+    }
+
+    /* Lichtkante: Der Rand der Karte unter der Maus ist dort hell, wo die Maus ist. */
+    function licht() {
+      if (ruhig || !window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+      var karte = null, x = 0, y = 0, bild = 0;
+      document.addEventListener('pointermove', function (e) {
+        var k = e.target.closest ? e.target.closest('.menu-card, .comparison-card, .cat-card') : null;
+        if (!k) return;
+        karte = k; x = e.clientX; y = e.clientY;
+        if (!bild) bild = requestAnimationFrame(function () {
+          bild = 0;
+          var r = karte.getBoundingClientRect();
+          karte.style.setProperty('--licht-x', (x - r.left).toFixed(1) + 'px');
+          karte.style.setProperty('--licht-y', (y - r.top).toFixed(1) + 'px');
+        });
+      }, { passive: true });
+    }
+
+    /* Einblenden beim Scrollen: nur was beim Laden unterhalb des Bildes liegt,
+       einmal, in Leserichtung gestaffelt. Die Speisekarte bleibt außen vor,
+       dort wird schnell geblättert und jede Mengenänderung baut sie neu auf. */
+    var ZIELE = '.reveal, .faq-item, main .card, main .step, main .schritt, main .gruppe, main .zone, main .term, main details';
+    function staffeln(eintraege) {
+      return eintraege.slice().sort(function (a, b) {
+        var oben = a.boundingClientRect.top - b.boundingClientRect.top;
+        return Math.abs(oben) > 8 ? oben : a.boundingClientRect.left - b.boundingClientRect.left;
+      }).map(function (e, i) { return { e: e, warten: Math.min(i * 60, 240) }; });
+    }
+    function einblenden() {
+      if (ruhig || !('IntersectionObserver' in window) || !document.body.animate) return;
+      var warten = Array.prototype.filter.call(document.querySelectorAll(ZIELE), function (el) {
+        return !el.closest('#menuGrid, #menuFilters') && !el.parentElement.closest(ZIELE) && el.getBoundingClientRect().top > window.innerHeight;
+      });
+      var waechter = new IntersectionObserver(function (eintraege) {
+        staffeln(eintraege.filter(function (e) { return e.isIntersecting; })).forEach(function (s) {
+          var el = s.e.target;
+          waechter.unobserve(el);
+          el.classList.remove('rv-warte');
+          el.animate([{ opacity: 0, translate: '0px 16px' }, { opacity: 1, translate: '0px 0px' }],
+            { duration: 460, delay: s.warten, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' });
+        });
+      }, { rootMargin: '0px 0px -8% 0px' });
+      warten.forEach(function (el) { el.classList.add('rv-warte'); waechter.observe(el); });
+    }
+
+    /* Akkordeons der Unterseiten (<details>): Höhe gleitet auf und zu, ein
+       zweiter Tipp kehrt die laufende Bewegung um. */
+    function akkordeon() {
+      if (ruhig || !document.body.animate) return;
+      alle('main details', function (d) {
+        var zeile = d.querySelector('summary'), lauf = null, zu = false;
+        if (!zeile) return;
+        zeile.addEventListener('click', function (e) {
+          if (e.target.closest('a, button')) return;
+          e.preventDefault();
+          var von = d.getBoundingClientRect().height;
+          var auf = lauf ? zu : !d.open;
+          if (lauf) lauf.cancel();
+          zu = !auf;
+          if (auf) d.open = true;
+          d.classList.toggle('klappt-zu', zu);
+          var nach = auf ? d.getBoundingClientRect().height : zeile.offsetHeight + d.offsetHeight - d.clientHeight;
+          lauf = d.animate([{ height: von + 'px' }, { height: nach + 'px' }], { duration: 320, easing: KURVE });
+          lauf.onfinish = function () {
+            lauf = null;
+            if (zu) d.open = false;
+            d.classList.remove('klappt-zu');
+          };
+        });
+      });
+    }
+
+    function start() { kopf(); linie(); licht(); einblenden(); akkordeon(); }
+    return { ruhig: ruhig, start: start, kopfKlein: kopfKlein, linienWeg: linienWeg, staffeln: staffeln };
+  })();
+  gemeinsam.start();
 
   var kopf = document.getElementById('seitenkopf');
   if (!kopf) return;

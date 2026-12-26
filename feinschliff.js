@@ -10,11 +10,17 @@
  *    Feder und Gummiband teilt sich das mit dem Warenkorb (window.__gncMotion).
  * 2. Einmalcodes (autocomplete="one-time-code"): nur Ziffern, eingefügte Codes
  *    mit Leerzeichen werden gesäubert, bei 6 Ziffern bestätigt das Feld von
- *    selbst, Enter bestätigt ebenfalls.
+ *    selbst, Enter bestätigt ebenfalls. Sechs gezeichnete Zellen rücken mit,
+ *    das Eingabefeld bleibt ein einziges (Autofill, Einfügen, Vorlesen).
+ * 3. Speisekarte filtern: Karten gleiten an ihren neuen Platz.
+ * 4. Gemeinsam mit den Unterseiten: schrumpfender Kopf, Navigationslinie,
+ *    Lichtkante, Einblenden beim Scrollen, Akkordeons. Der Block zwischen
+ *    GEMEINSAM:START und :ENDE wird beim Bauen nach seitenkopf.js kopiert.
  * ----------------------------------------------------------------------------
  */
 (function () {
   'use strict';
+  if (document.documentElement) document.documentElement.classList.add('fein');   // Stile, die dieses Skript brauchen
 
   /* ---- 1. Sheets wegziehen --------------------------------------------- */
   var SHEETS = [
@@ -110,8 +116,36 @@
 
   /* ---- 2. Einmalcodes ---------------------------------------------------- */
   var CODE = 'input[autocomplete="one-time-code"]';
+  // Was die sechs Zellen zeigen: Ziffern, und wo die nächste hinkommt
+  function codeZellen(wert, fokus) {
+    var z = [];
+    for (var i = 0; i < 6; i++) z.push({ zeichen: wert.charAt(i), aktiv: !!fokus && i === wert.length });
+    return z;
+  }
+  function codeMalen(feld) {
+    var huelle = feld.closest('.code-feld');
+    if (!huelle) return;
+    var stand = codeZellen(feld.value, document.activeElement === feld);
+    Array.prototype.forEach.call(huelle.querySelectorAll('.code-zellen > span'), function (el, i) {
+      if (el.textContent !== stand[i].zeichen) el.textContent = stand[i].zeichen;
+      el.classList.toggle('voll', !!stand[i].zeichen);
+      el.classList.toggle('aktiv', stand[i].aktiv);
+    });
+  }
+  // Der Cursor steht immer hinter der letzten Ziffer, auch beim Tipp in die Mitte
+  function codeCursor(feld) {
+    try { feld.setSelectionRange(feld.value.length, feld.value.length); } catch (e) {}
+  }
+  // Nach einem falschen Code: leer und bereit für den nächsten Versuch
+  window.codeFeldLeeren = function (feld) {
+    if (!feld) return;
+    feld.value = '';
+    delete feld.dataset.gncCode;
+    try { feld.focus({ preventScroll: true }); } catch (e) {}
+    codeMalen(feld);
+  };
   function bestaetigenKnopf(feld) {
-    for (var n = feld.nextElementSibling; n; n = n.nextElementSibling) {
+    for (var n = (feld.closest('.code-feld') || feld).nextElementSibling; n; n = n.nextElementSibling) {
       if (n.matches('button')) return n;
       var b = n.querySelector && n.querySelector('button');
       if (b) return b;
@@ -132,12 +166,21 @@
     // Platz für eingefügte Codes wie „123 456“: Der Browser würde sie sonst
     // vor dem Säubern auf 6 Zeichen kürzen („123 45“)
     if (f.maxLength > 0 && f.maxLength < 12) f.maxLength = 12;
+    codeCursor(f);
+    codeMalen(f);
+  });
+  document.addEventListener('focusout', function (e) {
+    if (e.target.matches && e.target.matches(CODE)) setTimeout(codeMalen, 0, e.target);
+  });
+  document.addEventListener('click', function (e) {
+    if (e.target.matches && e.target.matches(CODE)) codeCursor(e.target);
   });
   document.addEventListener('input', function (e) {
     var f = e.target;
     if (!f.matches || !f.matches(CODE)) return;
     var ziffern = f.value.replace(/\D/g, '').slice(0, 6);
     if (ziffern !== f.value) f.value = ziffern;
+    codeMalen(f);
     if (ziffern.length === 6) {
       if (f.dataset.gncCode !== ziffern) {           // denselben Code nicht zweimal schicken
         f.dataset.gncCode = ziffern;
@@ -151,4 +194,215 @@
     var f = e.target;
     if (e.key === 'Enter' && f.matches && f.matches(CODE)) { e.preventDefault(); bestaetigen(f); }
   });
+
+  /* ---- 3. Speisekarte filtern --------------------------------------------
+     Der Filter baut die Karten neu auf. Vorher und nachher wird gemessen:
+     Bleibende Karten gleiten vom alten Platz an den neuen, neue blenden
+     nacheinander ein, wegfallende blenden aus. Gemessen wird der sichtbare
+     Stand, deshalb darf der nächste Tipp jederzeit dazwischenkommen. */
+  function kartenPlan(alt, neu, hoehe) {
+    var vorher = {}, plan = [], kommt = 0;
+    function imBild(r) { return r.bottom > 0 && r.top < hoehe; }
+    alt.forEach(function (a, i) { if (a.k) vorher[a.k] = { r: a.r, i: i }; });
+    neu.forEach(function (n, i) {
+      if (!n.k) return;
+      var a = vorher[n.k];
+      delete vorher[n.k];
+      if (a && imBild(a.r)) {
+        var dx = a.r.left - n.r.left, dy = a.r.top - n.r.top;
+        if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) plan.push({ k: n.k, i: i, art: 'gleiten', dx: dx, dy: dy, warten: 0 });
+      } else if (imBild(n.r)) {
+        plan.push({ k: n.k, i: i, art: 'kommt', warten: Math.min(kommt++ * 24, 180) });
+      }
+    });
+    Object.keys(vorher).forEach(function (k) {
+      if (imBild(vorher[k].r)) plan.push({ k: k, i: vorher[k].i, art: 'geht', warten: 0 });
+    });
+    return plan;
+  }
+  var rasterLauf = null;
+  window.gncFilterFluss = function (raster, neuAufbauen) {
+    if (!raster || !raster.animate) { neuAufbauen(); return; }
+    if (gemeinsam.ruhig) {
+      neuAufbauen();
+      raster.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
+      return;
+    }
+    function karten() {
+      return Array.prototype.filter.call(raster.children, function (el) { return !el.classList.contains('karte-geht'); });
+    }
+    function messen(el) { return { k: el.dataset.karte || '', r: el.getBoundingClientRect() }; }
+    var KURVE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+    var altEl = karten(), alt = altEl.map(messen), hoeheAlt = raster.getBoundingClientRect().height;
+    if (rasterLauf) { rasterLauf.cancel(); rasterLauf = null; }
+    neuAufbauen();
+    var kasten = raster.getBoundingClientRect(), neuEl = karten(), neu = neuEl.map(messen);
+    kartenPlan(alt, neu, window.innerHeight).forEach(function (p) {
+      if (p.art === 'gleiten') {
+        neuEl[p.i].animate([{ translate: p.dx + 'px ' + p.dy + 'px', zIndex: 1 }, { translate: '0px 0px', zIndex: 1 }], { duration: 380, easing: KURVE });
+      } else if (p.art === 'kommt') {
+        neuEl[p.i].animate([{ opacity: 0, scale: '0.96' }, { opacity: 1, scale: '1' }], { duration: 260, delay: 70 + p.warten, easing: KURVE, fill: 'backwards' });
+      } else {
+        var el = altEl[p.i], r = alt[p.i].r;
+        el.classList.add('karte-geht');
+        el.setAttribute('aria-hidden', 'true');
+        el.inert = true;
+        el.style.cssText = 'left:' + (r.left - kasten.left) + 'px;top:' + (r.top - kasten.top) + 'px;width:' + r.width + 'px;height:' + r.height + 'px';
+        raster.appendChild(el);
+        var weg = el.animate([{ opacity: 1, scale: '1' }, { opacity: 0, scale: '0.96' }], { duration: 130, easing: 'ease-out', fill: 'forwards' });
+        weg.onfinish = weg.oncancel = function () { el.remove(); };
+      }
+    });
+    // Wird die Liste kürzer, rückt der nächste Abschnitt mit, statt hochzuspringen
+    var sichtbar = Math.min(hoeheAlt, window.innerHeight - kasten.top);
+    if (kasten.height < sichtbar) {
+      rasterLauf = raster.animate([{ paddingBottom: (sichtbar - kasten.height) + 'px' }, { paddingBottom: '0px' }], { duration: 380, easing: KURVE });
+    }
+  };
+
+  /* ---- 4. Gemeinsam mit den Unterseiten ----------------------------------- */
+/* GEMEINSAM:START (Kopie in seitenkopf.js, siehe werkzeug/seiten-bauen.js) */
+  var gemeinsam = (function () {
+    var ruhig = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var KURVE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+    function alle(auswahl, tun) { Array.prototype.forEach.call(document.querySelectorAll(auswahl), tun); }
+
+    /* Kopf wird beim Scrollen flacher. Zwei Schwellen, damit er an der Grenze
+       nicht flattert. Bewegt wird nur per transform, der Inhalt rückt nicht. */
+    function kopfKlein(klein, y, start) { return klein ? y > start + 24 : y > start + 80; }
+    function kopf() {
+      var leiste = document.querySelector('.nav, .sk-kopf');
+      if (!leiste || ruhig) return;
+      var klein = false, bild = 0;
+      function pruefen() {
+        bild = 0;
+        // In der App blendet sich die Leiste selbst aus
+        var app = document.body.classList.contains('app-forced') || document.documentElement.classList.contains('sk-app');
+        var davor = leiste.previousElementSibling;
+        var start = davor && davor.offsetHeight ? Math.max(0, davor.getBoundingClientRect().bottom + window.scrollY) : 0;
+        var soll = !app && kopfKlein(klein, window.scrollY, start);
+        if (soll !== klein) { klein = soll; leiste.classList.toggle('kopf-klein', klein); }
+      }
+      window.addEventListener('scroll', function () { if (!bild) bild = requestAnimationFrame(pruefen); }, { passive: true });
+      pruefen();
+    }
+
+    /* Navigationslinie: eine Linie für alle Punkte. Sie läuft zum aktiven
+       Abschnitt oder zum Punkt unter der Maus, die hintere Kante eilt nach. */
+    function linienWeg(liste, ziel, vorher) {
+      var left = ziel.left - liste.left, right = liste.right - ziel.right;
+      return { left: left, right: right, richtung: !vorher || left >= vorher.left ? 'rechts' : 'links' };
+    }
+    function linie() {
+      alle('.nav-links, .sk-links', function (liste) {
+        var strich = document.createElement(liste.tagName === 'UL' ? 'li' : 'span');
+        strich.className = 'linie';
+        strich.setAttribute('aria-hidden', 'true');
+        liste.appendChild(strich);
+        liste.classList.add('hat-linie');
+        var maus = null, stand = null;
+        function malen(ohneWeg) {
+          var ziel = maus || liste.querySelector('a[aria-current]');
+          if (!ziel || !ziel.offsetWidth) { strich.classList.remove('an'); stand = null; return; }
+          var weg = linienWeg(liste.getBoundingClientRect(), ziel.getBoundingClientRect(), stand);
+          var frisch = !stand || ohneWeg === true;
+          strich.classList.remove('linie-rechts', 'linie-links');
+          if (!frisch) strich.classList.add('linie-' + weg.richtung);
+          strich.style.left = weg.left + 'px';
+          strich.style.right = weg.right + 'px';
+          if (frisch) void strich.offsetWidth;      // Lage sofort, dann erst aufziehen
+          strich.classList.add('an');
+          stand = weg;
+        }
+        liste.addEventListener('pointerover', function (e) {
+          var a = e.pointerType === 'mouse' && e.target.closest ? e.target.closest('a') : null;
+          if (a && a !== maus) { maus = a; malen(); }
+        });
+        liste.addEventListener('pointerleave', function () { if (maus) { maus = null; malen(); } });
+        if (window.MutationObserver) new MutationObserver(function () { malen(); }).observe(liste, { subtree: true, attributes: true, attributeFilter: ['aria-current'] });
+        if (window.ResizeObserver) new ResizeObserver(function () { malen(true); }).observe(liste);
+        document.addEventListener('gnc-sprache', function () { malen(true); });
+        malen(true);
+      });
+    }
+
+    /* Lichtkante: Der Rand der Karte unter der Maus ist dort hell, wo die Maus ist. */
+    function licht() {
+      if (ruhig || !window.matchMedia || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+      var karte = null, x = 0, y = 0, bild = 0;
+      document.addEventListener('pointermove', function (e) {
+        var k = e.target.closest ? e.target.closest('.menu-card, .comparison-card, .cat-card') : null;
+        if (!k) return;
+        karte = k; x = e.clientX; y = e.clientY;
+        if (!bild) bild = requestAnimationFrame(function () {
+          bild = 0;
+          var r = karte.getBoundingClientRect();
+          karte.style.setProperty('--licht-x', (x - r.left).toFixed(1) + 'px');
+          karte.style.setProperty('--licht-y', (y - r.top).toFixed(1) + 'px');
+        });
+      }, { passive: true });
+    }
+
+    /* Einblenden beim Scrollen: nur was beim Laden unterhalb des Bildes liegt,
+       einmal, in Leserichtung gestaffelt. Die Speisekarte bleibt außen vor,
+       dort wird schnell geblättert und jede Mengenänderung baut sie neu auf. */
+    var ZIELE = '.reveal, .faq-item, main .card, main .step, main .schritt, main .gruppe, main .zone, main .term, main details';
+    function staffeln(eintraege) {
+      return eintraege.slice().sort(function (a, b) {
+        var oben = a.boundingClientRect.top - b.boundingClientRect.top;
+        return Math.abs(oben) > 8 ? oben : a.boundingClientRect.left - b.boundingClientRect.left;
+      }).map(function (e, i) { return { e: e, warten: Math.min(i * 60, 240) }; });
+    }
+    function einblenden() {
+      if (ruhig || !('IntersectionObserver' in window) || !document.body.animate) return;
+      var warten = Array.prototype.filter.call(document.querySelectorAll(ZIELE), function (el) {
+        return !el.closest('#menuGrid, #menuFilters') && !el.parentElement.closest(ZIELE) && el.getBoundingClientRect().top > window.innerHeight;
+      });
+      var waechter = new IntersectionObserver(function (eintraege) {
+        staffeln(eintraege.filter(function (e) { return e.isIntersecting; })).forEach(function (s) {
+          var el = s.e.target;
+          waechter.unobserve(el);
+          el.classList.remove('rv-warte');
+          el.animate([{ opacity: 0, translate: '0px 16px' }, { opacity: 1, translate: '0px 0px' }],
+            { duration: 460, delay: s.warten, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' });
+        });
+      }, { rootMargin: '0px 0px -8% 0px' });
+      warten.forEach(function (el) { el.classList.add('rv-warte'); waechter.observe(el); });
+    }
+
+    /* Akkordeons der Unterseiten (<details>): Höhe gleitet auf und zu, ein
+       zweiter Tipp kehrt die laufende Bewegung um. */
+    function akkordeon() {
+      if (ruhig || !document.body.animate) return;
+      alle('main details', function (d) {
+        var zeile = d.querySelector('summary'), lauf = null, zu = false;
+        if (!zeile) return;
+        zeile.addEventListener('click', function (e) {
+          if (e.target.closest('a, button')) return;
+          e.preventDefault();
+          var von = d.getBoundingClientRect().height;
+          var auf = lauf ? zu : !d.open;
+          if (lauf) lauf.cancel();
+          zu = !auf;
+          if (auf) d.open = true;
+          d.classList.toggle('klappt-zu', zu);
+          var nach = auf ? d.getBoundingClientRect().height : zeile.offsetHeight + d.offsetHeight - d.clientHeight;
+          lauf = d.animate([{ height: von + 'px' }, { height: nach + 'px' }], { duration: 320, easing: KURVE });
+          lauf.onfinish = function () {
+            lauf = null;
+            if (zu) d.open = false;
+            d.classList.remove('klappt-zu');
+          };
+        });
+      });
+    }
+
+    function start() { kopf(); linie(); licht(); einblenden(); akkordeon(); }
+    return { ruhig: ruhig, start: start, kopfKlein: kopfKlein, linienWeg: linienWeg, staffeln: staffeln };
+  })();
+/* GEMEINSAM:ENDE */
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', gemeinsam.start); else gemeinsam.start();
+
+  // Rechenteile für werkzeug/bewegung-test.js
+  window.gncBewegung = { kartenPlan: kartenPlan, codeZellen: codeZellen, kopfKlein: gemeinsam.kopfKlein, linienWeg: gemeinsam.linienWeg, staffeln: gemeinsam.staffeln };
 })();

@@ -948,9 +948,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   font-weight: 800;
   min-width: 20px;
   text-align: center;
-  transition: transform var(--dur-press) var(--ease-out);
 }
-.nav-cart-badge.bump { transform: scale(1.2); }
 
 .nav-burger {
   width: var(--tap); height: var(--tap);
@@ -5091,7 +5089,6 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
 @media (hover: hover) {
   .menu-card-photo { transition: transform .5s var(--ease-out); }
   .menu-card:hover .menu-card-photo { transform: scale(1.17); }
-  .menu-card:hover { box-shadow: var(--shadow-md), 0 0 32px rgba(232, 90, 36, 0.12); }
 }
 
 /* Licht-Sweep auf Primär-Buttons (Glanz wie über heißem Metall) */
@@ -6426,7 +6423,6 @@ body.onb-lock { overflow: hidden; }
   .signature-inner.sig-swap .signature-media img { transform: none !important; }
   .info-tip-bubble { transform: none !important; }
   #savedToast { transform: translateX(-50%) !important; }
-  .nav-cart-badge.bump { transform: none; }
 }
 
 /* ====================================================================
@@ -6750,8 +6746,8 @@ body { background-image: none; }
 .section-header::after { content: none; display: none; }
 .upsell-icon { display: none; }
 
-/* Bewegung: Inhalte stehen da, statt beim Scrollen einzufliegen.
-   Einmalig bleibt nur das Hero-Intro beim ersten Besuch. */
+/* Bewegung: Ohne Skript stehen alle Inhalte da. Das Einblenden beim Scrollen
+   macht feinschliff.js, nur für das, was beim Laden unter dem Bild liegt. */
 .reveal, .reveal.visible, .rv { opacity: 1; transform: none; }
 
 /* Dip-Becher statt Emoji: Pappbecher mit Soße, in Code gezeichnet.
@@ -9114,13 +9110,16 @@ function alKopf(titel, zurueck) {
     </button>
     <h4 class="al-titel">${titel}</h4>`;
 }
+/* Sechs Zellen für den Einmalcode. feinschliff.js zeichnet die Ziffern hinein,
+   getippt wird in das eine Eingabefeld davor. */
+const CODE_ZELLEN = '<span class="code-zellen" aria-hidden="true">' + '<span></span>'.repeat(6) + '</span>';
 function renderAccLogin(el, step) {
   alVideoStopp();
   alModus(step);
   if (step === 'code') {
     el.innerHTML = `${alKopf(t('acc.login_email'), 'email')}
       <p id="accCodeHint" style="color:var(--color-cream-dim);font-size:0.88rem;margin:0 0 0.9rem;">${t('acc.code_sent').replace('{email}', escG(accLoginEmail))}</p>
-      <input type="text" id="accCode" class="form-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-labelledby="accCodeHint" placeholder="000000" style="width:100%;text-align:center;font-size:1.5rem;letter-spacing:0.4em;font-family:ui-monospace,Menlo,monospace;">
+      <div class="code-feld"><input type="text" id="accCode" class="form-input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" aria-labelledby="accCodeHint" placeholder="000000">${CODE_ZELLEN}</div>
       <button class="btn btn-primary btn-block" style="margin-top:0.9rem;" data-on-click="accVerify(this)">${t('acc.login_btn')}</button>
       <p style="text-align:center;margin:0.8rem 0 0;font-size:0.78rem;"><a href="#" data-on-click="renderAccount('email');return false;" style="color:var(--color-text-muted);">${t('acc.back')}</a></p>`;
     setTimeout(() => { const c = document.getElementById('accCode'); if (c) c.focus(); }, 80);
@@ -9439,6 +9438,7 @@ async function accVerify(btn) {
       renderCart();
     } else {
       flashAccMsg(r.d.error === 'wrong_code' ? t('acc.wrong_code') : r.d.error === 'code_expired' ? t('acc.code_expired') : accErrText(r), btn);
+      if ((r.d.error === 'wrong_code' || r.d.error === 'code_expired') && window.codeFeldLeeren) codeFeldLeeren(feld);
     }
   });
 }
@@ -11281,6 +11281,7 @@ function renderMenu(animate = false) {
   items.forEach((item, i) => {
     const card = document.createElement('div');
     card.className = animate ? 'menu-card reveal' : 'menu-card reveal visible';
+    card.dataset.karte = item.id;   // daran erkennt der Filter dieselbe Karte wieder
     const soldOut = isSoldOut(item.id);
     if (soldOut) card.className += ' menu-card-soldout';
     // Mobil ist die ganze Karte antippbar (karteTipp), wie bisher das Foto
@@ -12947,10 +12948,14 @@ function updateCartUI() {
   else sticky.classList.remove('show');
 }
 function pulseCart() {
-  const badge = document.getElementById('navCartBadge');
-  if (!badge || (window.__gncMotion && __gncMotion.reduce)) return;
-  badge.classList.remove('bump'); void badge.offsetWidth; badge.classList.add('bump');
-  clearTimeout(badge._bumpT); badge._bumpT = setTimeout(() => badge.classList.remove('bump'), 140);
+  if (window.__gncMotion && __gncMotion.reduce) return;
+  // Kopf und Bestell-Pille: Sichtbar ist je nach Ansicht nur eine der beiden Zahlen
+  ['navCartBadge', 'stickyCount'].forEach((id) => {
+    const zahl = document.getElementById(id);
+    if (!zahl) return;
+    zahl.classList.remove('bump'); void zahl.offsetWidth; zahl.classList.add('bump');
+    clearTimeout(zahl._bumpT); zahl._bumpT = setTimeout(() => zahl.classList.remove('bump'), 450);
+  });
 }
 /* Puls nur, wenn sich die Zahl seit dem letzten Mal geaendert hat (badge.dataset.n).
    Laeuft gerade ein Flug, pulst erst die Landung: kein doppelter Sprung, und
@@ -13721,12 +13726,12 @@ function renderCart() {
         <div id="phoneUsageInfo" class="phone-usage-info" style="display:none;"></div>
 
         ${checkoutMode === 'delivery' ? `
-          <div class="form-group">
-            <label for="co-street">${t('co.street')}</label>
-            ${accountLoggedIn() && (ACCOUNT.profile.addresses || []).length ? `
+          ${accountLoggedIn() && (ACCOUNT.profile.addresses || []).length ? `
             <div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin:0 0 0.6rem;">
               ${(ACCOUNT.profile.addresses || []).map((a, i) => `<button type="button" class="mini-btn" data-on-click="accFillAddress(${i})">${escG(addressLabel(a))}</button>`).join('')}
             </div>` : ''}
+          <div class="form-group">
+            <label for="co-street">${t('co.street')}</label>
             <input type="text" id="co-street" class="form-input" required placeholder="${t('co.street_ph')}" autocomplete="street-address" data-on-input="onAddressChange()" />
           </div>
           <div class="form-row">
@@ -15147,10 +15152,10 @@ document.getElementById('menuFilters').addEventListener('click', (e) => {
       activeCategory = chip.dataset.cat;
       renderMenu();
     };
-    // Die Karten blenden über statt zu springen (View Transition, nur mit Bewegung)
-    if (document.startViewTransition && !(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches)) {
-      document.startViewTransition(wechsel);
-    } else wechsel();
+    // Getippt: Karten gleiten an ihren neuen Platz (feinschliff.js). Beim Wischen in
+    // der App klickt ein Skript (gncSetCategory), dort schiebt sich das ganze Raster.
+    if (e.isTrusted && window.gncFilterFluss) gncFilterFluss(document.getElementById('menuGrid'), wechsel);
+    else wechsel();
   }
 });
 
@@ -18811,7 +18816,7 @@ function teamHtml() {
       '<button type="button" class="mini-btn" data-on-click="teamUncouple()">' + escG(t('team.uncouple')) + '</button></div>';
   } else {
     inner = '<p class="team-hint" id="teamHint">' + escG(t('team.hint')) + '</p>' +
-      '<div class="team-row"><input id="teamCode" class="form-input" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" aria-describedby="teamHint" aria-label="' + escG(t('team.code')) + '">' +
+      '<div class="team-row"><div class="code-feld"><input id="teamCode" class="form-input" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="123456" aria-describedby="teamHint" aria-label="' + escG(t('team.code')) + '">' + CODE_ZELLEN + '</div>' +
       '<button type="button" class="mini-btn" data-on-click="teamCouple(this)">' + escG(t('team.couple')) + '</button></div>' +
       '<p id="teamErr" class="team-err" role="alert" hidden></p>';
   }
@@ -18827,7 +18832,7 @@ async function teamCouple(btn) {
       var r = await fetch('/.netlify/functions/team-device', { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'redeem', code: code, device: 'iPhone-App' }) });
       var d = await r.json().catch(function () { return {}; });
-      if (!r.ok || !d.token) { if (err) { err.hidden = false; err.textContent = t(r.status === 429 ? 'team.err_wait' : 'team.err_code'); } return; }
+      if (!r.ok || !d.token) { if (err) { err.hidden = false; err.textContent = t(r.status === 429 ? 'team.err_wait' : 'team.err_code'); } if (r.status !== 429 && window.codeFeldLeeren) codeFeldLeeren(f); return; }
       gncPost('gncTeam', { token: d.token, name: d.name || '' });
       try { localStorage.setItem(TEAM_KEY, JSON.stringify({ name: d.name || '', at: Date.now() })); } catch (e) {}
       if (typeof renderAccount === 'function') renderAccount();

@@ -9,6 +9,8 @@
  * Kopf der Unterseiten (Halal, Liefergebiet, Catering, Firmen, Gutscheine):
  *  - Status-Pille wie auf der Startseite: „Offen bis 20:30“, „Öffnet Mo 12:00“
  *  - Menü (<details>): schließt bei Escape, bei Tipp daneben und nach Linkwahl
+ *  - Bewegung wie auf der Startseite: flacherer Kopf beim Scrollen,
+ *    Navigationslinie, Einblenden, Akkordeons (kopiert aus feinschliff.js)
  *  - weicher Schatten unter der Leiste, sobald Inhalt darunter liegt
  *  - in der App (?app=1, iOS-Brücke, Vollbild) führen Links zur Startseite
  *    nach /?app=1…, damit man nicht in der Website-Ansicht landet
@@ -18,6 +20,9 @@
   'use strict';
 
   /*%OEFFNUNGSZEITEN%*/
+
+/*%GEMEINSAM%*/
+  gemeinsam.start();
 
   var kopf = document.getElementById('seitenkopf');
   if (!kopf) return;

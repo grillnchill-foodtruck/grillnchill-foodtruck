@@ -635,11 +635,19 @@ function oeffnungszeitenQuelle(indexHtml) {
   if (a < 0 || b < 0 || c < 0 || d < 0) throw new Error('Öffnungszeiten in index.html nicht gefunden (HOURS … parseTime, findNextOpening)');
   return indexHtml.slice(a, b).trim() + '\n\n' + indexHtml.slice(c, d + 2).trim();
 }
+// Bewegung, die Startseite und Unterseiten teilen: steht einmal in feinschliff.js
+function gemeinsamerTeil() {
+  const m = /\/\* GEMEINSAM:START[^\n]*\n([\s\S]*?)\n\/\* GEMEINSAM:ENDE \*\//.exec(lies('feinschliff.js'));
+  if (!m) throw new Error('Marker GEMEINSAM fehlen in feinschliff.js');
+  return '  /* ---- Bewegung, kopiert aus feinschliff.js ---- */\n' + m[1];
+}
 function seitenkopfJsBauen(indexHtml) {
   const vorlage = lies('werkzeug/seitenkopf-vorlage.js');
   if (!vorlage.includes('/*%OEFFNUNGSZEITEN%*/')) throw new Error('Platzhalter fehlt in werkzeug/seitenkopf-vorlage.js');
+  if (!vorlage.includes('/*%GEMEINSAM%*/')) throw new Error('Platzhalter GEMEINSAM fehlt in werkzeug/seitenkopf-vorlage.js');
   const code = vorlage.replace('/*%OEFFNUNGSZEITEN%*/', () => '/* ---- Öffnungszeiten, kopiert aus index.html ---- */\n'
-    + oeffnungszeitenQuelle(indexHtml).split('\n').map((z) => (z ? '  ' + z : z)).join('\n'));
+    + oeffnungszeitenQuelle(indexHtml).split('\n').map((z) => (z ? '  ' + z : z)).join('\n'))
+    .replace('/*%GEMEINSAM%*/', () => gemeinsamerTeil());
   new vm.Script(code, { filename: 'seitenkopf.js' });   // Syntaxfehler brechen den Build ab
   fs.writeFileSync(path.join(WURZEL, 'seitenkopf.js'), code);
 }

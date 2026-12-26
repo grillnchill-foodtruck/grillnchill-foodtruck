@@ -131,14 +131,33 @@ kbd, .taste {
   }
   .modal::before { margin: 0.6rem auto 0; }
   /* Gleicher Weg rein und raus: von unten */
-  .upsell-modal { transform: translateY(100%); transition: transform 0.34s cubic-bezier(0.32, 0.72, 0, 1); }
-  .upsell-overlay.open .upsell-modal { transform: none; }
-  .modal-overlay.open .modal, #accountOverlay > div, #groupOverlay > div { animation: sheetRein 0.34s cubic-bezier(0.32, 0.72, 0, 1); }
+  .upsell-overlay { transition: opacity 0.28s, visibility 0s linear 0.28s; }
+  .upsell-modal { transform: translateY(100%); transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
+  .upsell-overlay.open .upsell-modal { transform: none; transition: transform var(--feder-dauer, 0.34s) var(--feder-sheet, cubic-bezier(0.32, 0.72, 0, 1)); }
+  .modal-overlay.open .modal, #accountOverlay > div, #groupOverlay > div { animation: sheetRein var(--feder-dauer, 0.34s) var(--feder-sheet, cubic-bezier(0.32, 0.72, 0, 1)); }
+  /* Die Feder schwingt gut 1 % über. Darunter wächst die Sheet-Farbe weiter,
+     sonst schaut beim Überschwingen und beim Hochziehen der Hintergrund durch. */
+  .upsell-modal, .modal { --sheet-grund: var(--color-bg-elev, #141414); }
+  #accountOverlay > div, #groupOverlay > div { --sheet-grund: var(--color-bg-card, #1C1C1C); }
+  .upsell-modal, .modal, #accountOverlay > div, #groupOverlay > div { box-shadow: 0 60px 0 0 var(--sheet-grund); }
+  /* Schließen: gleicher Weg zurück, etwas schneller und ohne Schwung. Die
+     Fenster werden per display ausgeblendet, allow-discrete hält sie so lange
+     im Bild. Ältere Browser schließen sofort, wie bisher. */
+  @supports (transition-behavior: allow-discrete) {
+    .modal-overlay, #accountOverlay, #groupOverlay { transition: opacity 0.28s ease, display 0.28s allow-discrete; }
+    .modal-overlay:not(.open), #accountOverlay[style*="display: none"], #groupOverlay[style*="display: none"] { opacity: 0; pointer-events: none; }
+    .modal, #accountOverlay > div, #groupOverlay > div { transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
+    .modal-overlay:not(.open) .modal, #accountOverlay[style*="display: none"] > div, #groupOverlay[style*="display: none"] > div { transform: translateY(100%); animation: none; }
+  }
   .sheet-zieht { transition: none !important; animation: none !important; }
 }
 @keyframes sheetRein { from { transform: translateY(100%); } }
+@media (max-width: 767px) {
+  .cart-drawer { box-shadow: 0 60px 0 0 var(--sheet-grund, #141414), 0 -18px 60px rgba(0, 0, 0, 0.55); }
+  .cart-drawer.open:not(.dragging) { transition: transform var(--feder-dauer, 0.34s) var(--feder-sheet, cubic-bezier(0.32, 0.72, 0, 1)), visibility 0s; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .upsell-modal, .modal-overlay.open .modal, #accountOverlay > div, #groupOverlay > div { animation: none !important; transition: opacity 0.2s ease !important; }
+  .upsell-modal, .modal, #accountOverlay > div, #groupOverlay > div { animation: none !important; transform: none !important; transition: opacity 0.2s ease !important; }
 }
 
 /* Bezahl-Widget lädt: Umriss des Kartenformulars statt Kreisel */
@@ -152,4 +171,162 @@ kbd, .taste {
 .menu-card-img[style*="--vorschau"]::before { display: none; }   /* kein Lade-Shimmer, die Vorschau ist der Platzhalter */
 .sk-foto[style*="--vorschau"], .hero-bg[style*="--vorschau"] {
   background-image: var(--vorschau); background-size: cover; background-position: var(--fp, 50% 50%);
+}
+
+/* ==========================================================================
+   Bewegung (26.12.2026): zehn Übergänge. Regeln: kurz, jederzeit abbrechbar,
+   nie der einzige Träger einer Information, nichts rückt im Layout. Bei
+   reduzierter Bewegung bleibt der Zustandswechsel, der Weg entfällt.
+   Verhalten: feinschliff.js; Prüfung: werkzeug/bewegung-test.js
+   ========================================================================== */
+/* Feder für Sheets: Dämpfung 0,8, Antwort 0,34 s, ausgerechnet als Kurve */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --feder-dauer: 0.5s;
+    --feder-sheet: linear(0, 0.0603, 0.1955, 0.3565, 0.5138, 0.6519, 0.7646, 0.8511, 0.9142, 0.9576, 0.9857, 1.0024, 1.0112, 1.0147, 1.015, 1.0135, 1.0112, 1.0088, 1.0065, 1.0045, 1.003, 1.0018, 1.001, 1.0004, 1);
+  }
+}
+
+/* ---- Filter: ausblendende Karten liegen über dem neu gebauten Raster ---- */
+.menu-grid { position: relative; }
+.karte-geht { position: absolute; margin: 0; z-index: 0; pointer-events: none; }
+
+/* ---- Lichtkante: Der Kartenrand ist dort hell, wo die Maus steht. Nur der
+   Rand, kein Schein auf der Fläche und keiner um die Karte. --------------- */
+@property --licht { syntax: '<color>'; inherits: false; initial-value: transparent; }
+@media (hover: hover) and (pointer: fine) {
+  .menu-card, .menu-card:hover, .comparison-card:not(.highlight), .comparison-card:not(.highlight):hover,
+  .cat-card:not(.cat-featured), .cat-card:not(.cat-featured):hover {
+    border-color: transparent;
+    background:
+      linear-gradient(var(--color-bg-card), var(--color-bg-card)) padding-box,
+      radial-gradient(240px circle at var(--licht-x, 50%) var(--licht-y, 0px), var(--licht), transparent 75%) border-box,
+      linear-gradient(var(--color-border), var(--color-border)) border-box;
+  }
+  .menu-card, .menu-card.reveal.visible {
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, --licht 0.25s ease;
+  }
+  .comparison-card:not(.highlight), .cat-card:not(.cat-featured) {
+    transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.22s ease, --licht 0.25s ease;
+  }
+  .menu-card:hover, .comparison-card:not(.highlight):hover, .cat-card:not(.cat-featured):hover { --licht: var(--color-orange-bright); }
+}
+
+/* ---- Feldnamen: stehen im leeren Feld und rücken beim Antippen nach oben.
+   Der Name bleibt also immer lesbar, das Beispiel erscheint erst im Feld. -- */
+@supports selector(:has(*)) {
+  .form-group:has(> label + .form-input) { position: relative; }
+  .form-group > label + .form-input { min-height: 3.5rem; padding-top: 1.55rem; padding-bottom: 0.45rem; }
+  .form-group > label:has(+ .form-input) {
+    position: absolute; z-index: 1; top: 0; left: 1rem; margin: 0;
+    max-width: calc(100% - 2rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 1rem; font-weight: 500; line-height: 1.4; color: var(--color-text-muted);
+    pointer-events: none; transform: translateY(1.05rem); transform-origin: 0 0;
+    transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), color 0.18s ease;
+  }
+  .form-group:has(> .form-input:is(:focus, :not(:placeholder-shown), :autofill)) > label:has(+ .form-input) {
+    transform: translateY(0.45rem) scale(0.78); max-width: calc((100% - 2rem) / 0.78);
+    color: var(--color-cream-dim);
+  }
+  /* Auswahlfeld: eigener Pfeil, damit der Wert genau unter dem Namen steht */
+  .form-group > label + select.form-input {
+    appearance: none; -webkit-appearance: none; padding-right: 1.7rem; text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23F5E9D0' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
+    background-size: 0.75rem; background-position: right 0.7rem center; background-repeat: no-repeat;
+  }
+  /* Mehrzeilig: Text läuft beim Scrollen unter dem Namen durch */
+  .form-group > label:has(+ textarea.form-input) { left: 1px; padding-left: calc(1rem - 1px); white-space: normal; }
+  .form-group:has(> textarea.form-input:is(:focus, :not(:placeholder-shown))) > label:has(+ textarea.form-input) {
+    left: calc(1rem - 1px); padding-left: 0; white-space: nowrap; width: calc((100% - 2rem) / 0.78);
+    background: var(--color-bg); box-shadow: 0 -0.5rem 0 var(--color-bg);
+  }
+  .form-group > label + .form-input::placeholder { transition: color 0.15s ease; }
+  .form-group > label + .form-input:not(:focus)::placeholder { color: transparent; }
+}
+
+/* Datumsfelder: iOS-Safari legt das Polster sonst außen an, das Feld ragt dann
+   über die Karte hinaus. Der Wert steht links wie in den anderen Feldern. */
+input[type="date"] { -webkit-appearance: none; appearance: none; min-width: 0; }
+input[type="date"]::-webkit-date-and-time-value { text-align: left; }
+
+/* ---- Kopf: wird beim Scrollen 10 px flacher. Die Leiste rückt nach oben aus
+   dem Bild, ihr Inhalt zur Hälfte zurück; die Seite darunter bleibt liegen. - */
+.nav-inner, .sk-innen, .nav-logo img, .sk-marke img { transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1); }
+.sk-kopf { transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), background-color 0.25s ease; }
+.kopf-klein { transform: translateY(-10px); }
+.kopf-klein > .nav-inner, .kopf-klein > .sk-innen { transform: translateY(5px); }
+.kopf-klein .nav-logo img, .kopf-klein .sk-marke img { transform: scale(0.82); }
+
+/* ---- Akkordeon: Die Höhe folgt dem Inhalt statt einem geschätzten Maß ---- */
+.faq-item {
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 0fr;
+  transition: grid-template-rows 0.32s cubic-bezier(0.32, 0.72, 0, 1), border-color 0.2s ease;
+}
+.faq-item.open { grid-template-rows: auto 1fr; }
+.faq-answer {
+  max-height: none; min-height: 0; opacity: 0; visibility: hidden;
+  transition: opacity 0.18s ease, padding 0.32s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s linear 0.32s;
+}
+.faq-item.open .faq-answer {
+  max-height: none; opacity: 1; visibility: visible;
+  transition: opacity 0.26s ease 0.06s, padding 0.32s cubic-bezier(0.32, 0.72, 0, 1), visibility 0s;
+}
+main details.klappt-zu > summary::after { content: "+"; }
+
+/* ---- Zähler: springt einmal auf, wenn sich die Zahl ändert --------------- */
+@keyframes zaehlerPop { 0% { transform: scale(0.55); } 45% { transform: scale(1.22); } 100% { transform: scale(1); } }
+.nav-cart-badge.bump, #stickyCount.bump { animation: zaehlerPop 0.4s cubic-bezier(0.3, 0.9, 0.3, 1); }
+#stickyCount { display: inline-block; }
+
+/* ---- Einblenden beim Scrollen: wartet unterhalb des Bildes --------------- */
+.rv-warte { opacity: 0; }
+.rv-warte:focus-within { opacity: 1; }
+@media print { .rv-warte { opacity: 1 !important; transition: none !important; } }
+
+/* ---- Code-Feld: ein Eingabefeld, darunter sechs gezeichnete Zellen ------- */
+.code-zellen { display: none; }
+.fein .code-feld { position: relative; max-width: 21rem; margin-inline: auto; }
+.fein .code-feld > .form-input {
+  position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; min-height: 0; padding: 0;
+  background: transparent; border-color: transparent; color: transparent; caret-color: transparent;
+  -webkit-text-fill-color: transparent; letter-spacing: 0; font-size: max(1rem, 16px);
+}
+.fein .code-feld > .form-input::placeholder { color: transparent; }
+.fein .code-feld > .form-input::selection { background: transparent; }
+.fein .code-feld > .form-input:autofill { transition: background-color 9999s; }
+.fein .code-zellen { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.45rem; }
+.code-zellen > span {
+  display: grid; place-items: center; position: relative; height: 3.4rem;
+  font: 600 1.5rem/1 ui-monospace, Menlo, monospace; color: var(--color-cream);
+  background: var(--color-bg); border: 1px solid var(--color-border-bright); border-radius: var(--radius-sm, 10px);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.code-zellen > .voll { animation: codeZelle 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
+.code-zellen > .aktiv { border-color: var(--color-orange); box-shadow: 0 0 0 1px var(--color-orange); }
+.code-zellen > .aktiv::after { content: ''; width: 2px; height: 1.5rem; background: var(--color-cream); animation: codeCursor 1.1s steps(1) infinite; }
+.code-feld > .form-input:disabled + .code-zellen { opacity: 0.5; }
+@keyframes codeZelle { from { transform: scale(0.86); } }
+@keyframes codeCursor { 50% { opacity: 0; } }
+.team-row .code-feld { flex: 1 1 100%; margin-inline: 0; }
+
+/* ---- Navigationslinie: läuft von Punkt zu Punkt, die hintere Kante eilt nach */
+.hat-linie { position: relative; }
+.nav-links.hat-linie a::after, .sk-links.hat-linie a::after { content: none; }
+.linie {
+  position: absolute; bottom: -2px; height: 2px; background: var(--color-orange, #E85A24); pointer-events: none;
+  transform: scaleX(0); transform-origin: left; transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.linie.an { transform: scaleX(1); }
+.linie-rechts { transition: left 0.4s 0.06s cubic-bezier(0.3, 0.9, 0.3, 1), right 0.4s cubic-bezier(0.3, 0.9, 0.3, 1), transform 0.2s; }
+.linie-links { transition: right 0.4s 0.06s cubic-bezier(0.3, 0.9, 0.3, 1), left 0.4s cubic-bezier(0.3, 0.9, 0.3, 1), transform 0.2s; }
+
+/* ---- Reduzierte Bewegung ------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .kopf-klein, .kopf-klein > .nav-inner, .kopf-klein > .sk-innen, .kopf-klein .nav-logo img, .kopf-klein .sk-marke img { transform: none; }
+  .linie, .linie-rechts, .linie-links { transition: none; }
+  .faq-item, .faq-toggle { transition: none; }
+  .faq-answer, .faq-item.open .faq-answer { transition: opacity 0.2s ease; }
+  .code-zellen > .voll, .code-zellen > .aktiv::after { animation: none; }
+  .form-group > label { transition: none; }
+  .nav-cart-badge.bump, #stickyCount.bump { animation: none; }
 }
