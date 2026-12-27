@@ -148,5 +148,28 @@ for (const f of [...ALLE.map((s) => s + '.html'), 'seitenkopf.css', 'feinschliff
 }
 ok('Höhe: Konto und Gruppe mit dvh', /max-height:88vh;max-height:88dvh/.test(H) && /max-height:86vh;max-height:86dvh/.test(H));
 
+/* ---- Lesbarkeit: weiße Schrift nur auf dem dunkleren Orange ---- */
+// Nimmt ganze @media-(hover: hover)-Blöcke heraus: was dort steht, gilt nie am Handy.
+function ohneHover(css) {
+  let aus = '', i = 0; const auf = /@media[^{]*\(hover:\s*hover\)[^{]*\{/g; let m;
+  while ((m = auf.exec(css))) {
+    aus += css.slice(i, m.index); let t = 1, j = auf.lastIndex;
+    while (t && j < css.length) { if (css[j] === '{') t++; else if (css[j] === '}') t--; j++; }
+    i = auf.lastIndex = j;
+  }
+  return aus + css.slice(i);
+}
+const HANDY = ohneHover(IDX);
+// Reine Zeichen und Pfeile brauchen 3:1, das helle Orange hat mit Weiß 3,55:1.
+const NUR_ZEICHEN = ['.reviews-nav:hover', '.faq-item.open .faq-toggle', '.social-links a:hover', '.sig-arrow:active'];
+const zuHell = [...IDX.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => /background(-color)?:\s*var\(--color-orange(-bright)?\)/.test(m[2]) && /(^|[;\s])color:\s*(#fff|white)\b/i.test(m[2]))
+  .map((m) => m[1].trim().replace(/\s+/g, ' ')).filter((s) => !NUR_ZEICHEN.includes(s) && s !== '.btn-primary:hover');
+ok('Lesbarkeit: keine weiße Schrift auf hellem Orange', !zuHell.length, zuHell.join(' | '));
+for (const k of ['.btn-primary', '.upsell-confirm']) {
+  const haengt = [...HANDY.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1].trim() === k + ':hover' && /--color-orange-bright/.test(m[2]));
+  ok('Lesbarkeit: ' + k + ' bleibt nach dem Tippen dunkel (heller Hover nur mit Maus)', !haengt.length);
+}
+ok('Pille: „Halal“ sitzt mittig, auch wenn sie so hoch wie der Allergen-Knopf wird', /\.info-badge-halal\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;\s*line-height:\s*1\.25;/.test(IDX));
+
 console.log(schlecht ? `${gut} ok, ${schlecht} Fehler` : `Alle ${gut} Prüfungen bestanden`);
 process.exit(schlecht ? 1 : 0);

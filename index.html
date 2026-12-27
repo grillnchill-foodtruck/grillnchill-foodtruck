@@ -1475,12 +1475,11 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   color: #fff;
   box-shadow: 0 8px 24px rgba(232, 90, 36, 0.35);
 }
-.btn-primary:hover {
-  background: var(--color-orange-bright);
-  color: #fff;
-}
+.btn-primary:hover { color: #fff; }
+/* Heller nur mit Maus: am Handy bleibt :hover nach dem Tippen stehen, und weiße
+   Schrift auf dem hellen Orange ist schwer zu lesen. */
 @media (hover: hover) and (pointer: fine) {
-  .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 14px 32px rgba(232, 90, 36, 0.5); }
+  .btn-primary:hover { background: var(--color-orange-bright); transform: translateY(-2px); box-shadow: 0 14px 32px rgba(232, 90, 36, 0.5); }
 }
 .btn-primary:active { transform: translateY(0); }
 .btn-secondary {
@@ -1869,6 +1868,10 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   font-weight: 800;
 }
 .info-badge-halal {
+  /* Wird so hoch wie der Allergen-Knopf daneben, das Wort bleibt mittig. Enge
+     Zeile, weil Chrome die lockere bei dieser Schriftgröße um 1 px verrundet. */
+  display: inline-flex; align-items: center;
+  line-height: 1.25; min-height: calc(1.6em + 0.4rem + 2px);
   background: rgba(109, 190, 69, 0.18);
   color: #8dd960;
   border: 1px solid rgba(109, 190, 69, 0.4);
@@ -1990,7 +1993,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   font-size: 0.8rem; padding: 0.45rem 0.7rem; border-radius: 999px; white-space: nowrap;
 }
 .add-btn {
-  background: var(--color-orange);
+  background: var(--color-orange-solid);
   color: #fff;
   width: 44px; height: 44px;      /* Daumenmaß */
   border-radius: 50%;
@@ -2010,14 +2013,14 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   display: flex; align-items: center;
   background: var(--color-bg);
   border-radius: var(--radius-full);
-  border: 1px solid var(--color-orange);
+  border: 1px solid var(--color-orange-solid);
   padding: 3px;
   gap: 2px;
 }
 .qty-control button {
   width: 38px; height: 38px;
   border-radius: 50%;
-  background: var(--color-orange);
+  background: var(--color-orange-solid);
   color: #fff;
   font-weight: 700;
   font-size: 1.1rem;
@@ -2198,7 +2201,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   justify-content: center;
   transition: background .15s, color .15s;
 }
-.qty-stepper button:hover { background: var(--color-orange); color: #fff; }
+.qty-stepper button:hover { background: var(--color-orange-solid); color: #fff; }
 .qty-stepper span {
   min-width: 2.4rem;
   text-align: center;
@@ -2209,7 +2212,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .upsell-confirm {
   display: block;
   width: 100%;
-  background: var(--color-orange);
+  background: var(--color-orange-solid);
   color: #fff;
   border: none;
   border-radius: var(--radius-md);
@@ -2221,7 +2224,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   transition: background .15s, transform .1s;
   font-family: inherit;
 }
-.upsell-confirm:hover { background: var(--color-orange-bright); }
+@media (hover: hover) and (pointer: fine) { .upsell-confirm:hover { background: var(--color-orange-bright); } }
 .upsell-confirm:active { transform: scale(0.98); }
 /* Aktions-Buttons bleiben beim Scrollen immer am unteren Modal-Rand sichtbar */
 .upsell-actions {
@@ -2681,7 +2684,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
    Sitzt halb ueber der Oberkante des Knopfs, CI-Orange, bewusst klein. */
 .last-login-chip {
   position: absolute; top: -9px; right: 14px; z-index: 2;
-  background: var(--color-orange); color: #fff;
+  background: var(--color-orange-solid); color: #fff;
   font-size: 0.6rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase;
   padding: 0.18rem 0.55rem; border-radius: 999px;
   box-shadow: 0 2px 8px rgba(0,0,0,0.35);
@@ -3010,7 +3013,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .cart-upsell-add {
   position: absolute; top: 0.4rem; right: 0.4rem;
   width: 22px; height: 22px; border-radius: 50%;
-  background: var(--color-orange); color: #fff;
+  background: var(--color-orange-solid); color: #fff;
   display: flex; align-items: center; justify-content: center;
   font-size: 1rem; font-weight: 700; line-height: 1;
   z-index: 1;
@@ -5327,7 +5330,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
 }
 
 /* ---------- Marken-Details: Selektion, Scrollbar, Fokus, Anker ---------- */
-::selection { background: var(--color-orange); color: #fff; }
+::selection { background: var(--color-orange-solid); color: #fff; }
 html { scrollbar-color: var(--color-orange-deep) var(--color-bg); scrollbar-width: thin; }
 ::-webkit-scrollbar { width: 10px; }
 ::-webkit-scrollbar-track { background: var(--color-bg); }
@@ -5624,7 +5627,7 @@ body:has(#dipOverlay.open) .cart-fab { display: none; }
   transition: border-color .15s, color .15s, background .15s;
 }
 .cfun-chip:hover { border-color: var(--color-orange); color: var(--color-cream); }
-.cfun-chip.active { background: var(--color-orange); border-color: var(--color-orange); color: #fff; }
+.cfun-chip.active { background: var(--color-orange-solid); border-color: var(--color-orange-solid); color: #fff; }
 .cfun-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 .cfun-card {
   min-height: 58px; padding: .7rem .8rem; border-radius: var(--radius-sm);
@@ -6512,7 +6515,7 @@ body.onb-lock { overflow: hidden; }
 .undo-toast span { overflow: hidden; text-overflow: ellipsis; }
 .undo-toast button {
   min-height: 44px; padding: 0 1.1rem; border: none; border-radius: 999px;
-  background: var(--color-orange); color: #fff; font: inherit; font-weight: 800; cursor: pointer;
+  background: var(--color-orange-solid); color: #fff; font: inherit; font-weight: 800; cursor: pointer;
 }
 .undo-toast button:active { transform: scale(0.96); }
 /* ====================================================================
