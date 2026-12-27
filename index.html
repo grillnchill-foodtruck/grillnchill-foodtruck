@@ -685,11 +685,14 @@
   --color-orange-deep: #8B2E0F;
   --color-text: #F5E9D0;
   --color-text-muted: #9A8E7A;
-  --color-border: #2A2520;
-  --color-border-bright: #3A332C;
-  --color-success: #6DBE45;
-  --color-error: #E04848;     /* nur Fehler und Löschen (UX-Regel 13) */
-  --color-warn: #F2A93B;      /* Hinweise: Pause, Mindestbestellwert */
+  /* Rahmen: Creme der Marke, halbtransparent. So passt die Linie auf jede Fläche. */
+  --color-border: rgba(245, 233, 208, 0.10);          /* Trennlinien, Karten */
+  --color-border-bright: rgba(245, 233, 208, 0.18);   /* Eingabefelder, Knöpfe */
+  /* Statusfarben: alle drei gleich hell (OKLCH L 0,72), auf jeder Fläche über 4,5:1 */
+  --color-success: #6BBD44;
+  --color-error: #F47A79;     /* nur Fehler und Löschen (UX-Regel 13) */
+  --color-error-solid: #C52B30;  /* Lösch-Fläche unter weißem Zeichen (5,6:1) */
+  --color-warn: #D9952A;      /* Hinweise: Pause, Mindestbestellwert */
   --color-yellow: #FFC93C;
 
   --font-display: 'Bowlby One', 'GNC Display Ext', 'Anton', Impact, sans-serif;
@@ -711,6 +714,30 @@
   --safe-top: env(safe-area-inset-top, 0px);
 
   --tap: 48px; /* minimum touch target */
+}
+/* Dieselbe Palette in OKLCH: L ist die empfundene Helligkeit, gleiche Rollen haben
+   gleiches L. Browser ohne OKLCH behalten die Hex-Werte oben. Beide Listen
+   zusammen ändern, werkzeug/details-test.js rechnet sie gegeneinander nach. */
+@supports (color: oklch(0 0 0)) {
+  :root {
+    --color-bg: oklch(0.1448 0 0);
+    --color-bg-elev: oklch(0.1913 0 0);
+    --color-bg-card: oklch(0.2264 0 0);
+    --color-bg-soft: oklch(0.2545 0.0059 56.1);
+    --color-cream: oklch(0.937 0.0355 85.4);
+    --color-cream-dim: oklch(0.8882 0.0411 86.7);
+    --color-orange: oklch(0.6465 0.1874 39.1);
+    --color-orange-solid: oklch(0.5775 0.1777 38.2);
+    --color-orange-bright: oklch(0.7258 0.1782 43.2);
+    --color-orange-deep: oklch(0.4358 0.1329 37.3);
+    --color-text: oklch(0.937 0.0355 85.4);
+    --color-text-muted: oklch(0.6517 0.0321 80.6);
+    --color-success: oklch(0.72 0.175 137);
+    --color-error: oklch(0.72 0.15 22);
+    --color-error-solid: oklch(0.54 0.1898 24.9);
+    --color-warn: oklch(0.72 0.14 73);
+    --color-yellow: oklch(0.8613 0.1592 86.4);
+  }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -1034,7 +1061,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .team-box summary::after { content: ''; width: 7px; height: 7px; margin-left: .5rem; border-right: 1.6px solid currentColor; border-bottom: 1.6px solid currentColor; transform: rotate(45deg) translateY(-2px); transition: transform .2s var(--ease-out); }
 .team-box[open] summary::after { transform: rotate(-135deg) translateY(-1px); }
 .team-hint { margin: 0 0 .6rem; font-size: .8rem; color: var(--color-cream-dim); line-height: 1.5; }
-.team-ok { margin: 0 0 .35rem; font-size: .86rem; color: var(--color-success, #6DBE45); font-weight: 700; }
+.team-ok { margin: 0 0 .35rem; font-size: .86rem; color: var(--color-success); font-weight: 700; }
 .team-row { display: flex; gap: .5rem; align-items: stretch; flex-wrap: wrap; }
 .team-row .form-input { flex: 1; min-width: 8rem; letter-spacing: .25em; font-family: ui-monospace, Menlo, monospace; text-align: center; }
 .team-row .mini-btn { min-height: 44px; }
@@ -1244,6 +1271,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
    ============================================ */
 .hero {
   min-height: calc(100vh - 80px);
+  min-height: calc(100svh - 80px);
   display: flex;
   align-items: center;
   position: relative;
@@ -2372,7 +2400,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   align-items: center;
   justify-content: flex-end;
   padding-right: 1.3rem;
-  background: var(--color-error, #E04848);
+  background: var(--color-error-solid);
   color: #fff;
   opacity: 0;                     /* wird während der Geste hochgeblendet */
 }
@@ -2381,7 +2409,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   transform: scale(var(--trash-scale, 0.85));
   transform-origin: center;
 }
-.cart-swipe.swipe-armed .cart-swipe-action { background: var(--color-error, #E04848); }
+.cart-swipe.swipe-armed .cart-swipe-action { background: var(--color-error-solid); }
 /* Reduzierte Bewegung: Geste bleibt nutzbar, nur ohne Feder-Nachschwingen */
 @media (prefers-reduced-motion: reduce) {
   .cart-swipe .cart-item { will-change: auto; }
@@ -2469,16 +2497,16 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   margin: 0 0 0.75rem;
   padding: 0.65rem 0.85rem;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(242, 169, 59, 0.45);
+  border: 1px solid rgba(217, 149, 42, 0.45);
   border-left: 3px solid var(--color-warn);
-  background: rgba(242, 169, 59, 0.1);
+  background: rgba(217, 149, 42, 0.1);
   color: var(--color-cream);
   font-size: 0.84rem;
   font-weight: 600;
   line-height: 1.45;
 }
 /* Echte Fehler (Pflichtfeld fehlt, Bestellung gescheitert) bleiben rot */
-.cart-warn-banner.ist-fehler { border-color: rgba(224, 72, 72, 0.45); border-left-color: var(--color-error); background: rgba(224, 72, 72, 0.1); }
+.cart-warn-banner.ist-fehler { border-color: rgba(244, 122, 121, 0.45); border-left-color: var(--color-error); background: rgba(244, 122, 121, 0.1); }
 /* Prüfzustand: Online-Zahlung ungeklärt, Bestellen gesperrt (zahlungPruefBoxSync).
    Ruhig und klar: eine Aussage, ein Knopf, Tippziel mindestens 44 px. */
 .cart-warn-banner.zahl-pruef { display: block; }
@@ -2494,7 +2522,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .btn.zahl-gesperrt { transform: none !important; box-shadow: none !important; }
 /* Fehlerbox der Online-Zahlung (zahlungFehlerBox) */
 .sumup-error-box {
-  background: rgba(224, 72, 72, 0.12); border: 1px solid rgba(224, 72, 72, 0.4); color: #ffb0b0;
+  background: rgba(244, 122, 121, 0.12); border: 1px solid rgba(244, 122, 121, 0.4); color: #ffb0b0;
   padding: 1rem; border-radius: var(--radius-sm); font-size: 0.88rem; margin: 1rem 0; line-height: 1.5;
 }
 .sumup-error-box .seb-titel { color: var(--color-error); display: block; margin-bottom: 0.4rem; }
@@ -2574,18 +2602,18 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   .grp-discard-btn:hover {
     border-color: var(--color-error);
     color: var(--color-error);
-    background: rgba(224, 72, 72, 0.08);
+    background: rgba(244, 122, 121, 0.08);
   }
 }
 @media (prefers-reduced-motion: reduce) { .mini-btn:active, .grp-discard-btn:active { transform: none; } }
 /* Konto loeschen ist nicht umkehrbar – das sagt der Knopf schon vor dem Tippen. */
-.mini-btn-danger { border-color: rgba(224, 72, 72, 0.45); color: rgba(255, 176, 176, 0.9); }
+.mini-btn-danger { border-color: rgba(244, 122, 121, 0.45); color: rgba(255, 176, 176, 0.9); }
 @media (hover: hover) and (pointer: fine) {
-  .mini-btn-danger:hover { border-color: var(--color-error); color: var(--color-error); background: rgba(224,72,72,0.1); }
+  .mini-btn-danger:hover { border-color: var(--color-error); color: var(--color-error); background: rgba(244, 122, 121, 0.1); }
 }
 /* Stehende Bestellungen im Konto */
 .standing-item {
-  background: var(--color-bg-elev);
+  background: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: 10px;
   padding: 0.7rem 0.8rem;
@@ -2668,7 +2696,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 /* Die Karte trägt Inline-Stile (Breite, Höhe, Innenabstand), darum !important */
 #accountOverlay.al-an > div {
   width: 400px !important; max-width: 100% !important;
-  height: min(760px, 92dvh); max-height: none !important;
+  height: min(760px, 92vh); height: min(760px, 92dvh); max-height: none !important;
   display: flex; flex-direction: column;
   padding: 0 !important; overflow: hidden !important;
 }
@@ -2694,7 +2722,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 /* Oben dunkler für X und Zahnrad, unten weich in die Karte */
 .al-medien::before, .al-medien::after { content: ''; position: absolute; left: 0; right: 0; z-index: 1; pointer-events: none; }
 .al-medien::before { top: 0; height: 112px; background: linear-gradient(rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0)); }
-.al-medien::after { bottom: 0; height: 46%; background: linear-gradient(rgba(28, 28, 28, 0), var(--color-bg-card) 92%); }
+.al-medien::after { bottom: 0; height: 46%; background: linear-gradient(transparent, var(--color-bg-elev) 92%); }
 
 .al-unten {
   position: relative; z-index: 2; flex: none;
@@ -2702,7 +2730,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   margin-top: -3.25rem;
   padding: 0 1.4rem calc(0.9rem + env(safe-area-inset-bottom, 0px));
   /* deckt die letzte Pixelreihe des Videos ab (eigene Ebene, rundet anders) */
-  background: linear-gradient(rgba(28, 28, 28, 0), var(--color-bg-card) 2.5rem);
+  background: linear-gradient(transparent, var(--color-bg-elev) 2.5rem);
 }
 .al-logo { width: 72px; height: 72px; display: block; filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.45)); }
 .al-wege { width: 100%; max-width: 400px; display: grid; gap: 12px; }
@@ -2766,7 +2794,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 @media (max-width: 640px) {
   #accountOverlay.al-an { align-items: stretch !important; padding: 0 !important; }
   #accountOverlay.al-an > div {
-    width: 100% !important; height: 100dvh; max-height: none !important;
+    width: 100% !important; height: 100vh; height: 100dvh; max-height: none !important;
     border-radius: 0 !important; border: 0 !important; padding: 0 !important;
   }
   #accountOverlay.al-an > div::before { display: none !important; }
@@ -2788,7 +2816,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
    geschütztem Leerzeichen am Betrag. Auf schmalen Handys bricht der Knopf
    in zwei Zeilen um, damit links genug Platz für Art und Betrag bleibt. */
 .acc-ords { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 0.9rem; container-type: inline-size; }
-.acc-ord { background: var(--color-bg-elev); border: 1px solid var(--color-border); border-radius: 12px; padding: 0.6rem 0.6rem 0.6rem 0.85rem; }
+.acc-ord { background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 12px; padding: 0.6rem 0.6rem 0.6rem 0.85rem; }
 .acc-ord-row { display: flex; align-items: center; gap: 0.75rem; }
 .acc-ord-info {
   flex: 1; min-width: 0; min-height: 44px;
@@ -2821,7 +2849,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 /* Gespeicherte Adresse: Name, Anschrift und die beiden Aktionen. */
 .acc-adr {
   display: flex; align-items: center; gap: 0.5rem;
-  background: var(--color-bg-elev);
+  background: var(--color-bg-card);
   border: 1px solid var(--color-border);
   border-radius: 10px;
   padding: 0.6rem 0.7rem;
@@ -2844,7 +2872,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .acc-adr-act:active { transform: scale(0.9); }
 @media (hover: hover) and (pointer: fine) {
   .acc-adr-act:hover { color: var(--color-cream); border-color: var(--color-border-bright); }
-  .acc-adr-act.act-del:hover { color: var(--color-error); border-color: rgba(224,72,72,0.5); }
+  .acc-adr-act.act-del:hover { color: var(--color-error); border-color: rgba(244, 122, 121, 0.5); }
 }
 @media (prefers-reduced-motion: reduce) { .acc-adr-act:active { transform: none; } }
 
@@ -2931,7 +2959,14 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   padding-bottom: 0.35rem;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
+  /* Weiche Kante nur auf der Seite, an der noch Karten kommen (leisteWeich) */
+  --fade-l: 0px;
+  --fade-r: 0px;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 var(--fade-l), #000 calc(100% - var(--fade-r)), transparent 100%);
 }
+.cart-upsell-row.more-l { --fade-l: 24px; }
+.cart-upsell-row.more-r { --fade-r: 32px; }
 .cart-upsell-row::-webkit-scrollbar { display: none; }
 .cart-upsell-card {
   position: relative;
@@ -3026,7 +3061,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   border-top: 1px solid var(--color-border);
   padding: 1rem 1.2rem;
   padding-bottom: calc(1rem + var(--safe-bottom));
-  background: var(--color-bg);
+  background: var(--color-bg-elev);
 }
 /* Fuß am Ende des Scrollbereichs (kassenFussPruefen): bündig bis zum Rand */
 #cartBody > .cart-footer { margin: 1.1rem -1.2rem -1.1rem; }
@@ -3176,7 +3211,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   right: 0;
   width: auto;
   max-width: none;
-  background: var(--color-bg-elev);
+  background: var(--color-bg-soft);   /* schwebt über einer Karte, also heller als sie */
   border: 1px solid var(--color-border-bright);
   border-radius: var(--radius-sm);
   padding: 0.6rem 0.7rem;
@@ -3398,7 +3433,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   min-height: 44px;
   padding: 0.7rem 0.9rem;
   background: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-bright);
   border-radius: var(--radius-sm);
   color: var(--color-cream);
   font-size: max(1rem, 16px); /* kein Auto-Zoom auf iOS */
@@ -3563,7 +3598,7 @@ body.app-forced .app-tabbar { display: flex; }
 .push-optin.show { opacity: 1; transform: none; pointer-events: auto; }
 .push-optin-card {
   max-width: 420px; margin: 0 auto;
-  background: var(--color-charcoal, #1d1d1b);
+  background: var(--color-bg-elev);
   border: 1px solid var(--color-border);
   border-radius: 16px; padding: 1.1rem 1.15rem 1.05rem;
   box-shadow: 0 12px 40px rgba(0,0,0,.45);
@@ -3705,7 +3740,7 @@ body.body-scroll-locked .sticky-cart { display: none !important; }
   width: 100%;
   padding: 0.85rem 1rem;
   background: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-bright);
   border-radius: var(--radius-sm);
   color: var(--color-cream);
   font-size: max(1rem, 16px);   /* unter 16 px zoomt iOS beim Antippen heran */
@@ -3745,7 +3780,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
   display: flex; gap: 0.5rem; align-items: center;
   padding: 0.85rem 0.8rem;
   background: var(--color-bg);
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-border-bright);
   border-radius: var(--radius-sm);
   cursor: pointer;
   font-size: 0.88rem;
@@ -3825,7 +3860,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
 .kw-sicher svg { width: 14px; height: 14px; flex: none; }
 .kw-zurueck { margin-top: 0.6rem; }
 .kw-zurueck[aria-disabled="true"] { opacity: 0.55; cursor: not-allowed; }
-.bp-karte { background: var(--color-bg-elev); border: 1px solid var(--color-border); border-radius: 12px; padding: 0.8rem 0.9rem; margin-bottom: 0.9rem; }
+.bp-karte { background: var(--color-bg-card); border: 1px solid var(--color-border); border-radius: 12px; padding: 0.8rem 0.9rem; margin-bottom: 0.9rem; }
 .bp-karte.hat { border-color: var(--color-yellow); background: rgba(255, 201, 60, 0.07); }
 .bp-kopf { display: flex; align-items: center; gap: 0.55rem; margin-bottom: 0.35rem; font-weight: 700; font-size: 0.88rem; color: var(--color-cream); }
 .bp-kopf svg { width: 20px; height: 20px; flex: none; color: var(--color-yellow); }
@@ -4486,7 +4521,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
 }
 
 .contact-line { display: inline-flex; align-items: center; gap: 0.5rem; max-width: 100%; overflow-wrap: anywhere; }
-.contact-line svg { width: 16px; height: 16px; flex: none; opacity: 0.75; }
+.contact-line svg { width: 16px; height: 16px; flex: none; opacity: 0.75; stroke-width: calc(var(--strich-fett) * 1px * 24 / 16); }   /* 24er-Zeichnung auf 16 px */
 
 .hours-card {
   background: var(--color-bg-card);
@@ -5006,6 +5041,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
   max-width: 660px; /* Rechtstexte: ~70 Zeichen je Zeile statt ~90 */
   width: 100%;
   max-height: 88vh;
+  max-height: 88dvh;
   overflow-y: auto;
   position: relative;
   -webkit-overflow-scrolling: touch;
@@ -5186,7 +5222,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
 .status-flame .flame-body {
   fill: none;
   stroke: currentColor;
-  stroke-width: 1.5;
+  stroke-width: calc(var(--strich-fett) * 1px * 20 / 16);   /* 20er-Zeichnung auf 16 px */
   stroke-linejoin: round;
 }
 .status-flame .flame-core { fill: none; opacity: 0; }
@@ -5478,7 +5514,8 @@ body:has(#dipOverlay.open) .cart-fab { display: none; }
     left: 0; right: 0; bottom: 0;
     width: 100%;
     max-width: none;
-    height: min(92dvh, 92vh);
+    height: 92vh;
+    height: 92dvh;
     border-left: none;
     border-top: 1px solid var(--color-border-bright);
     border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -6621,15 +6658,20 @@ a.hero-badge-discount { text-decoration: none; background: var(--color-orange-so
    ==================================================================== */
 @media (max-width: 519px) {
   .menu-grid { gap: 0.7rem; }
+  /* Ecken in Ecken: innen = außen minus Abstand minus Rahmen, damit beide
+     Rundungen denselben Mittelpunkt haben */
   .menu-card {
+    --karte-radius: 22px;
+    --foto-abstand: 0.85rem;
+    border-radius: var(--karte-radius);
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);   /* auto: Spalte = Foto plus Rand, Text hält Abstand */
     align-items: start;
   }
   .menu-card-img {
     width: 88px; height: 88px; aspect-ratio: 1;
-    margin: 0.85rem 0 0.85rem 0.85rem;
-    border-radius: 14px;
+    margin: var(--foto-abstand) 0 var(--foto-abstand) var(--foto-abstand);
+    border-radius: max(0px, calc(var(--karte-radius) - var(--foto-abstand) - 1px));
     font-size: 2.4rem;
   }
   .menu-card-img > span[style] { font-size: 2.6rem !important; }   /* Emoji der Dips */
@@ -6666,7 +6708,8 @@ a.hero-badge-discount { text-decoration: none; background: var(--color-orange-so
 }
 /* Schmale Telefone (iPhone SE, kleine Android): Foto 72 px, mehr Platz für Text */
 @media (max-width: 380px) {
-  .menu-card-img { width: 72px; height: 72px; margin: 0.8rem 0 0.8rem 0.75rem; border-radius: 12px; }
+  .menu-card { --foto-abstand: 0.8rem; }
+  .menu-card-img { width: 72px; height: 72px; }
   .menu-card-img > span[style] { font-size: 2.1rem !important; }
   .menu-card-body { padding: 0.9rem 0.8rem 0.85rem 0.75rem; }
   .menu-card-title { font-size: 0.98rem; }
@@ -6749,6 +6792,15 @@ body { background-image: none; }
 /* Bewegung: Ohne Skript stehen alle Inhalte da. Das Einblenden beim Scrollen
    macht feinschliff.js, nur für das, was beim Laden unter dem Bild liegt. */
 .reveal, .reveal.visible, .rv { opacity: 1; transform: none; }
+
+/* Verläufe zwischen kräftigen Farben in OKLCH gemischt. Hinter @supports, weil ein
+   unbekannter Verlauf mit var() sonst die ganze Fläche leert. */
+@supports (background: linear-gradient(in oklch, red, blue)) {
+  .scroll-progress { background: linear-gradient(in oklch 90deg, var(--color-orange-deep), var(--color-orange), var(--color-yellow)); }
+  .review-avatar { background: linear-gradient(in oklch 135deg, var(--color-orange), var(--color-orange-deep)); }
+  .onb-demo-track span { background: linear-gradient(in oklch 135deg, rgba(232, 90, 36, 0.62), rgba(139, 46, 15, 0.62)); }
+  .onb-demo-track span:nth-child(2) { background: linear-gradient(in oklch 135deg, rgba(255, 201, 60, 0.55), rgba(232, 90, 36, 0.5)); }
+}
 
 /* Dip-Becher statt Emoji: Pappbecher mit Soße, in Code gezeichnet.
    Größe über font-size (1em = 16 px bei voller Größe). */
@@ -8124,7 +8176,7 @@ if (typeof window.t !== 'function') {
 
 <!-- Kundenkonto: Overlay (Login-/Profil-Ansicht wird per JS in #accountBody gerendert) -->
 <div id="accountOverlay" role="dialog" aria-modal="true" aria-labelledby="accountTitle" data-on-click="if(event.target===this)closeAccountOverlay()" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(6,5,4,0.78);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:1rem;">
-  <div style="background:var(--color-bg-card,#17140F);border:1px solid var(--color-border,#2E2820);border-radius:16px;max-width:460px;width:100%;max-height:88vh;overflow:auto;position:relative;padding:1.5rem 1.4rem;">
+  <div style="background:var(--color-bg-elev);border:1px solid var(--color-border);border-radius:16px;max-width:460px;width:100%;max-height:88vh;max-height:88dvh;overflow:auto;position:relative;padding:1.5rem 1.4rem;">
     <button type="button" data-on-click="closeAccountOverlay()" aria-label="Schließen" data-i18n-aria="a11y.close" class="sheet-close">×</button>
     <h3 id="accountTitle" style="font-family:var(--font-display);font-weight:400;font-size:1.15rem;margin:0 0 1rem;padding-right:2rem;" data-i18n="acc.title">Mein Konto</h3>
     <div id="accountBody"></div>
@@ -8133,7 +8185,7 @@ if (typeof window.t !== 'function') {
 
 <!-- Gruppenbestellung: Overlay (Host-/Teilnehmer-Ansicht wird per JS in #groupBody gerendert) -->
 <div id="groupOverlay" role="dialog" aria-modal="true" aria-labelledby="groupTitle" data-on-click="if(event.target===this)closeGroupOverlay()" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(6,5,4,0.78);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:1rem;">
-  <div style="background:var(--color-bg-card,#17140F);border:1px solid var(--color-border,#2E2820);border-radius:16px;max-width:460px;width:100%;max-height:86vh;overflow:auto;position:relative;padding:1.5rem 1.4rem;">
+  <div style="background:var(--color-bg-elev);border:1px solid var(--color-border);border-radius:16px;max-width:460px;width:100%;max-height:86vh;max-height:86dvh;overflow:auto;position:relative;padding:1.5rem 1.4rem;">
     <button type="button" data-on-click="closeGroupOverlay()" aria-label="Schließen" data-i18n-aria="a11y.close" class="sheet-close">×</button>
     <h3 id="groupTitle" style="font-family:var(--font-display,'Bowlby One');font-weight:400;font-size:1.15rem;margin:0 0 1rem;padding-right:2rem;" data-i18n="grp.title">Gruppenbestellung</h3>
     <div id="groupBody"></div>
@@ -9057,7 +9109,7 @@ function accSettingsHtml() {
   // Direkt hier aktivieren – ohne Umweg über den Footer, damit es auch in der App geht
   const pushState = typeof gncPushState === 'function' ? gncPushState() : 'unsupported';
   const pushHtml = pushState === 'on'
-    ? `<p style="margin:0 0 .9rem;font-size:.85rem;color:var(--color-success, #6DBE45);">✓ ${t('push.done')}</p>`
+    ? `<p style="margin:0 0 .9rem;font-size:.85rem;color:var(--color-success);">✓ ${t('push.done')}</p>`
     : pushState === 'off'
       ? `<button type="button" class="acc-push-btn" data-on-click="accEnablePush(this)">${t('push.enable')}</button>`
       : `<p style="margin:0 0 .9rem;font-size:.8rem;color:var(--color-text-muted);">${pushState === 'blocked' ? t('push.denied') : t('acc.set_push_na')}</p>`;
@@ -9402,7 +9454,7 @@ async function socialLoginFinish(anbieter, idToken, name) {
 async function accRequestCode(btn) {
   const inp = document.getElementById('accEmail');
   const email = (inp.value || '').trim().toLowerCase();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { inp.style.borderColor = 'var(--color-red, #E04848)'; return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { inp.style.borderColor = 'var(--color-error)'; return; }
   return withBusy(btn, async () => {
     accLoginEmail = email;
     inp.disabled = true;
@@ -9456,7 +9508,7 @@ function flashAccMsg(msg, anchor) {
   n.id = 'accMsg';
   n.className = 'acc-msg';
   n.setAttribute('role', 'alert');
-  n.style.cssText = 'color:var(--color-red,#E04848);font-size:0.8rem;margin:0.7rem 0 0;text-align:center;';
+  n.style.cssText = 'color:var(--color-error);font-size:0.8rem;margin:0.7rem 0 0;text-align:center;';
   n.textContent = msg;
   if (anchor && anchor.isConnected && el.contains(anchor)) {
     // In einer Flex-Zeile (Feld + Knopf) unter die ganze Zeile, nicht daneben
@@ -9532,7 +9584,7 @@ function renderAccProfile(el) {
     ${passKarteHtml(p)}
     <div id="accBadges" class="acc-badges"></div>
     ${p.qrToken ? `
-    <div style="background:var(--color-bg-elev);border:1px solid var(--color-border);border-radius:12px;padding:0.8rem 0.9rem;margin-bottom:0.9rem;">
+    <div style="background:var(--color-bg-card);border:1px solid var(--color-border);border-radius:12px;padding:0.8rem 0.9rem;margin-bottom:0.9rem;">
       <div style="font-weight:700;font-size:0.85rem;margin-bottom:0.25rem;">${t('acc.qr_title')}</div>
       <p style="font-size:0.75rem;color:var(--color-cream-dim);margin:0 0 0.6rem;line-height:1.5;">${t('acc.qr_text')}</p>
       <div id="accQr" data-on-click="openQrZoom()" role="button" tabindex="0" aria-label="${t('acc.qr_zoom')}" style="background:#fff;border-radius:10px;width:168px;height:168px;margin:0 auto;display:flex;align-items:center;justify-content:center;cursor:zoom-in;"><span style="color:#999;font-size:0.7rem;">…</span></div><p style="text-align:center;font-size:0.68rem;color:var(--color-text-muted);margin:0.45rem 0 0;">${t('acc.qr_zoom')}</p><div id="walletBtns" style="display:none;gap:0.5rem;justify-content:center;align-items:center;margin-top:0.7rem;flex-wrap:wrap;"></div>
@@ -9603,7 +9655,7 @@ ${voll ? `    <div style="margin:0 0 0.3rem;font-weight:700;font-size:0.85rem;">
       <p class="field-note acc-offen" data-felder="accBirthday" role="status" hidden>${t('acc.unsaved')}</p>
     </div>` : ''}
     ${p.refCode ? `
-    <div style="background:var(--color-bg-elev);border:1px solid var(--color-border);border-radius:12px;padding:0.8rem 0.9rem;margin-bottom:0.9rem;">
+    <div style="background:var(--color-bg-card);border:1px solid var(--color-border);border-radius:12px;padding:0.8rem 0.9rem;margin-bottom:0.9rem;">
       <div style="font-weight:700;font-size:0.85rem;margin-bottom:0.25rem;">${t('acc.ref_title')}</div>
       <p style="font-size:0.75rem;color:var(--color-cream-dim);margin:0 0 0.55rem;line-height:1.5;">${t('acc.ref_text')}</p>
       <div style="display:flex;align-items:stretch;gap:0.6rem;flex-wrap:wrap;">
@@ -9762,7 +9814,7 @@ function showSavedToast(msg) {
     '<span></span>';
   n.querySelector('span').textContent = msg;
   n.style.cssText = 'position:fixed;left:50%;bottom:2.2rem;transform:translateX(-50%) translateY(8px);z-index:10001;' +
-    'display:inline-flex;align-items:center;gap:0.45rem;background:#1E2A1A;border:1px solid #6DBE45;color:#9FE07A;' +
+    'display:inline-flex;align-items:center;gap:0.45rem;background:#1E2A1A;border:1px solid var(--color-success);color:#9FE07A;' +
     'font-size:0.85rem;font-weight:700;padding:0.55rem 1rem;border-radius:999px;opacity:0;' +
     'transition:opacity 220ms var(--ease-out), transform 220ms var(--ease-out);box-shadow:0 8px 30px rgba(0,0,0,0.5);pointer-events:none;';
   document.body.appendChild(n);
@@ -9822,7 +9874,7 @@ async function accSaveBirthday(btn) {
   const inp = document.getElementById('accBirthday');
   const val = (inp.value || '').trim();
   if (val && !/^\d{1,2}\.\d{1,2}\.?$/.test(val)) {
-    inp.style.borderColor = 'var(--color-red, #E04848)';
+    inp.style.borderColor = 'var(--color-error)';
     flashAccMsg(t('acc.birthday_ph'), btn);
     return;
   }
@@ -9858,7 +9910,7 @@ async function accSaveProfile(btn) {
 function flashAccMsgOk(msg) {
   const el = document.getElementById('accountBody');
   const n = document.createElement('p');
-  n.style.cssText = 'color:#6DBE45;font-size:0.8rem;margin:0.7rem 0 0;text-align:center;';
+  n.style.cssText = 'color:var(--color-success);font-size:0.8rem;margin:0.7rem 0 0;text-align:center;';
   n.textContent = msg;
   el.appendChild(n);
   setTimeout(() => { try { el.removeChild(n); } catch (e) {} }, 2500);
@@ -11212,7 +11264,7 @@ function modeOffText() {
 function pausedBannerEl() {
   const div = document.createElement('div');
   div.id = 'menuPausedBanner';
-  div.style.cssText = 'grid-column: 1 / -1; background: rgba(242,169,59,0.1); border: 1px solid rgba(242,169,59,0.45); border-radius: var(--radius-md); padding: 1rem 1.2rem; margin-bottom: 0.5rem; line-height: 1.5;';
+  div.style.cssText = 'grid-column: 1 / -1; background: rgba(217, 149, 42, 0.1); border: 1px solid rgba(217, 149, 42, 0.45); border-radius: var(--radius-md); padding: 1rem 1.2rem; margin-bottom: 0.5rem; line-height: 1.5;';
   const msg = (SHOP_STATUS.pauseMessage && SHOP_STATUS.pauseMessage.trim())
     ? SHOP_STATUS.pauseMessage.trim() : t('shop.paused_default');
   const title = document.createElement('strong');
@@ -13607,6 +13659,7 @@ function renderCart() {
         </div>
       </div>
     `;
+    leisteWeich(body.querySelector('.cart-upsell-row'));
 
     if (groupJoin) {
       footer.innerHTML = `
@@ -15130,8 +15183,10 @@ function successNewOrder() {
 /* ====================================================================
    FILTERS
    ==================================================================== */
-(function () {
-  const bar = document.getElementById('menuFilters');
+/* Weiche Kanten einer waagerechten Leiste: more-l und more-r stehen nur an der
+   Seite, an der noch etwas kommt. Genutzt vom Speisekarten-Filter und von den
+   Vorschlägen im Warenkorb (nach jedem Neuaufbau erneut aufrufen). */
+function leisteWeich(bar) {
   if (!bar) return;
   function kanten() {
     const max = bar.scrollWidth - bar.clientWidth;
@@ -15139,10 +15194,11 @@ function successNewOrder() {
     bar.classList.toggle('more-r', max > 2 && bar.scrollLeft < max - 2);
   }
   bar.addEventListener('scroll', kanten, { passive: true });
-  window.addEventListener('resize', kanten);
   if (window.ResizeObserver) new ResizeObserver(kanten).observe(bar);
+  else window.addEventListener('resize', kanten);
   kanten();
-})();
+}
+leisteWeich(document.getElementById('menuFilters'));
 document.getElementById('menuFilters').addEventListener('click', (e) => {
   if (e.target.classList.contains('filter-chip')) {
     const chip = e.target;
@@ -16410,7 +16466,7 @@ function openGroupOverlay() {
 function renderGroupSent() {
   document.getElementById('groupBody').innerHTML = `
     <div style="text-align:center;padding:0.6rem 0 0.2rem;">
-      <div style="width:58px;height:58px;border-radius:50%;background:rgba(109,190,69,0.15);border:2px solid #6DBE45;color:#6DBE45;font-size:1.7rem;line-height:54px;margin:0 auto 0.9rem;">✓</div>
+      <div style="width:58px;height:58px;border-radius:50%;background:rgba(109,190,69,0.15);border:2px solid var(--color-success);color:var(--color-success);font-size:1.7rem;line-height:54px;margin:0 auto 0.9rem;">✓</div>
       <div style="font-family:var(--font-display);font-size:1.35rem;color:var(--color-orange-bright);margin-bottom:0.5rem;">${t('grp.sent_title')}</div>
       <p style="color:var(--color-cream-dim);font-size:0.9rem;margin:0 0 0.6rem;">${t('grp.sent_text').replace('{host}', escG(groupJoin.host || ''))}</p>
       <p style="color:var(--color-text-muted);font-size:0.78rem;margin:0 0 1.2rem;">${t('grp.sent_again')}</p>

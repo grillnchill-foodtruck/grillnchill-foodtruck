@@ -57,7 +57,7 @@ if (feder) {
   ok('Sheet: Feder schwingt sichtbar, aber höchstens 3 % über', spitze > 1.005 && spitze < 1.03);
 }
 ok('Sheet: Browser ohne linear() behalten die alte Kurve', /@supports \(transition-timing-function: linear\(0, 1\)\)/.test(CSS));
-ok('Sheet: unter dem überschwingenden Sheet klafft keine Lücke', /box-shadow: 0 60px 0 0 var\(--sheet-grund/.test(CSS));
+ok('Sheet: unter dem überschwingenden Sheet klafft keine Lücke', /box-shadow: var\(--kante-oben\), 0 60px 0 0 var\(--fenster-grund/.test(CSS));
 ok('Sheet: Schließen fährt nach unten hinaus', /allow-discrete/.test(CSS));
 
 /* 4. Feldnamen */

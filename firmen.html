@@ -103,9 +103,9 @@
 </script>
 <style>
   :root{
-    --bg:#0C0B09; --card:#17140F; --card2:#1D1913; --border:#2E2820;
+    --bg:#0C0B09; --card:#17140F; --card2:#1D1913; --border:rgba(245,233,208,.10); --border2:rgba(245,233,208,.18);
     --cream:#F5E9D0; --dim:#C9BCA4; --muted:#8F8471;
-    --orange:#E85A24; --orange-b:#FF7A3D; --orange-s:#CC4715; --yellow:#FFC93C; --green:#6DBE45;
+    --orange:#E85A24; --orange-b:#FF7A3D; --orange-s:#CC4715; --yellow:#FFC93C; --green:#6BBD44; --red:#F47A79;
     --ease-out:cubic-bezier(0.16,1,0.3,1); --ease-spring:cubic-bezier(0.34,1.56,0.64,1);
     --dur-2:220ms;
     --font-display:'Bowlby One','GNC Display Ext',cursive;
@@ -177,9 +177,9 @@
   @media(min-width:640px){.adresse{grid-template-columns:minmax(0,2fr) minmax(0,0.8fr) minmax(0,1.2fr)}}
   .feld label,.gruppe-titel{display:block;font-size:0.8rem;font-weight:700;color:var(--dim);margin-bottom:0.3rem}
   .gruppe-titel{font-size:0.9rem;color:var(--cream);margin:0.4rem 0 0.1rem}
-  .feld input{width:100%;min-height:48px;padding:0.7rem 0.85rem;background:#100E0B;border:1px solid var(--border);border-radius:10px;color:var(--cream);font:inherit;font-size:16px}
+  .feld input{width:100%;min-height:48px;padding:0.7rem 0.85rem;background:#100E0B;border:1px solid var(--border2);border-radius:10px;color:var(--cream);font:inherit;font-size:16px}
   .feld input:focus{outline:none;border-color:var(--orange-b);box-shadow:0 0 0 3px rgba(255,122,61,.25)}
-  .feld input[aria-invalid="true"]{border-color:#FF8A6B}
+  .feld input[aria-invalid="true"]{border-color:var(--red)}
   .feld .notiz{font-size:0.76rem;color:var(--muted);margin-top:0.3rem;line-height:1.45}
   .haken{display:flex;align-items:center;gap:0.6rem;min-height:44px;font-size:0.9rem;color:var(--dim);cursor:pointer}
   .haken input{width:20px;height:20px;accent-color:var(--orange);flex:none}
@@ -194,7 +194,7 @@
   @media(min-width:640px){.absenden{flex-direction:row;align-items:center;justify-content:space-between}}
   .hinweis{font-size:0.78rem;color:var(--muted)}
   .hinweis a{color:var(--dim)}
-  .meldung{font-size:0.88rem;color:#FF8A6B;font-weight:600;min-height:1.2em;margin-top:0.6rem}
+  .meldung{font-size:0.88rem;color:var(--red);font-weight:600;min-height:1.2em;margin-top:0.6rem}
   .fertig{text-align:center;padding:1.4rem 0.4rem}
   .fertig .haekchen{width:58px;height:58px;border-radius:50%;margin:0 auto 0.9rem;border:2px solid var(--green);color:var(--green);display:flex;align-items:center;justify-content:center}
   .fertig .haekchen svg{width:28px;height:28px}

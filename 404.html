@@ -15,27 +15,31 @@
   @font-face{font-family:'Bowlby One';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/bowlby-one-latin-400-normal.woff2')format('woff2')}
   @font-face{font-family:'Inter';font-style:normal;font-weight:400;font-display:swap;src:url('/fonts/inter-latin-400-normal.woff2')format('woff2')}
   @font-face{font-family:'Inter';font-style:normal;font-weight:700;font-display:swap;src:url('/fonts/inter-latin-700-normal.woff2')format('woff2')}
+  :root{
+    --bg:#0C0B09; --cream:#F5E9D0; --dim:#C9BCA4; --orange:#E85A24; --orange-b:#FF7A3D; --orange-s:#CC4715;
+    --border:rgba(245,233,208,.10); --border2:rgba(245,233,208,.18);
+  }
   *{box-sizing:border-box;margin:0}
-  body{background:#0C0B09;color:#F5E9D0;font-family:'Inter',-apple-system,sans-serif;line-height:1.6;-webkit-text-size-adjust:100%}
+  body{background:var(--bg);color:var(--cream);font-family:'Inter',-apple-system,sans-serif;line-height:1.6;-webkit-text-size-adjust:100%}
   /* Kopf und Fuß wie auf allen Unterseiten (werkzeug/seiten-bauen.js), die 404 mittig dazwischen */
-  main.e404{min-height:calc(100svh - 76px);display:grid;place-content:center;justify-items:center;text-align:center;
+  main.e404{min-height:calc(100vh - 76px);min-height:calc(100svh - 76px);display:grid;place-content:center;justify-items:center;text-align:center;
     padding:4rem 1.25rem 5rem;
     background-image:radial-gradient(circle at 50% 120%, rgba(232,90,36,0.14), transparent 55%);}
   .code{font-family:'Bowlby One',cursive;font-size:clamp(4.5rem,20vw,8rem);line-height:1;
-    color:#E85A24;text-shadow:0 0 60px rgba(232,90,36,0.35);letter-spacing:0.04em;}
+    color:var(--orange);text-shadow:0 0 60px rgba(232,90,36,0.35);letter-spacing:0.04em;}
   h1{font-family:'Bowlby One',cursive;font-weight:400;font-size:clamp(1.1rem,4vw,1.5rem);margin:0.8rem 0 0.6rem;}
-  p{color:#C9BCA4;max-width:42ch;margin:0 auto 1.8rem;line-height:1.6;font-size:0.95rem;}
+  p{color:var(--dim);max-width:42ch;margin:0 auto 1.8rem;line-height:1.6;font-size:0.95rem;}
   .row{display:flex;gap:0.8rem;justify-content:center;flex-wrap:wrap;}
   /* Form (Pille, Versalien) kommt aus seitenkopf.css wie auf den anderen Unterseiten */
-  .btn{background:#CC4715;color:#fff;text-decoration:none}
-  .btn-ghost{border:2px solid #2E2820;color:#C9BCA4;text-decoration:none}
+  .btn{background:var(--orange-s);color:#fff;text-decoration:none}
+  .btn-ghost{border:2px solid var(--border2);color:var(--dim);text-decoration:none}
 
   /* ============ DESIGN PASS v2 · ui-ux-pro-max ============ */
   .btn,.btn-ghost{transition:transform .22s cubic-bezier(0.34,1.56,0.64,1),box-shadow .22s cubic-bezier(0.16,1,0.3,1),border-color .22s ease,color .22s ease,background-color .22s ease}
   .btn:hover{transform:translateY(-2px);box-shadow:0 12px 30px rgba(232,90,36,.42)}
-  .btn-ghost:hover{transform:translateY(-2px);border-color:#E85A24;color:#F5E9D0}
+  .btn-ghost:hover{transform:translateY(-2px);border-color:var(--orange);color:var(--cream)}
   .btn:active,.btn-ghost:active{transform:scale(.97)}
-  a:focus-visible{outline:3px solid #FF7A3D;outline-offset:3px;border-radius:10px}
+  a:focus-visible{outline:3px solid var(--orange-b);outline-offset:3px;border-radius:10px}
   @media(prefers-reduced-motion:no-preference){
     .code{animation:d404 .7s cubic-bezier(0.16,1,0.3,1) both}
     h1{animation:d404 .7s cubic-bezier(0.16,1,0.3,1) .08s both}

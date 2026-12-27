@@ -94,9 +94,9 @@
 </script>
 <style>
   :root{
-    --bg:#0C0B09; --card:#17140F; --card2:#1D1913; --border:#2E2820;
+    --bg:#0C0B09; --card:#17140F; --card2:#1D1913; --border:rgba(245,233,208,.10); --border2:rgba(245,233,208,.18);
     --cream:#F5E9D0; --dim:#C9BCA4; --muted:#8F8471;
-    --orange:#E85A24; --orange-b:#FF7A3D; --orange-s:#CC4715; --yellow:#FFC93C; --green:#6DBE45;
+    --orange:#E85A24; --orange-b:#FF7A3D; --orange-s:#CC4715; --yellow:#FFC93C; --green:#6BBD44;
     --ease-out:cubic-bezier(0.16,1,0.3,1); --ease-spring:cubic-bezier(0.34,1.56,0.64,1);
     --dur-2:220ms; --dur-4:460ms; --elev-2:0 10px 30px rgba(0,0,0,.40);
   }
@@ -135,7 +135,7 @@
   .pruef form{display:grid;gap:0.8rem}
   @media(min-width:720px){.pruef form{grid-template-columns:2fr 1fr 1.2fr auto;align-items:end}}
   .pruef label{display:block;font-size:0.78rem;font-weight:700;color:var(--dim);margin-bottom:0.3rem}
-  .pruef input{width:100%;min-height:48px;padding:0.7rem 0.85rem;background:#100E0B;border:1px solid var(--border);border-radius:10px;color:var(--cream);font:inherit;font-size:16px}
+  .pruef input{width:100%;min-height:48px;padding:0.7rem 0.85rem;background:#100E0B;border:1px solid var(--border2);border-radius:10px;color:var(--cream);font:inherit;font-size:16px}
   .pruef input:focus{outline:none;border-color:var(--orange-b);box-shadow:0 0 0 3px rgba(255,122,61,.25)}
   .pruef .btn{min-height:48px;padding:0.7rem 1.4rem}
   .ergebnis{margin-top:1rem;border-radius:12px;padding:0.95rem 1.1rem;font-size:0.95rem;display:none}

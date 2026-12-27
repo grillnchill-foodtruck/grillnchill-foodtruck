@@ -45,24 +45,66 @@ body:has(.sk-kopf) main {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
+/* ==========================================================================
+   Flächen im Dunkeln: Was weiter vorn liegt, ist heller. Seite #0A0A0A,
+   Karten #1C1C1C, Fenster darüber noch eine Stufe heller, dazu eine feine
+   helle Oberkante. Fenster setzen dieselben Farbnamen eine Stufe höher,
+   darum ziehen alle Bausteine darin von selbst mit.
+   Prüfung: werkzeug/details-test.js
+   ========================================================================== */
+:root {
+  --fenster-feld: #13110F;    /* Eingabefelder und Vertiefungen */
+  --fenster-grund: #252220;   /* Fenster selbst */
+  --fenster-karte: #2F2C29;   /* Karten und Kästen darin */
+  --fenster-hell: #383532;    /* Hover, Sprechblasen */
+  --fenster-leise: #A99D89;   /* leiser Text, auf allen drei über 4,5:1 */
+  --kante-oben: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  /* Sichtbare Strichbreite in px für Icons neben fetter Schrift (600 bis 800) */
+  --strich-fett: 1.75;
+}
+@supports (color: oklch(0 0 0)) {
+  :root {
+    --fenster-feld: oklch(0.1792 0.0052 67.5);
+    --fenster-grund: oklch(0.2545 0.0059 56.1);
+    --fenster-karte: oklch(0.2952 0.0069 67.6);
+    --fenster-hell: oklch(0.331 0.0067 67.6);
+    --fenster-leise: oklch(0.7008 0.0316 80.6);
+  }
+}
+.cart-drawer, .upsell-modal, .modal, .mw-box, .gnc-wait-card, .cookie-banner, .push-optin-card,
+#accountOverlay > div, #groupOverlay > div {
+  --color-bg: var(--fenster-feld);
+  --color-bg-elev: var(--fenster-grund);
+  --color-bg-card: var(--fenster-karte);
+  --color-bg-soft: var(--fenster-hell);
+  --color-text-muted: var(--fenster-leise);
+}
+.modal, .gnc-wait-card, #accountOverlay > div, #groupOverlay > div { box-shadow: var(--kante-oben); }
+/* Diese hatten schon einen Schatten, die Kante kommt dazu */
+.upsell-modal, .mw-box, .cookie-banner { box-shadow: var(--kante-oben), 0 20px 60px rgba(0, 0, 0, 0.5); }
+.push-optin-card { box-shadow: var(--kante-oben), 0 12px 40px rgba(0, 0, 0, 0.45); }
+/* Die klebende Kopfzeile deckt die Kante des Rechtstext-Fensters ab, also trägt sie sie selbst */
+@media (min-width: 641px) { .modal-header { box-shadow: var(--kante-oben); } }
+
 /* ---- Tastenkürzel als Tasten (Shortcut hints) -------------------------- */
 kbd, .taste {
   display: inline-flex; align-items: center; justify-content: center;
   min-width: 1.6em; height: 1.6em; padding: 0 0.4em;
   font: 600 0.72rem/1 'Inter', -apple-system, sans-serif; letter-spacing: 0;
-  color: #E6D9BC; background: #252220;
-  border: 1px solid #3A332C; border-bottom-width: 2px; border-radius: 6px;
+  color: #E6D9BC; background: rgba(245, 233, 208, 0.08);
+  border: 1px solid rgba(245, 233, 208, 0.18); border-bottom-width: 2px; border-radius: 6px;
 }
 
 /* ==========================================================================
    Schnellsuche (befehle.js): ⌘K / Strg+K oder „/“
    ========================================================================== */
 .befehle-fenster {
-  width: min(600px, calc(100vw - 32px)); max-height: min(560px, calc(100dvh - 120px));
+  width: min(600px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 120px)); max-height: min(560px, calc(100dvh - 120px));
   margin: 12vh auto auto; padding: 0; display: none;
-  background: #181614; color: #F5E9D0;
+  background: var(--fenster-grund); color: #F5E9D0;
   border: 1px solid rgba(245, 233, 208, 0.1); border-radius: 18px;
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--kante-oben), 0 28px 80px rgba(0, 0, 0, 0.6);
   overflow: hidden; font-family: 'Inter', -apple-system, sans-serif;
 }
 .befehle-fenster[open] { display: flex; flex-direction: column; }
@@ -74,24 +116,24 @@ kbd, .taste {
 @keyframes befehleRein { from { opacity: 0; transform: translateY(-6px) scale(0.985); } }
 @keyframes befehleSchleier { from { opacity: 0; } }
 .befehle-kopf { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid rgba(245, 233, 208, 0.08); }
-.befehle-kopf > svg { width: 20px; height: 20px; color: #9A8E7A; flex: none; }
+.befehle-kopf > svg { width: 20px; height: 20px; color: var(--fenster-leise); flex: none; }
 .befehle-feld {
   flex: 1; min-width: 0; height: 32px; border: 0; outline: 0; background: transparent;
   color: #F5E9D0; font: 500 1.05rem/1 'Inter', -apple-system, sans-serif;
 }
-.befehle-feld::placeholder { color: #9A8E7A; }
+.befehle-feld::placeholder { color: var(--fenster-leise); }
 .befehle-feld::-webkit-search-cancel-button { display: none; }
 .befehle-liste { list-style: none; margin: 0; padding: 8px; overflow-y: auto; overscroll-behavior: contain; flex: 1; }
-.befehle-gruppe { padding: 12px 10px 6px; font-size: 0.75rem; font-weight: 600; color: #9A8E7A; }
+.befehle-gruppe { padding: 12px 10px 6px; font-size: 0.75rem; font-weight: 600; color: var(--fenster-leise); }
 .befehle-eintrag {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   min-height: 40px; padding: 8px 10px; border-radius: 10px; cursor: pointer;
   font-size: 0.95rem; color: #E6D9BC;
 }
-.befehle-eintrag[aria-selected="true"] { background: #2A2520; color: #F5E9D0; box-shadow: inset 0 0 0 1px rgba(245, 233, 208, 0.08); }
-.befehle-rechts { color: #9A8E7A; font-size: 0.85rem; }
-.befehle-leer { padding: 28px 10px; text-align: center; color: #9A8E7A; }
-.befehle-fuss { display: flex; gap: 16px; padding: 10px 16px; border-top: 1px solid rgba(245, 233, 208, 0.08); font-size: 0.78rem; color: #9A8E7A; }
+.befehle-eintrag[aria-selected="true"] { background: var(--fenster-hell); color: #F5E9D0; box-shadow: inset 0 0 0 1px rgba(245, 233, 208, 0.08); }
+.befehle-rechts { color: var(--fenster-leise); font-size: 0.85rem; }
+.befehle-leer { padding: 28px 10px; text-align: center; color: var(--fenster-leise); }
+.befehle-fuss { display: flex; gap: 16px; padding: 10px 16px; border-top: 1px solid rgba(245, 233, 208, 0.08); font-size: 0.78rem; color: var(--fenster-leise); }
 .befehle-fuss span { display: inline-flex; align-items: center; gap: 4px; }
 .befehle-fuss kbd + kbd { margin-left: 2px; }
 /* Lupe im Kopf: nur am Desktop, Tastenkürzel als Hinweis daneben */
@@ -121,6 +163,7 @@ kbd, .taste {
   .upsell-modal, .modal, #accountOverlay > div, #groupOverlay > div {
     width: 100%; max-width: none !important;
     border-radius: 22px 22px 0 0 !important; border-bottom: 0 !important;
+    max-height: 92vh !important;
     max-height: 92dvh !important;
     padding-bottom: calc(1.2rem + env(safe-area-inset-bottom, 0px)) !important;
     overscroll-behavior: contain;
@@ -137,9 +180,7 @@ kbd, .taste {
   .modal-overlay.open .modal, #accountOverlay > div, #groupOverlay > div { animation: sheetRein var(--feder-dauer, 0.34s) var(--feder-sheet, cubic-bezier(0.32, 0.72, 0, 1)); }
   /* Die Feder schwingt gut 1 % über. Darunter wächst die Sheet-Farbe weiter,
      sonst schaut beim Überschwingen und beim Hochziehen der Hintergrund durch. */
-  .upsell-modal, .modal { --sheet-grund: var(--color-bg-elev, #141414); }
-  #accountOverlay > div, #groupOverlay > div { --sheet-grund: var(--color-bg-card, #1C1C1C); }
-  .upsell-modal, .modal, #accountOverlay > div, #groupOverlay > div { box-shadow: 0 60px 0 0 var(--sheet-grund); }
+  .upsell-modal, .modal, #accountOverlay > div, #groupOverlay > div { box-shadow: var(--kante-oben), 0 60px 0 0 var(--fenster-grund); }
   /* Schließen: gleicher Weg zurück, etwas schneller und ohne Schwung. Die
      Fenster werden per display ausgeblendet, allow-discrete hält sie so lange
      im Bild. Ältere Browser schließen sofort, wie bisher. */
@@ -153,7 +194,7 @@ kbd, .taste {
 }
 @keyframes sheetRein { from { transform: translateY(100%); } }
 @media (max-width: 767px) {
-  .cart-drawer { box-shadow: 0 60px 0 0 var(--sheet-grund, #141414), 0 -18px 60px rgba(0, 0, 0, 0.55); }
+  .cart-drawer { box-shadow: var(--kante-oben), 0 60px 0 0 var(--fenster-grund), 0 -18px 60px rgba(0, 0, 0, 0.55); }
   .cart-drawer.open:not(.dragging) { transition: transform var(--feder-dauer, 0.34s) var(--feder-sheet, cubic-bezier(0.32, 0.72, 0, 1)), visibility 0s; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -201,7 +242,8 @@ kbd, .taste {
     background:
       linear-gradient(var(--color-bg-card), var(--color-bg-card)) padding-box,
       radial-gradient(240px circle at var(--licht-x, 50%) var(--licht-y, 0px), var(--licht), transparent 75%) border-box,
-      linear-gradient(var(--color-border), var(--color-border)) border-box;
+      linear-gradient(var(--color-border), var(--color-border)) border-box,
+      linear-gradient(var(--color-bg-card), var(--color-bg-card)) border-box;
   }
   .menu-card, .menu-card.reveal.visible {
     transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, --licht 0.25s ease;

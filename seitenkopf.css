@@ -28,8 +28,8 @@
   --sk-cream: #F5E9D0;
   --sk-cream-dim: #E6D9BC;
   --sk-muted: #9A8E7A;
-  --sk-border: #2A2520;
-  --sk-border-hell: #3A332C;
+  --sk-border: rgba(245, 233, 208, 0.10);
+  --sk-border-hell: rgba(245, 233, 208, 0.18);
   --sk-orange: #E85A24;
   --sk-orange-solid: #CC4715;
   --sk-orange-hell: #FF7A3D;
@@ -37,6 +37,35 @@
   --sk-display: 'Bowlby One', Impact, sans-serif;
   --sk-tap: 44px;
   --sk-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+/* Palette in OKLCH, für den Kopf und für die Farbnamen der Unterseiten. Jede Seite
+   trägt dieselben Farben als Hex in ihrem Inline-Stil (Rückfall für ältere Browser).
+   Beide zusammen ändern, werkzeug/details-test.js rechnet sie nach. Grün und Rot
+   sind gleich hell (L 0,72) wie die Statusfarben der Startseite. */
+@supports (color: oklch(0 0 0)) {
+  :root {
+    --sk-bg: oklch(0.1448 0 0);
+    --sk-card: oklch(0.2264 0 0);
+    --sk-cream: oklch(0.937 0.0355 85.4);
+    --sk-cream-dim: oklch(0.8882 0.0411 86.7);
+    --sk-muted: oklch(0.6517 0.0321 80.6);
+    --sk-orange: oklch(0.6465 0.1874 39.1);
+    --sk-orange-solid: oklch(0.5775 0.1777 38.2);
+    --sk-orange-hell: oklch(0.7258 0.1782 43.2);
+    --sk-glut: oklch(0.82 0.1226 58.9);
+    --bg: oklch(0.15 0.0046 84.9);
+    --card: oklch(0.193 0.0108 80.5);
+    --card2: oklch(0.216 0.0129 77.9);
+    --cream: oklch(0.937 0.0355 85.4);
+    --dim: oklch(0.7996 0.036 82.9);
+    --muted: oklch(0.6178 0.0307 81.4);
+    --orange: oklch(0.6465 0.1874 39.1);
+    --orange-b: oklch(0.7258 0.1782 43.2);
+    --orange-s: oklch(0.5775 0.1777 38.2);
+    --yellow: oklch(0.8613 0.1592 86.4);
+    --green: oklch(0.72 0.175 137);
+    --red: oklch(0.72 0.15 22);
+  }
 }
 
 /* Nur für Screenreader (z. B. „Sprache wählen“ neben dem sichtbaren „DE“) */
@@ -111,7 +140,7 @@
 .sk-flamme { width: 13px; height: 16px; flex: none; overflow: visible; }
 .sk-flamme path { transform-box: fill-box; transform-origin: 50% 100%; }
 .sk-flamme .kern { fill: none; opacity: 0; }
-.sk-flamme .koerper { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
+.sk-flamme .koerper { fill: none; stroke: currentColor; stroke-width: calc(var(--strich-fett) * 1px * 20 / 16); stroke-linejoin: round; }
 .sk-status.offen .koerper { fill: var(--sk-orange); stroke: none; }
 .sk-status.offen .kern { fill: var(--sk-glut); opacity: 1; }
 @media (prefers-reduced-motion: no-preference) {
@@ -171,7 +200,7 @@
 .sk-menu > summary:active { transform: scale(0.92); }
 .sk-menu-flaeche {
   position: absolute; left: 0; right: 0; top: 100%;
-  max-height: calc(100dvh - 64px); overflow-y: auto; overscroll-behavior: contain;
+  max-height: calc(100vh - 64px); max-height: calc(100dvh - 64px); overflow-y: auto; overscroll-behavior: contain;
   /* deckend: halbtransparent ließ die Überschrift darunter durchscheinen */
   background: #0E0D0C;
   border-bottom: 1px solid var(--sk-border);
@@ -559,7 +588,7 @@ main input[type="checkbox"]:focus-visible { outline: 3px solid var(--sk-orange-h
   main input[type="checkbox"]:not(:checked):hover { border-color: var(--sk-orange); }
 }
 /* Fehlerzustand (Gutschein: AGB nicht bestätigt) auch am Kästchen zeigen */
-main .gs-check.bad input[type="checkbox"] { border-color: #E04848; }
+main .gs-check.bad input[type="checkbox"] { border-color: var(--red); }
 
 /* =====================================================================
    UNSLOP-POLISH (16.11.2026), wie auf der Startseite: Labels in normaler
@@ -579,4 +608,4 @@ main .pr-badge { text-transform: none; letter-spacing: 0.01em; }
 main .price { color: var(--sk-cream); }
 main .card.hi .price { color: var(--sk-orange-hell); }
 main .card ul li::before, main .gruppe li::before { background: var(--sk-muted); }
-main .gruppe.ohne li::before { background: #6DBE45; }
+main .gruppe.ohne li::before { background: var(--green); }
