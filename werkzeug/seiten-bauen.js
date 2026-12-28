@@ -523,11 +523,13 @@ function kopfHtml(o) {
         </button>
         <ul class="lang-dd-list" role="listbox" hidden></ul>
       </div>` : '';
+  // Zurück steht links außen (Apple HIG). Es vertritt in der App das Logo,
+  // das dort dasselbe Ziel hätte (seitenkopf.css)
   const zurueck = o.appZurueck ? `
-      <a class="app-zurueck" id="appZurueck" href="/?app=1" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span data-text>Zurück</span></a>` : '';
+    <a class="app-zurueck" id="appZurueck" href="/?app=1" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span data-text>Zurück</span></a>` : '';
   return `<a class="sk-skip" href="#main" data-i18n="sk.skip">Zum Inhalt springen</a>
 <header class="sk-kopf" id="seitenkopf">
-  <div class="sk-innen">
+  <div class="sk-innen">${zurueck}
     <a class="sk-marke" id="marke" href="/" aria-label="Grill'n Chill, zur Startseite">
       <img src="/logo.png" alt="" width="44" height="44">
       <span lang="en">Grill'n Chill</span>
@@ -536,7 +538,7 @@ function kopfHtml(o) {
       ${haupt.map(link).join('\n      ')}
     </nav>
     <div class="sk-aktionen">
-      <a class="sk-status" id="skStatus" href="/#location" aria-label="Öffnungszeiten" hidden>${FLAMME}<span class="sk-status-lang"></span><span class="sk-status-kurz" aria-hidden="true"></span></a>${sprache}${zurueck}
+      <a class="sk-status" id="skStatus" href="/#location" aria-label="Öffnungszeiten" hidden>${FLAMME}<span class="sk-status-lang"></span><span class="sk-status-kurz" aria-hidden="true"></span></a>${sprache}
       <a class="sk-icon" href="/#konto" aria-label="Mein Konto" data-i18n-aria="acc.nav" title="Mein Konto" data-i18n-title="acc.nav"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></a>
       <a class="sk-bestellen" href="/#menu" data-i18n="nav.order">Bestellen</a>
       <details class="sk-menu">

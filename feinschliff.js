@@ -407,7 +407,10 @@
 
     /* Einblenden beim Scrollen: nur was beim Laden unterhalb des Bildes liegt,
        einmal, in Leserichtung gestaffelt. Die Speisekarte bleibt außen vor,
-       dort wird schnell geblättert und jede Mengenänderung baut sie neu auf. */
+       dort wird schnell geblättert und jede Mengenänderung baut sie neu auf.
+       Eigenes, ruhiges Tempo: 250 ms gehören zu Knöpfen und Menüs, große
+       Blöcke ploppen damit auf. */
+    var RUHIG = 'cubic-bezier(0.33, 1, 0.68, 1)';
     var ZIELE = '.reveal, .faq-item, main .card, main .step, main .schritt, main .gruppe, main .zone, main .term, main details';
     function staffeln(eintraege) {
       return eintraege.slice().sort(function (a, b) {
@@ -425,7 +428,7 @@
         los = true;
         el.classList.remove('rv-warte');
         el.animate([{ clipPath: 'inset(100% 0 0 0)', opacity: 1 }, { clipPath: 'inset(0 0 0 0)', opacity: 1 }],
-          { duration: 400, delay: warten, easing: 'ease-in-out', fill: 'backwards' });
+          { duration: 700, delay: warten, easing: 'ease-in-out', fill: 'backwards' });
       }
       if (!bild || (bild.complete && bild.naturalWidth)) { start(); return; }
       bild.addEventListener('load', start, { once: true });
@@ -443,12 +446,12 @@
           waechter.unobserve(el);
           if (el.classList.contains('aufdecken')) { aufdecken(el, s.warten); return; }
           el.classList.remove('rv-warte');
-          el.animate([{ opacity: 0, translate: '0px 8px' }, { opacity: 1, translate: '0px 0px' }],
-            { duration: 250, delay: s.warten, easing: REIN, fill: 'backwards' });
+          el.animate([{ opacity: 0, translate: '0px 16px' }, { opacity: 1, translate: '0px 0px' }],
+            { duration: 600, delay: s.warten, easing: RUHIG, fill: 'backwards' });
           // Das eine Detail der Karte (Plakette) kommt einen Wimpernschlag später
           var detail = el.querySelector(DETAIL);
           if (detail) detail.animate([{ opacity: 0, scale: '0.95' }, { opacity: 1, scale: '1' }],
-            { duration: 200, delay: s.warten + 50, easing: REIN, fill: 'backwards' });
+            { duration: 350, delay: s.warten + 150, easing: RUHIG, fill: 'backwards' });
         });
       }, { rootMargin: '0px 0px -8% 0px' });
       warten.forEach(function (el) { el.classList.add('rv-warte'); waechter.observe(el); });

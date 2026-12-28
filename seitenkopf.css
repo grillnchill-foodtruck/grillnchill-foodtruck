@@ -149,11 +149,13 @@
   @keyframes skFlamme { 0%, 100% { transform: scaleY(1) scaleX(1); } 50% { transform: scaleY(1.06) scaleX(0.97); } }
   @keyframes skKern { 0%, 100% { transform: scaleY(1); opacity: 1; } 50% { transform: scaleY(0.88) translateY(0.4px); opacity: 0.8; } }
 }
+/* Wird es eng, setzt seitenkopf.js erst .sk-eng (kurzer Text), dann .sk-enger
+   (Pille weg). Gemessen statt nach Bildschirmbreite: „Commander“ und „Zurück“
+   in der App brauchen mehr Platz als „Bestellen“ allein. */
 .sk-status-kurz { display: none; }
-@media (max-width: 400px) {
-  .sk-status-lang { display: none; }
-  .sk-status-kurz { display: inline; }
-}
+.sk-eng .sk-status-lang { display: none; }
+.sk-eng .sk-status-kurz { display: inline; }
+.sk-enger .sk-status { display: none; }
 
 .sk-bestellen {
   display: inline-flex; align-items: center; justify-content: center;
@@ -168,11 +170,12 @@
 
 /* Zurück in die App (nur Gutscheine, nur in der App sichtbar) */
 .sk-kopf .app-zurueck {
-  display: inline-flex; align-items: center; gap: 0.3rem;
-  min-height: var(--sk-tap); padding: 0 0.85rem;
+  display: inline-flex; align-items: center; gap: 0.3rem; flex: none;
+  min-height: var(--sk-tap); padding: 0 1rem 0 0.7rem;
   border: 1px solid var(--sk-border-hell); border-radius: 999px;
-  color: var(--sk-cream); text-decoration: none; font-size: 0.85rem; font-weight: 700;
+  color: var(--sk-cream); text-decoration: none; font-size: 0.85rem; font-weight: 700; white-space: nowrap;
 }
+.app-zurueck:not([hidden]) + .sk-marke { display: none; }
 .sk-kopf .app-zurueck[hidden] { display: none; }
 
 /* ---- Menü (mobil): <details> klappt auch ohne JavaScript ----------------- */
@@ -256,6 +259,9 @@
   .sk-links a { font-size: 0.85rem; }
   .sk-wort-voll { display: none; }
 }
+/* Kleine Fenster am Rechner: Links ins Menü (seitenkopf.js, letzte Stufe) */
+.sk-klapp .sk-links { display: none; }
+.sk-klapp .sk-menu { display: block; }
 @media (max-width: 1080px) { .sk-wort-kurz { display: inline; } }
 @media (min-width: 1081px) { .sk-wort-kurz { display: none; } }
 
@@ -307,10 +313,6 @@ html.sk-app .sk-menu, html.sk-app .sk-links { display: none; }
   .sk-status { padding: 0.35rem 0.6rem; gap: 0.35rem; }
   .sk-kopf .lang-dd-btn { padding: 0 0.6rem; }
   .sk-marke img { width: 40px; height: 40px; }
-}
-/* Sehr schmale Telefone: Pille weicht, Bestellen und Menü bleiben */
-@media (max-width: 359px) {
-  .sk-status { display: none; }
 }
 
 /* ==========================================================================

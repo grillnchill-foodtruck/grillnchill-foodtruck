@@ -75,13 +75,13 @@ ok('Startgröße: Fenster, Menüs und Hinweise nie unter 0,9', !klein.length, kl
 
 /* 6. Aufdecken */
 ok('Aufdecken: genau eine Stelle (Foto im Abschnitt Story)', (H.match(/class="[^"]*\baufdecken\b/g) || []).length === 1);
-ok('Aufdecken: 400 ms, erst wenn das Bild da ist', /clipPath: 'inset\(100% 0 0 0\)', opacity: 1[\s\S]{0,140}duration: 400[\s\S]{0,40}ease-in-out/.test(JS) && /bild\.complete && bild\.naturalWidth/.test(JS));
+ok('Aufdecken: 700 ms, erst wenn das Bild da ist', /clipPath: 'inset\(100% 0 0 0\)', opacity: 1[\s\S]{0,140}duration: 700[\s\S]{0,40}ease-in-out/.test(JS) && /bild\.complete && bild\.naturalWidth/.test(JS));
 ok('Aufdecken: nie dauerhaft versteckt', /addEventListener\('error', start/.test(JS) && /setTimeout\(start, 3000\)/.test(JS));
 
 /* 7. Staffeln */
-ok('Staffeln: Karte 250 ms, Plakette 50 ms später in 200 ms', /duration: 250, delay: s\.warten, easing: REIN/.test(JS) && /duration: 200, delay: s\.warten \+ 50, easing: REIN/.test(JS));
+ok('Staffeln: Karte 600 ms, Plakette 150 ms später in 350 ms', /duration: 600, delay: s\.warten, easing: RUHIG/.test(JS) && /duration: 350, delay: s\.warten \+ 150, easing: RUHIG/.test(JS));
 ok('Staffeln: Preis, Überschrift und Knopf warten nicht', !/DETAIL = '[^']*(price|preis|btn|h[1-4])/.test(JS));
-ok('Staffeln: Unterseiten haben denselben Stand', /delay: s\.warten \+ 50/.test(KOPF) && /function aufdecken/.test(KOPF));
+ok('Staffeln: Unterseiten haben denselben Stand', /delay: s\.warten \+ 150/.test(KOPF) && /function aufdecken/.test(KOPF));
 
 /* 8. und 9. Auslaufen, kein Nachfedern */
 const FEDERND = [];

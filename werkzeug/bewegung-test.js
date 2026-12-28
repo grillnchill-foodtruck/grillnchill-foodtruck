@@ -84,6 +84,8 @@ if (hat('staffeln')) {
   ok('Einblenden: Reihenfolge von oben links nach unten rechts', s.map((x) => x.e.boundingClientRect.left + '/' + x.e.boundingClientRect.top).join(' ') === '0/100 200/102 400/100 0/500');
   ok('Einblenden: 60 ms Abstand, höchstens 240 ms', s[1].warten === 60 && B.staffeln(Array.from({ length: 20 }, (_, i) => e(0, i * 50))).every((x) => x.warten <= 240));
 }
+ok('Einblenden: große Blöcke kommen ruhig (600 ms, Bilder 700 ms)', /translate: '0px 16px' \}[\s\S]{0,90}duration: 600, delay: s\.warten, easing: RUHIG/.test(JS) && /clipPath: 'inset\(0 0 0 0\)'[\s\S]{0,60}duration: 700/.test(JS));
+ok('Einblenden: auf /catering kommt kein Block doppelt, gleiches Tempo', !/var sels = [^\n]*'\.(card|step|term)'/.test(lies('catering.html')) && /\[data-rv\]\{opacity:0;transform:translateY\(16px\);transition:opacity \.6s/.test(lies('catering.html')));
 ok('Einblenden: was beim Laden im Bild ist, wird nie versteckt', /getBoundingClientRect\(\)\.top > window\.innerHeight/.test(JS));
 ok('Einblenden: im Ausdruck ist alles zu sehen', /@media print \{ \.rv-warte \{ opacity: 1 !important; transition: none !important/.test(CSS));
 ok('Einblenden: die Speisekarte selbst wartet nicht', !/rv-warte[\s\S]{0,200}menu-card/.test(JS) && /menuGrid/.test(JS));

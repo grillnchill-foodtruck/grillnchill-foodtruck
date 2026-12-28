@@ -242,7 +242,7 @@
   /* Fokus-Ringe (A11y) */
   a:focus-visible,button:focus-visible,.btn:focus-visible,.btn-ghost:focus-visible,input:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--orange-b);outline-offset:3px;border-radius:8px}
   /* Scroll-Reveal (nur wenn JS markiert -> kein Verstecken ohne JS) */
-  .rv-ready [data-rv]{opacity:0;transform:translateY(20px);transition:opacity var(--dur-4) var(--ease-out),transform var(--dur-4) var(--ease-out);will-change:opacity,transform}
+  .rv-ready [data-rv]{opacity:0;transform:translateY(16px);transition:opacity .6s cubic-bezier(.33,1,.68,1),transform .6s cubic-bezier(.33,1,.68,1);will-change:opacity,transform}
   .rv-ready [data-rv].rv-in{opacity:1;transform:none}
   .pk .card:nth-child(2),.terms .term:nth-child(2),.steps .step:nth-child(2){transition-delay:.07s}
   .pk .card:nth-child(3),.terms .term:nth-child(3),.steps .step:nth-child(3){transition-delay:.14s}
@@ -533,7 +533,8 @@
   try{
     if(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if(!('IntersectionObserver' in window)) return;
-    var sels = ['.hero .container > *','section > .container > h2','section > .container > .sub','.card','.step','.term','.karte','main details'];
+    // Karten, Schritte und Fragen blendet seitenkopf.js ein, hier nur der Rest
+    var sels = ['.hero .container > *','section > .container > h2','section > .container > .sub','.karte'];
     var nodes = [];
     sels.forEach(function(s){ Array.prototype.forEach.call(document.querySelectorAll(s), function(n){ if(nodes.indexOf(n)<0) nodes.push(n); }); });
     if(!nodes.length) return;
