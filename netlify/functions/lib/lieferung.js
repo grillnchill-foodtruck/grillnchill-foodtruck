@@ -20,8 +20,9 @@
 
 const crypto = require('crypto');
 
-/* Truck: Gütersloher Str. 122, 33649 Bielefeld (wie LOCATIONS in index.html) */
-const TRUCK = { lat: 51.9784, lng: 8.4814, adresse: 'Gütersloher Str. 122, 33649 Bielefeld' };
+/* Truck: Gütersloher Str. 122, 33649 Bielefeld (wie LOCATIONS in index.html,
+   geprüft von werkzeug/standort-test.js) */
+const TRUCK = { lat: 51.98685, lng: 8.48556, adresse: 'Gütersloher Str. 122, 33649 Bielefeld' };
 const KMH = 25;
 const PUFFER_MIN = 3;
 const WAHL = [10, 15, 20, 30];

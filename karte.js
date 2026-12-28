@@ -90,7 +90,7 @@
     var ebeneK = el.querySelector('.gk-kacheln');
     var ebeneM = el.querySelector('.gk-marker');
     var canvas = el.querySelector('.gk-heat');
-    var st = { lat: 51.9784, lng: 8.4814, z: 13 };
+    var st = { lat: 51.98685, lng: 8.48556, z: 13 };
     var kacheln = {};       // Schlüssel -> img
     var marker = [];        // { id, lat, lng, art, titel, el }
     var heat = null;        // { liste, dLat, dLng }

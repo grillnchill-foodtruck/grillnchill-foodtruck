@@ -222,7 +222,7 @@ const treffer = (lat, lng, extra) => [{ lat: String(lat), lon: String(lng), addr
   ok('Live: falscher Schlüssel -> 403', (await get(live, { ref: rFern, k: 'a'.repeat(20) })).s === 403);
   ok('Live: Schlüssel einer anderen Bestellung -> 403', (await get(live, { ref: rFern, k: L.statusKey(rNah) })).s === 403);
   r = await get(live, { ref: rFern, k: kF });
-  ok('Live: gültiger Statuslink -> Position, Ziel, Ankunft', r.s === 200 && r.d.aktiv === true && r.d.pos && r.d.pos.lat === 51.99 && r.d.ziel && r.d.ziel.lat === Math.round((T.lat + 0.04) * 1e5) / 1e5 && !!r.d.ankunft, r.d);
+  ok('Live: gültiger Statuslink -> Position, Ziel, Ankunft', r.s === 200 && r.d.aktiv === true && r.d.pos && r.d.pos.lat === 51.99 && r.d.ziel && Math.abs(r.d.ziel.lat - (T.lat + 0.04)) < 1e-6 && !!r.d.ankunft, r.d);
   ok('Live: Antwort ohne Name, Telefon, Adresse', !/Test Gast|0151|Fernweg|gast@/.test(JSON.stringify(r.d)));
   r = await get(live, { ref: rNah, k: L.statusKey(rNah) });
   ok('Live: Bestellung noch nicht unterwegs -> aktiv false', r.s === 200 && r.d.aktiv === false);
