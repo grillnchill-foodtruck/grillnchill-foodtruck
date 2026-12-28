@@ -73,6 +73,16 @@ for (const s of SEITEN) {
   ok(s + ': eine H1, Beschreibung bis 160 Zeichen', (h.match(/<h1[\s>]/g) || []).length === 1 && d.length > 50 && d.length <= 160, d.length + ' Zeichen');
 }
 
+/* 5b. Rechenbeispiel auf /catering: muss zu den Paketpreisen derselben Seite passen */
+const zahl = (s) => +((s.match(/(\d+)(?:&nbsp;|\s)*€/) || [])[1] || NaN);
+const pauschalen = [...wert('i18n.js', 'cat.t34').matchAll(/(\d+)(?:&nbsp;|\s)*€/g)].slice(0, 2).map((m) => +m[1]);
+const beispiele = ['cat.t14', 'cat.t21'].flatMap((k) => pauschalen.map((p) => 40 * zahl(wert('i18n.js', k)) + p));
+for (const f of SPRACHEN) {
+  const genannt = [...wert(f, 'cat.t66').matchAll(/\b(\d)[.,](\d{3})(?=&nbsp;€)/g)].map((m) => +(m[1] + m[2]));
+  ok(f + ': Beispiel für 40 Personen stimmt (' + beispiele.join(', ') + ')', beispiele.every((b) => b > 0) && genannt.slice().sort().join() === beispiele.slice().sort().join(), 'im Text: ' + genannt.join(', '));
+}
+ok('catering.html: Titel, Beschreibung und Text sagen „mieten“', ['<title data-i18n="cat.titel">Foodtruck mieten', 'name="description" content="Foodtruck mieten', 'Wie miete ich den Foodtruck?'].every((s) => lies('catering.html').includes(s)));
+
 /* 6. Sitemap und Weiterleitungen */
 const urls = [...lies('sitemap.xml').matchAll(/<loc>https:\/\/grillnchill-foodtruck\.de(\/[^<]*)<\/loc>\s*<lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod>/g)];
 ok('Sitemap: jede Adresse hat eine Datei', urls.length === 8 && urls.every((u) => u[1] === '/tr/' || fs.existsSync(path.join(W, u[1] === '/' ? 'index.html' : u[1].slice(1) + '.html'))));
