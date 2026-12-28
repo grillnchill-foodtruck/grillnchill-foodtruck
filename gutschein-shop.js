@@ -255,11 +255,17 @@
      hoehe: Höhe der flachen Karte. an: Der Betrag der großen Karte ist unter
      die Kopfzeile gelaufen und der Zahlen-Knopf bleibt frei. schub: iOS lässt
      die Kopfzeile bei offener Tastatur aus dem Bild rutschen, die flache Karte
-     rückt dann an den oberen Rand des sichtbaren Ausschnitts nach. */
+     rückt dann an den oberen Rand des sichtbaren Ausschnitts nach. knapp: So
+     wenig Höhe (kleines Handy mit Tastatur), dass Logo und Fußzeile weichen. */
   function miniStand(l) {
     var schub = l.zoom > 1.05 ? 0 : Math.max(0, l.sicht - l.kopf);
     var oben = l.kopf + schub;
-    return { an: l.betragUnten <= oben && l.knopfOben >= oben + 8 + l.hoehe + 8, schub: schub };
+    return { an: l.betragUnten <= oben && l.knopfOben >= oben + 8 + l.hoehe + 8, schub: schub, knapp: l.sichtHoehe < 340 };
+  }
+  /* Wie weit die Seite rücken muss, damit ein Feld samt Beschriftung (36 px)
+     unter der Karte steht. Unten darf es dabei nicht aus dem Bild laufen. */
+  function miniVersatz(l) {
+    return Math.floor(Math.max(0, Math.min(l.karteUnten + 36 - l.feldOben, l.sichtUnten - 8 - l.feldUnten)));
   }
   function miniVorschau() {
     var halter = $('gs-mini-halter'), mini = $('gs-mini'), kopf = $('seitenkopf');
@@ -273,8 +279,10 @@
         // Unterkante statt Höhe: Die Kopfzeile rückt beim Scrollen 10 px hoch (.kopf-klein)
         var k = Math.round(kopf.getBoundingClientRect().bottom);
         var s = miniStand({ kopf: k, sicht: vv ? vv.offsetTop : 0, zoom: vv ? vv.scale : 1, hoehe: mini.offsetHeight,
+          sichtHoehe: vv ? vv.height * vv.scale : window.innerHeight,
           betragUnten: $('gc-betrag').getBoundingClientRect().bottom, knopfOben: $('gs-zahlen').getBoundingClientRect().top });
         an = s.an;
+        mini.classList.toggle('knapp', s.knapp);
         setze('--kopf', k + 'px');
         setze('--mini', mini.offsetHeight + 'px');
         setze('--schub', Math.round(s.schub) + 'px');
@@ -286,6 +294,26 @@
     window.addEventListener('resize', anstossen);
     kopf.addEventListener('transitionend', anstossen);
     if (vv) { vv.addEventListener('resize', anstossen); vv.addEventListener('scroll', anstossen); }
+    // iOS setzt ein Feld beim Fokus selbst ins Bild und weiß nichts von der Karte.
+    // Sobald Tastatur und Seite ruhen, rückt es frei, außer jemand fasst selbst an
+    var feld = null, ruhe = 0;
+    function freiruecken() {
+      var f = feld;
+      feld = null;
+      if (!f || !war || document.activeElement !== f) return;
+      var r = f.getBoundingClientRect();
+      var weg = miniVersatz({ karteUnten: halter.getBoundingClientRect().top + mini.offsetHeight, feldOben: r.top, feldUnten: r.bottom,
+        sichtUnten: vv ? vv.offsetTop + vv.height : window.innerHeight });
+      if (weg) window.scrollBy({ top: -weg, behavior: reduce ? 'auto' : 'smooth' });
+    }
+    function warten() { if (feld) { clearTimeout(ruhe); ruhe = setTimeout(freiruecken, 180); } }
+    $('gs-form').addEventListener('focusin', function (e) {
+      feld = e.target.matches('input:not([type=checkbox]),textarea') ? e.target : null;
+      warten();
+    });
+    window.addEventListener('scroll', warten, { passive: true });
+    if (vv) { vv.addEventListener('resize', warten); vv.addEventListener('scroll', warten); }
+    ['touchstart', 'wheel'].forEach(function (n) { window.addEventListener(n, function () { feld = null; }, { passive: true }); });
     // Antippen führt zur ganzen Karte zurück, eine offene Tastatur geht zu
     mini.addEventListener('click', function () {
       var f = document.activeElement;
@@ -344,7 +372,8 @@
     $('gs-date').max = iso(new Date(heute.getFullYear() + 1, heute.getMonth(), heute.getDate()));
     if (st.date) $('gs-date').value = st.date;
     var gueltigBis = new Date(heute.getFullYear() + 3, heute.getMonth(), heute.getDate());
-    $('gc-gueltig').textContent = 'gültig bis ' + datum(iso(gueltigBis), false, true);
+    $('gm-bis').textContent = datum(iso(gueltigBis), false, true);
+    $('gc-gueltig').textContent = 'gültig bis ' + $('gm-bis').textContent;
 
     // Betrag zählt vom gezeigten Wert aus hoch oder runter (unterbrechbar)
     var zaehlRaf = 0;
@@ -425,9 +454,9 @@
       platzhalter($('gc-von'), $('gs-bname').value.trim(), 'Dein Name');
       platzhalter($('gm-fuer'), $('gs-rname').value.trim(), 'Name');
       platzhalter($('gm-von'), $('gs-bname').value.trim(), 'Dein Name');
-      // Eine Zeile Platz: die Nachricht, sonst der Anlass, sonst die Gültigkeit
+      // Ein Platz für beides: die Nachricht, sonst der Anlass
       var nachricht = $('gs-msg').value.trim();
-      $('gm-text').firstElementChild.textContent = nachricht || $('gc-gedacht').textContent || $('gc-gueltig').textContent;
+      $('gm-text').firstElementChild.textContent = nachricht || $('gc-gedacht').textContent;
       $('gm-text').classList.toggle('leer', !nachricht);
       $('gs-zahlen-text').textContent = T('gs.js_zahlen', 'Weiter zur Zahlung') + (gueltigerBetrag() ? ' · ' + euro(st.amount) : '');
       bonusZeile();
