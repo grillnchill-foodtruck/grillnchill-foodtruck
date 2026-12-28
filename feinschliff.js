@@ -484,11 +484,58 @@
       });
     }
 
+    /* Kopfleiste prüft selbst, ob alles in die Breite passt. Gemessen statt nach
+       Bildschirmbreite, denn „Commander“ oder „Öffnet Mo 16:00“ brauchen je
+       Sprache und Uhrzeit anders viel Platz. stufen: Klassen für die Leiste,
+       von „fast alles da“ bis „nur das Nötigste“; es gilt die erste, die passt.
+       text: Beschriftung, die sich sonst mit „…“ kürzen würde (Handy). */
+    function leisteMessen(innen, aktionen, stufen, text) {
+      var klassen = stufen.join(' ').split(' ').filter(function (k, i, a) { return a.indexOf(k) === i; });
+      function setzen(stufe) {
+        klassen.forEach(function (k) { innen.classList.toggle(k, stufe.split(' ').indexOf(k) >= 0); });
+      }
+      function zuViel() {
+        var rand = innen.getBoundingClientRect().right - parseFloat(getComputedStyle(innen).paddingRight);
+        return Math.max(aktionen.getBoundingClientRect().right - rand - 0.5, text ? text.scrollWidth - text.clientWidth - 1 : 0);
+      }
+      function passen() {
+        var beste = '', wenigste = Infinity;
+        for (var i = -1; i < stufen.length; i++) {
+          var stufe = i < 0 ? '' : stufen[i];
+          setzen(stufe);
+          var z = zuViel();
+          if (z <= 0) return;
+          if (z < wenigste) { wenigste = z; beste = stufe; }
+        }
+        setzen(beste);
+      }
+      // Text, Sprache, Schrift, Zurück-Knopf der App: Jede Änderung ändert eine Breite.
+      // Erst im nächsten Bild: passen() ändert selbst die beobachteten Breiten
+      if (window.ResizeObserver) {
+        var bild = 0;
+        var breiten = new ResizeObserver(function () {
+          if (!bild) bild = requestAnimationFrame(function () { bild = 0; passen(); });
+        });
+        breiten.observe(innen);
+        Array.prototype.forEach.call(innen.children, function (el) { breiten.observe(el); });
+      } else window.addEventListener('resize', passen);
+      return passen;
+    }
+
     function start() { kopf(); linie(); licht(); einblenden(); akkordeon(); }
-    return { ruhig: ruhig, start: start, kopfKlein: kopfKlein, linienWeg: linienWeg, staffeln: staffeln };
+    return { ruhig: ruhig, start: start, leisteMessen: leisteMessen, kopfKlein: kopfKlein, linienWeg: linienWeg, staffeln: staffeln };
   })();
 /* GEMEINSAM:ENDE */
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', gemeinsam.start); else gemeinsam.start();
+
+  // Leiste der Startseite: erst enger gesetzt, dann ohne Schriftzug neben dem Logo,
+  // dann kurzer Status, zuletzt ohne Status
+  var navInnen = document.querySelector('.nav-inner');
+  if (navInnen) {
+    window.navPassen = gemeinsam.leisteMessen(navInnen, navInnen.querySelector('.nav-actions'),
+      ['nav-dicht', 'nav-dicht nav-ohne-name', 'nav-dicht nav-ohne-name nav-eng', 'nav-dicht nav-ohne-name nav-enger'], document.getElementById('navStatusText'));
+    window.navPassen();
+  }
 
   // Rechenteile für werkzeug/bewegung-test.js
   window.gncBewegung = { kartenPlan: kartenPlan, codeZellen: codeZellen, kopfKlein: gemeinsam.kopfKlein, linienWeg: gemeinsam.linienWeg, staffeln: gemeinsam.staffeln };

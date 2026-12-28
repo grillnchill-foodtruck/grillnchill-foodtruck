@@ -259,11 +259,17 @@
   .sk-links a { font-size: 0.85rem; }
   .sk-wort-voll { display: none; }
 }
+/* Rechner, erste Stufe (seitenkopf.js): Links rücken zusammen, „Standort“ statt „Standort & Zeiten“ */
+@media (min-width: 880px) {
+  .sk-innen.sk-dicht { gap: 1rem; }
+  .sk-dicht .sk-links { gap: 1rem; }
+  .sk-dicht .sk-wort-voll { display: none; }
+}
 /* Kleine Fenster am Rechner: Links ins Menü (seitenkopf.js, letzte Stufe) */
 .sk-klapp .sk-links { display: none; }
 .sk-klapp .sk-menu { display: block; }
 @media (max-width: 1080px) { .sk-wort-kurz { display: inline; } }
-@media (min-width: 1081px) { .sk-wort-kurz { display: none; } }
+@media (min-width: 1081px) { .sk-innen:not(.sk-dicht) .sk-wort-kurz { display: none; } }
 
 /* In der App: Navigation übernimmt die Tab-Leiste, oben bleibt Marke, Zurück, Bestellen */
 html.sk-app .sk-menu, html.sk-app .sk-links { display: none; }

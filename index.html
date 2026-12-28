@@ -5957,11 +5957,20 @@ input:focus-visible, select:focus-visible, textarea:focus-visible,
   .nav-cart-text { display: none; }
   .nav-cart-icon { display: inline-flex; }
 }
-/* Bis 959 px ohne Schriftzug neben dem Logo: mit ihm braucht die Leiste auf Deutsch,
-   Italienisch, Spanisch und Portugiesisch bis 934 px, der Warenkorb ragte ueber den Rand */
-@media (min-width: 880px) and (max-width: 959px) {
-  .nav-logo span { display: none; }
+/* Wird es eng, setzt feinschliff.js (leisteMessen) der Reihe nach: engere Abstände
+   und „Standort“ statt „Standort & Zeiten“, ohne Schriftzug neben dem Logo, kurzer
+   Status („Zu“), ohne Status. Gemessen, weil der Platz von Sprache und Uhrzeit
+   abhängt; feste Grenzen ließen den Warenkorb über den Rand ragen */
+@media (min-width: 880px) {
+  .nav-inner.nav-dicht { gap: 0.6rem; }
+  .nav-dicht .nav-links { gap: 1rem; }
+  .nav-dicht .nav-lang-voll { display: none; }
+  .nav-dicht .nav-lang-kurz { display: inline; }
 }
+.nav-ohne-name .nav-logo span { display: none; }
+.nav-eng .nav-status-text { display: none; }
+.nav-eng .nav-status-kurz { display: inline; }
+.nav-enger .nav-status { display: none; }
 
 /* ============================================
    NAVIGATION (November 2026)
@@ -21478,6 +21487,7 @@ window.addEventListener('load', function () {
         setFlameState(ms, st.offen);
       }
     } catch (e) { el.hidden = true; }
+    if (window.navPassen) window.navPassen();   // feinschliff.js
   }
   window.updateNavStatus = updateNavStatus;
   updateNavStatus();

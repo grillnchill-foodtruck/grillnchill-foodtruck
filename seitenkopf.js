@@ -308,8 +308,46 @@
       });
     }
 
+    /* Kopfleiste prüft selbst, ob alles in die Breite passt. Gemessen statt nach
+       Bildschirmbreite, denn „Commander“ oder „Öffnet Mo 16:00“ brauchen je
+       Sprache und Uhrzeit anders viel Platz. stufen: Klassen für die Leiste,
+       von „fast alles da“ bis „nur das Nötigste“; es gilt die erste, die passt.
+       text: Beschriftung, die sich sonst mit „…“ kürzen würde (Handy). */
+    function leisteMessen(innen, aktionen, stufen, text) {
+      var klassen = stufen.join(' ').split(' ').filter(function (k, i, a) { return a.indexOf(k) === i; });
+      function setzen(stufe) {
+        klassen.forEach(function (k) { innen.classList.toggle(k, stufe.split(' ').indexOf(k) >= 0); });
+      }
+      function zuViel() {
+        var rand = innen.getBoundingClientRect().right - parseFloat(getComputedStyle(innen).paddingRight);
+        return Math.max(aktionen.getBoundingClientRect().right - rand - 0.5, text ? text.scrollWidth - text.clientWidth - 1 : 0);
+      }
+      function passen() {
+        var beste = '', wenigste = Infinity;
+        for (var i = -1; i < stufen.length; i++) {
+          var stufe = i < 0 ? '' : stufen[i];
+          setzen(stufe);
+          var z = zuViel();
+          if (z <= 0) return;
+          if (z < wenigste) { wenigste = z; beste = stufe; }
+        }
+        setzen(beste);
+      }
+      // Text, Sprache, Schrift, Zurück-Knopf der App: Jede Änderung ändert eine Breite.
+      // Erst im nächsten Bild: passen() ändert selbst die beobachteten Breiten
+      if (window.ResizeObserver) {
+        var bild = 0;
+        var breiten = new ResizeObserver(function () {
+          if (!bild) bild = requestAnimationFrame(function () { bild = 0; passen(); });
+        });
+        breiten.observe(innen);
+        Array.prototype.forEach.call(innen.children, function (el) { breiten.observe(el); });
+      } else window.addEventListener('resize', passen);
+      return passen;
+    }
+
     function start() { kopf(); linie(); licht(); einblenden(); akkordeon(); }
-    return { ruhig: ruhig, start: start, kopfKlein: kopfKlein, linienWeg: linienWeg, staffeln: staffeln };
+    return { ruhig: ruhig, start: start, leisteMessen: leisteMessen, kopfKlein: kopfKlein, linienWeg: linienWeg, staffeln: staffeln };
   })();
   gemeinsam.start();
 
@@ -362,23 +400,12 @@
     } catch (e) { el.hidden = true; }
     passen();
   }
-  /* Passt die Leiste nicht in die Breite, wird erst der Status kurz („Zu“), dann
-     weicht er ganz. Reicht auch das am Rechner nicht, klappen die Links ins Menü.
-     Bestellen, Sprache, Menü und Zurück bleiben immer sichtbar. */
-  function passen() {
-    var innen = kopf.querySelector('.sk-innen'), aktionen = kopf.querySelector('.sk-aktionen');
-    if (!innen || !aktionen) return;
-    var rand = innen.getBoundingClientRect().right - parseFloat(getComputedStyle(innen).paddingRight);
-    var zuBreit = function () { return aktionen.getBoundingClientRect().right > rand + 0.5; };
-    innen.classList.remove('sk-eng', 'sk-enger', 'sk-klapp');
-    if (zuBreit()) innen.classList.add('sk-eng');
-    if (zuBreit()) innen.classList.add('sk-enger');
-    var links = innen.querySelector('.sk-links');
-    if (links && links.offsetWidth && zuBreit()) {
-      innen.classList.remove('sk-eng', 'sk-enger');   // ohne Links ist wieder Platz für den Status
-      innen.classList.add('sk-klapp');
-    }
-  }
+  /* Passt die Leiste nicht in die Breite, rücken am Rechner erst die Links
+     zusammen, dann wird der Status kurz („Zu“), dann weicht er ganz. Reicht auch das am Rechner nicht, klappen die Links ins Menü,
+     damit ist wieder Platz für den Status. Bestellen, Sprache, Menü und Zurück
+     bleiben immer sichtbar. */
+  var passen = gemeinsam.leisteMessen(kopf.querySelector('.sk-innen'), kopf.querySelector('.sk-aktionen'),
+    ['sk-dicht', 'sk-dicht sk-eng', 'sk-dicht sk-eng sk-enger', 'sk-klapp']);
   // Titel mit Umlaut brauchen mehr Zeilenabstand (seitenkopf.css, .sk-luft).
   // Für Deutsch steht die Klasse schon im HTML, nach einem Sprachwechsel
   // (/firmen) kann sich das ändern.
@@ -390,15 +417,6 @@
   }
   status();
   setInterval(status, 60000);
-  // Text, Sprache, Schrift, Zurück-Knopf der App: Jede Änderung ändert eine Breite
-  if (window.ResizeObserver) {
-    // Erst im nächsten Bild: passen() ändert selbst die beobachteten Breiten
-    var bild = 0;
-    var breiten = new ResizeObserver(function () {
-      if (!bild) bild = requestAnimationFrame(function () { bild = 0; passen(); });
-    });
-    Array.prototype.forEach.call(kopf.querySelectorAll('.sk-innen, .sk-aktionen, .app-zurueck'), function (el) { breiten.observe(el); });
-  } else window.addEventListener('resize', passen);
   // Nach jedem Sprachwechsel (i18n.js meldet „gnc-sprache“) Pille und Titel neu
   // Store-Badges in der Fußzeile gibt es je Sprache (/badges/app-store-en.svg …)
   function badges() {
