@@ -652,6 +652,7 @@ Object.assign(I18N.it, {
   "gs.t57": "Ho letto le <a href=\"/agb#p8\" target=\"_blank\" rel=\"noopener\">condizioni dei buoni (Termini e condizioni, § 8)</a>. Il diritto di recesso per il buono resta valido finché non viene riscattato.",
   "gs.t58": "Pagamento sicuro con SumUp · carta, Apple Pay, Google Pay",
   "gs.t59": "Anteprima",
+  "gs.mini_aria": "Anteprima del tuo buono, vai al biglietto intero",
   "gs.t60": "Verifica del pagamento",
   "gs.t61": "Un momento, tra poco qui compare il tuo codice.",
   "gs.t62": "Pagato. Il tuo buono è pronto.",

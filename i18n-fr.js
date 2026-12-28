@@ -652,6 +652,7 @@ Object.assign(I18N.fr, {
   "gs.t57": "J'ai lu les <a href=\"/agb#p8\" target=\"_blank\" rel=\"noopener\">conditions des bons (CGV § 8)</a>. Le droit de rétractation pour le bon reste valable tant qu'il n'a pas été utilisé.",
   "gs.t58": "Paiement sécurisé via SumUp · Carte, Apple Pay, Google Pay",
   "gs.t59": "Aperçu",
+  "gs.mini_aria": "Aperçu de ton bon, voir la carte entière",
   "gs.t60": "Vérification du paiement",
   "gs.t61": "Un instant, ton code va s'afficher ici.",
   "gs.t62": "Payé. Ton bon est prêt.",

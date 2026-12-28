@@ -629,6 +629,7 @@ Object.assign(I18N.de, {
   "gs.t57": "Ich habe die <a href=\"/agb#p8\" target=\"_blank\" rel=\"noopener\">Gutscheinbedingungen (AGB § 8)</a> gelesen. Das Widerrufsrecht für den Gutschein bleibt bestehen, bis er eingelöst ist.",
   "gs.t58": "Sichere Zahlung über SumUp · Karte, Apple Pay, Google Pay",
   "gs.t59": "Vorschau",
+  "gs.mini_aria": "Vorschau deines Gutscheins, zur ganzen Karte",
   "gs.t60": "Zahlung wird geprüft",
   "gs.t61": "Einen Moment, gleich steht hier dein Code.",
   "gs.t62": "Bezahlt. Dein Gutschein ist fertig.",

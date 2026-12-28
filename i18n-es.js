@@ -652,6 +652,7 @@ Object.assign(I18N.es, {
   "gs.t57": "He leído las <a href=\"/agb#p8\" target=\"_blank\" rel=\"noopener\">condiciones de los vales (condiciones generales, § 8)</a>. El derecho de desistimiento del vale se mantiene hasta que se canjea.",
   "gs.t58": "Pago seguro con SumUp · tarjeta, Apple Pay, Google Pay",
   "gs.t59": "Vista previa",
+  "gs.mini_aria": "Vista previa de tu vale, ir a la tarjeta completa",
   "gs.t60": "Comprobando el pago",
   "gs.t61": "Un momento, enseguida aparecerá aquí tu código.",
   "gs.t62": "Pagado. Tu vale está listo.",

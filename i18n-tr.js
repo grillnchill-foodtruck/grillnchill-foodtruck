@@ -652,6 +652,7 @@ Object.assign(I18N.tr, {
   "gs.t57": "<a href=\"/agb#p8\" target=\"_blank\" rel=\"noopener\">Hediye kartı şartlarını (Genel Şartlar § 8)</a> okudum. Hediye kartı kullanılana kadar cayma hakkı geçerliliğini korur.",
   "gs.t58": "SumUp ile güvenli ödeme · Kart, Apple Pay, Google Pay",
   "gs.t59": "Önizleme",
+  "gs.mini_aria": "Hediye kartının önizlemesi, kartın tamamına git",
   "gs.t60": "Ödeme kontrol ediliyor",
   "gs.t61": "Bir saniye, kodun birazdan burada.",
   "gs.t62": "Ödendi. Hediye kartın hazır.",

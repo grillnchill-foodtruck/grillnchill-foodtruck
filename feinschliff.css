@@ -21,7 +21,7 @@ p, li, dd, figcaption, blockquote, .faq-answer, .menu-card-desc { text-wrap: pre
     .cart-drawer, .upsell-modal, .modal, .patty-row, .menu-offer, .deal-kasten,
     .info-box, .zones-box, .gift-box, .catering-info > *, .team-banner, .grp-entry,
     #accountOverlay > div, #groupOverlay > div, .befehle-fenster,
-    .sk-foto, .card, .gs-step, .gs-karte, .gs-tile, .zert, .gruppe, .zone, .weiter
+    .sk-foto, .card, .gs-step, .gs-karte, .gs-mini, .gs-tile, .zert, .gruppe, .zone, .weiter
   ) { corner-shape: squircle; }
 }
 

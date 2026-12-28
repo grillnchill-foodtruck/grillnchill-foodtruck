@@ -17,7 +17,7 @@
    ==================================================================== */
 
 // Bei jedem Deploy mit Code-Änderung hochzählen!
-const CACHE_VERSION = 'gnc-v261';
+const CACHE_VERSION = 'gnc-v262';
 const CACHE_NAME = `grillnchill-${CACHE_VERSION}`;
 
 // Nur unkritische, statische Assets vorladen (KEIN HTML/JS – die kommen frisch)

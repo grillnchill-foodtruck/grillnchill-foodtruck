@@ -652,6 +652,7 @@ Object.assign(I18N.en, {
   "gs.t57": "I have read the <a href=\"/agb#p8\" target=\"_blank\" rel=\"noopener\">gift card terms (terms and conditions § 8)</a>. The right of withdrawal for the gift card stays in place until it is redeemed.",
   "gs.t58": "Secure payment via SumUp · card, Apple Pay, Google Pay",
   "gs.t59": "Preview",
+  "gs.mini_aria": "Preview of your gift card, go to the full card",
   "gs.t60": "Checking payment",
   "gs.t61": "One moment, your code will appear here shortly.",
   "gs.t62": "Paid. Your gift card is ready.",

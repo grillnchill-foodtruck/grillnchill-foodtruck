@@ -652,6 +652,7 @@ Object.assign(I18N.pt, {
   "gs.t57": "Li as <a href=\"/agb#p8\" target=\"_blank\" rel=\"noopener\">condições dos vales (§ 8 das condições gerais)</a>. O direito de livre resolução sobre o vale mantém-se até ele ser usado.",
   "gs.t58": "Pagamento seguro via SumUp · cartão, Apple Pay, Google Pay",
   "gs.t59": "Pré-visualização",
+  "gs.mini_aria": "Pré-visualização do teu vale, ir para o cartão completo",
   "gs.t60": "A verificar o pagamento",
   "gs.t61": "Um momento, o teu código aparece aqui já a seguir.",
   "gs.t62": "Pago. O teu vale está pronto.",

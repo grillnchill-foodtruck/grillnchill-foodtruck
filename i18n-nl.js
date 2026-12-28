@@ -652,6 +652,7 @@ Object.assign(I18N.nl, {
   "gs.t57": "Ik heb de <a href=\"/agb#p8\" target=\"_blank\" rel=\"noopener\">cadeaubonvoorwaarden (algemene voorwaarden § 8)</a> gelezen. Het herroepingsrecht voor de cadeaubon blijft gelden tot hij is ingewisseld.",
   "gs.t58": "Veilig betalen via SumUp · kaart, Apple Pay, Google Pay",
   "gs.t59": "Voorbeeld",
+  "gs.mini_aria": "Voorbeeld van je cadeaubon, naar de hele kaart",
   "gs.t60": "Betaling wordt gecontroleerd",
   "gs.t61": "Een moment, zo staat hier je code.",
   "gs.t62": "Betaald. Je cadeaubon is klaar.",
