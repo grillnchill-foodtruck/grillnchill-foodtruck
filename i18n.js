@@ -1006,6 +1006,7 @@ function toggleLangDd(force, el) {
     if (!btn || !list) return;
     const open = (typeof force === 'boolean') ? force : list.hidden;
     list.hidden = !open;
+    list.inert = !open;       // beim Ausblenden schon nicht mehr ansteuerbar
     dd.classList.toggle('open', open);
     btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   });

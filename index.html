@@ -1112,7 +1112,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
    herein und auf demselben Weg wieder hinaus. CSS-Übergänge drehen ab der
    aktuellen Position um: Antippen mitten in der Bewegung kehrt sie ohne Sprung
    um, und beim Schließen gehen Taps sofort wieder an die Seite durch.
-   Kurve --ease-sheet: kritisch gedämpft, kein Überschwingen, rund 0,34 s. */
+   Kurve --ease-sheet: kritisch gedämpft, kein Überschwingen; zu geht es schneller als auf. */
 .nav-mobile {
   position: fixed; inset: 0;
   height: 100vh; height: 100dvh;
@@ -1120,13 +1120,13 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   background: rgba(0, 0, 0, 0);
   visibility: hidden;
   pointer-events: none;
-  transition: background-color .34s var(--ease-sheet), visibility 0s linear .34s;
+  transition: background-color var(--zu-gross) var(--ease-sheet), visibility 0s linear var(--zu-gross);
 }
 .nav-mobile.open {
   background: rgba(0, 0, 0, 0.55);
   visibility: visible;
   pointer-events: auto;
-  transition: background-color .34s var(--ease-sheet), visibility 0s;
+  transition: background-color var(--auf-gross) var(--ease-sheet), visibility 0s;
 }
 .nav-mobile-sheet {
   height: 100%;
@@ -1135,9 +1135,9 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   padding-top: var(--safe-top);
   box-shadow: var(--shadow-lg);
   transform: translateY(-100%);
-  transition: transform .34s var(--ease-sheet);
+  transition: transform var(--zu-gross) var(--ease-sheet);
 }
-.nav-mobile.open .nav-mobile-sheet { transform: none; }
+.nav-mobile.open .nav-mobile-sheet { transform: none; transition-duration: var(--auf-gross); }
 /* Inhalt folgt der Fläche kurz versetzt (gesamt unter 200 ms), nie bei reduzierter Bewegung */
 @media (prefers-reduced-motion: no-preference) {
   .nav-mobile.open .nav-mobile-body > * { animation: navEin 240ms var(--ease-out) backwards; }
@@ -2055,10 +2055,10 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   opacity: 0;
   visibility: hidden; /* geschlossen auch für Screenreader unsichtbar */
   pointer-events: none;
-  transition: opacity .25s, visibility 0s linear .25s;
+  transition: opacity var(--zu) var(--ease-out), visibility 0s linear var(--zu);
   backdrop-filter: blur(4px);
 }
-.cart-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .25s, visibility 0s; }
+.cart-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity var(--auf) var(--ease-out), visibility 0s; }
 
 /* ============================================
    MENÜ-UPSELL POPUP
@@ -2070,14 +2070,14 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   opacity: 0;
   visibility: hidden; /* geschlossen auch für Screenreader unsichtbar */
   pointer-events: none;
-  transition: opacity .2s, visibility 0s linear .2s;
+  transition: opacity var(--zu) var(--ease-out), visibility 0s linear var(--zu);
   backdrop-filter: blur(4px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 1.2rem;
 }
-.upsell-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .2s, visibility 0s; }
+.upsell-overlay.open { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity var(--auf) var(--ease-out), visibility 0s; }
 .upsell-modal {
   background: var(--color-bg-elev);
   border: 1px solid var(--color-border-bright);
@@ -2087,15 +2087,15 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   padding: 1.8rem 1.5rem 1.4rem;
   text-align: center;
   position: relative;
-  transform: scale(0.92);
-  transition: transform 220ms var(--ease-out);
+  transform: scale(0.95);
+  transition: transform 0s linear var(--zu);   /* beim Schließen nur ausblenden, erst danach zurück auf Start */
   box-shadow: 0 24px 60px rgba(0,0,0,0.5);
   max-height: calc(100vh - 2.4rem);
   max-height: calc(100dvh - 2.4rem);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
 }
-.upsell-overlay.open .upsell-modal { transform: scale(1); }
+.upsell-overlay.open .upsell-modal { transform: none; transition: transform var(--auf) var(--ease-out); }
 .upsell-close {
   position: absolute; top: 0.8rem; right: 0.9rem;
   background: none; border: none;
@@ -2246,12 +2246,12 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   z-index: 201;
   transform: translateX(100%);
   visibility: hidden; /* geschlossen auch für Screenreader unsichtbar */
-  transition: transform .34s var(--ease-sheet), visibility 0s linear .34s;
+  transition: transform var(--zu-gross) var(--ease-sheet), visibility 0s linear var(--zu-gross);
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--color-border);
 }
-.cart-drawer.open { transform: translateX(0); visibility: visible; transition: transform .34s var(--ease-sheet), visibility 0s; }
+.cart-drawer.open { transform: translateX(0); visibility: visible; transition: transform var(--auf-gross) var(--ease-sheet), visibility 0s; }
 
 /* Schrittwechsel: der Inhalt kommt aus der Richtung, in die man geht. */
 @keyframes cart-step-fwd  { from { opacity: 0; transform: translate3d(24px, 0, 0); } to { opacity: 1; transform: none; } }
@@ -3221,8 +3221,9 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   font-size: 0.72rem; line-height: 1.55;
   color: var(--color-cream-dim);
   box-shadow: var(--shadow-lg);
-  opacity: 0; visibility: hidden; transform: translateY(4px);
-  transition: opacity .15s ease, transform .15s ease, visibility .15s;
+  opacity: 0; visibility: hidden;
+  transform: scale(0.95); transform-origin: var(--pfeil, 46px) calc(100% + 6px);   /* wächst aus der Pfeilspitze am „i“ */
+  transition: opacity var(--zu-klein) var(--ease-out), transform 0s linear var(--zu-klein), visibility 0s linear var(--zu-klein);
   z-index: 30;
   text-align: left; white-space: normal;
   pointer-events: none;
@@ -3230,15 +3231,16 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .info-tip-bubble::after {
   content: '';
   position: absolute;
-  top: 100%; left: 40px;
+  top: 100%; left: calc(var(--pfeil, 46px) - 6px);   /* --pfeil setzt zonenPfeil() */
   border: 6px solid transparent;
   border-top-color: var(--color-border-bright);
 }
 .info-tip.open .info-tip-bubble {
-  opacity: 1; visibility: visible; transform: translateY(0);
+  opacity: 1; visibility: visible; transform: none;
+  transition: opacity var(--auf-klein) var(--ease-out), transform var(--auf-klein) var(--ease-out), visibility 0s;
 }
 @media (hover: hover) and (pointer: fine) {
-  .info-tip:hover .info-tip-bubble { opacity: 1; visibility: visible; transform: translateY(0); }
+  .info-tip:hover .info-tip-bubble { opacity: 1; visibility: visible; transform: none; transition: opacity var(--auf-klein) var(--ease-out), transform var(--auf-klein) var(--ease-out), visibility 0s; }
 }
 .info-tip-bubble strong { color: var(--color-cream); font-weight: 700; }
 
@@ -3381,8 +3383,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
 .mw-ov { position: fixed; inset: 0; z-index: 10005; display: none; align-items: flex-end; justify-content: center; padding: 16px; background: rgba(8, 7, 5, 0.72); }
 .mw-ov.offen { display: flex; }
 @media (min-width: 640px) { .mw-ov { align-items: center; } }
-.mw-box { position: relative; width: min(420px, 100%); background: var(--color-bg-elev); border: 1px solid var(--color-border); border-radius: 20px; padding: 1.25rem 1.25rem 1rem; color: var(--color-cream); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); animation: mwRein 0.22s var(--ease-out); }
-@keyframes mwRein { from { transform: translateY(16px); opacity: 0; } }
+.mw-box { position: relative; width: min(420px, 100%); background: var(--color-bg-elev); border: 1px solid var(--color-border); border-radius: 20px; padding: 1.25rem 1.25rem 1rem; color: var(--color-cream); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
 .mw-zu { position: absolute; top: 0.5rem; right: 0.5rem; width: 44px; height: 44px; border-radius: 50%; border: 0; background: transparent; color: var(--color-cream-dim); font-size: 1.5rem; line-height: 1; cursor: pointer; }
 .mw-zu:hover { color: var(--color-cream); }
 .mw-schritt { font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-orange-bright); font-weight: 700; }
@@ -3483,7 +3484,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   white-space: nowrap;
   z-index: 95;
   box-shadow: 0 12px 32px rgba(232, 90, 36, 0.5);
-  transition: transform 220ms var(--ease-out), visibility 0s linear 220ms;
+  transition: transform var(--zu) var(--ease-out), visibility 0s linear var(--zu);
   visibility: hidden;
   cursor: pointer;
   min-width: 280px;
@@ -3492,7 +3493,7 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   font-size: min(0.95rem, 4.75vw, 20px);
   min-height: 52px;
 }
-.sticky-cart.show { transform: translateX(-50%) translateY(0); visibility: visible; transition: transform 220ms var(--ease-out), visibility 0s; }
+.sticky-cart.show { transform: translateX(-50%) translateY(0); visibility: visible; transition: transform var(--auf) var(--ease-out), visibility 0s; }
 
 /* ============ Zurück nach oben ============ */
 .to-top {
@@ -3510,8 +3511,8 @@ section { padding: clamp(3rem, 8vw, 5.5rem) 0; position: relative; }
   cursor: pointer;
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
   /* versteckt leicht abgesenkt – es erscheint aus der Richtung, in die es zurückführt */
-  opacity: 0; transform: translateY(12px) scale(0.9); pointer-events: none;
-  transition: opacity .2s ease, transform .25s var(--ease-out), border-color .15s,
+  opacity: 0; transform: translateY(12px) scale(0.95); pointer-events: none;
+  transition: opacity var(--auf-klein) var(--ease-out), transform var(--auf) var(--ease-out), border-color .15s,
               translate .25s var(--ease-out);
 }
 /* Ganz am Seitenende weicht der Knopf nach oben aus: unten rechts sitzt dort
@@ -3596,9 +3597,9 @@ body.app-forced .app-tabbar { display: flex; }
   z-index: 1200; padding: 0 1rem;
   pointer-events: none;
   opacity: 0; transform: translateY(16px);
-  transition: opacity .32s ease, transform .32s cubic-bezier(.2,.9,.3,1.1);
+  transition: opacity var(--zu) var(--ease-out), transform 0s linear var(--zu);
 }
-.push-optin.show { opacity: 1; transform: none; pointer-events: auto; }
+.push-optin.show { opacity: 1; transform: none; pointer-events: auto; transition: opacity var(--auf) var(--ease-out), transform var(--auf) var(--ease-out); }
 .push-optin-card {
   max-width: 420px; margin: 0 auto;
   background: var(--color-bg-elev);
@@ -4901,7 +4902,7 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
   display: flex; align-items: center; justify-content: center;
   color: var(--color-cream-dim);
   border: 1px solid var(--color-border);
-  transition: all .15s;
+  transition: background-color .15s ease, color .15s ease, border-color .15s ease, transform .15s var(--ease-out);
 }
 .social-links a:hover {
   background: var(--color-orange);
@@ -5323,8 +5324,8 @@ textarea.form-input { resize: vertical; min-height: 80px; font-family: inherit; 
   .hero h1 span { display: inline-block; }
   html:not(.gnc-wieder) .hero h1 span { opacity: 0; transform: translateY(24px); animation: heroRise .7s var(--ease-out) forwards; }
   html:not(.gnc-wieder) .hero h1 span:nth-child(3) { animation-delay: .12s; }
-  html:not(.gnc-wieder) .hero-lead    { opacity: 0; animation: heroFade .6s ease .3s forwards; }
-  html:not(.gnc-wieder) .hero-actions { opacity: 0; animation: heroFade .6s ease .42s forwards; }
+  html:not(.gnc-wieder) .hero-lead    { opacity: 0; animation: heroFade .6s var(--ease-out) .3s forwards; }
+  html:not(.gnc-wieder) .hero-actions { opacity: 0; animation: heroFade .6s var(--ease-out) .42s forwards; }
   @keyframes heroRise { to { opacity: 1; transform: none; } }
   @keyframes heroFade { to { opacity: 1; } }
 }
@@ -5418,10 +5419,7 @@ section[id], footer[id], #cateringForm { scroll-margin-top: 84px; }
 /* ---------- Best-of-3: sanfter Inhaltswechsel + Dots ---------- */
 .signature-inner { transition: transform .3s var(--ease-out); }
 .signature-inner.sig-dragging { transition: none; }
-.signature-inner .signature-copy > *,
-.signature-media img { transition: opacity .28s ease, transform .28s ease; }
-.signature-inner.sig-swap .signature-copy > *:not(.sig-dots),
-.signature-inner.sig-swap .signature-media img { opacity: 0; transform: translateY(10px); }
+.signature-copy { position: relative; }   /* Bezug für den alten Text beim Wechsel (gncTausch) */
 .sig-nav { display: flex; align-items: center; gap: 0.85rem; margin-top: 1.3rem; }
 .sig-dots { display: flex; gap: 0.55rem; }
 .sig-arrow {
@@ -5472,12 +5470,12 @@ section[id], footer[id], #cateringForm { scroll-margin-top: 84px; }
   font-weight: 800;
   font-size: 0.92rem;
   box-shadow: 0 10px 30px rgba(0,0,0,0.45), 0 0 24px rgba(232, 90, 36, 0.35);
-  transition: transform .35s cubic-bezier(.22,.61,.36,1), visibility 0s linear .35s;
+  transition: transform var(--zu) var(--ease-out), visibility 0s linear var(--zu);
   visibility: hidden; /* versteckt keinen Orange-Fitzel mehr am unteren Rand */
   cursor: pointer;
   white-space: nowrap;
 }
-.cart-fab.show { transform: translate(-50%, 0); visibility: visible; transition: transform .35s cubic-bezier(.22,.61,.36,1), visibility 0s; }
+.cart-fab.show { transform: translate(-50%, 0); visibility: visible; transition: transform var(--auf) var(--ease-out), visibility 0s; }
 .cart-fab-count {
   background: var(--color-cream);
   color: var(--color-bg);
@@ -5576,9 +5574,9 @@ body:has(#dipOverlay.open) .cart-fab { display: none; }
   text-align: center;
   opacity: 0;
   transform: translateY(-10px);
-  transition: opacity 220ms var(--ease-out), transform 220ms var(--ease-out);
+  transition: opacity var(--zu) var(--ease-out), transform 0s linear var(--zu);
 }
-.toast.in { opacity: 1; transform: translateY(0); }
+.toast.in { opacity: 1; transform: none; transition: opacity var(--auf) var(--ease-out), transform var(--auf) var(--ease-out); }
 
 /* ---------- A11y: Skip-Link + Screenreader-only ---------- */
 .skip-link {
@@ -5616,9 +5614,6 @@ body:has(#dipOverlay.open) .cart-fab { display: none; }
 .cfun-meta { display: flex; justify-content: space-between; align-items: baseline; margin-top: .55rem; font-size: .8rem; }
 #cfunCount { color: var(--color-text-muted); }
 #cfunTitle { color: var(--color-cream); font-weight: 700; }
-.cfun-step { animation: cfunIn .25s ease; }
-@keyframes cfunIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .cfun-step { animation: none; } }
 .cfun-chips { display: flex; flex-wrap: wrap; gap: .5rem; }
 .cfun-chip {
   min-height: 44px; padding: .55rem 1rem; border-radius: var(--radius-full);
@@ -5821,7 +5816,6 @@ html.imgfx img[loading="lazy"].img-in { opacity: 1; }
 /* --- Motion- & Spacing-Token (globales Timing-System) --- */
 :root{
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);      /* expo.out - Eintritt */
-  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);/* back.out - Press/Pop */
   --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);     /* Standard-UI */
   --dur-1: 140ms; --dur-2: 220ms; --dur-3: 340ms; --dur-4: 460ms;
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -5872,7 +5866,7 @@ h1 { line-height: 0.92; }
 
 /* --- Buttons: praezises Timing + Scale-Press-Feedback (skill: scale-feedback) --- */
 .btn{
-  transition: transform var(--dur-2) var(--ease-spring),
+  transition: transform var(--dur-2) var(--ease-out),
               box-shadow var(--dur-2) var(--ease-out),
               background-color var(--dur-2) var(--ease-out),
               color var(--dur-2) var(--ease-out),
@@ -6216,9 +6210,9 @@ body.onb-lock { overflow: hidden; }
   padding: calc(0.7rem + var(--safe-top)) 0 calc(1rem + var(--safe-bottom));
   opacity: 0;
   transform: scale(1.02);
-  transition: opacity .32s ease, transform .32s cubic-bezier(.2, .8, .2, 1);
+  transition: opacity var(--zu-gross) var(--ease-out), transform 0s linear var(--zu-gross);
 }
-.gnc-onb.open { opacity: 1; transform: none; }
+.gnc-onb.open { opacity: 1; transform: none; transition: opacity var(--auf-gross) var(--ease-out), transform var(--auf-gross) var(--ease-out); }
 .gnc-onb:not(.open) { pointer-events: none; }   /* beim Ausblenden faengt die Ebene keine Tipps mehr ab */
 .onb-top {
   display: flex; align-items: center; gap: 0.9rem;
@@ -6391,17 +6385,17 @@ body.onb-lock { overflow: hidden; }
   display: flex; align-items: center; justify-content: center; padding: 1.5rem;
   background: rgba(6, 5, 4, 0.72);
   -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
-  opacity: 0; transition: opacity 200ms var(--ease-out);
+  opacity: 0; pointer-events: none; transition: opacity var(--zu) var(--ease-out);
 }
-.gnc-wait.show { opacity: 1; }
+.gnc-wait.show { opacity: 1; pointer-events: auto; transition-duration: var(--auf); }
 .gnc-wait-card {
   display: flex; flex-direction: column; align-items: center; gap: 1rem;
   min-width: 220px; max-width: 320px; padding: 1.6rem 1.4rem 1.4rem;
   background: var(--color-bg-elev); border: 1px solid var(--color-border); border-radius: var(--radius-lg);
   color: var(--color-cream); text-align: center; font-weight: 600;
-  transform: scale(0.96); transition: transform 200ms var(--ease-out);
+  transform: scale(0.95); transition: transform 0s linear var(--zu);
 }
-.gnc-wait.show .gnc-wait-card { transform: none; }
+.gnc-wait.show .gnc-wait-card { transform: none; transition: transform var(--auf) var(--ease-out); }
 .gnc-wait-ring { position: relative; width: 28px; height: 28px; --busy-ink: var(--color-orange-bright); }
 .gnc-wait-ring .busy-spin { opacity: 1; }
 .gnc-wait-sub { margin: -0.4rem 0 0; font-size: 0.82rem; font-weight: 500; color: var(--color-text-muted); }
@@ -6459,8 +6453,6 @@ body.onb-lock { overflow: hidden; }
   .fly-to-cart { display: none !important; }
   /* weitere Elemente mit Bewegung ohne eigene Regel */
   .signature-inner { transition: none !important; }
-  .signature-inner.sig-swap .signature-copy > *:not(.sig-dots),
-  .signature-inner.sig-swap .signature-media img { transform: none !important; }
   .info-tip-bubble { transform: none !important; }
   #savedToast { transform: translateX(-50%) !important; }
 }
@@ -6509,9 +6501,20 @@ body.onb-lock { overflow: hidden; }
   border: 1px solid var(--color-border-bright); border-radius: 999px;
   font-size: 0.86rem; font-weight: 600; white-space: nowrap;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-  transition: opacity .2s ease-out, transform .25s cubic-bezier(.2, .8, .2, 1);
+  pointer-events: none;
+  transition: opacity var(--zu) var(--ease-out), transform 0s linear var(--zu);
 }
-.undo-toast.show { opacity: 1; transform: translate(-50%, 0); }
+.undo-toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; transition: opacity var(--auf) var(--ease-out), transform var(--auf) var(--ease-out); }
+/* Kurze Bestätigung „Gespeichert“ (showSavedToast) */
+.saved-toast {
+  position: fixed; left: 50%; bottom: 2.2rem; z-index: 10001; pointer-events: none;
+  display: inline-flex; align-items: center; gap: 0.45rem; padding: 0.55rem 1rem;
+  background: #1E2A1A; color: #9FE07A; border: 1px solid var(--color-success); border-radius: 999px;
+  font-size: 0.85rem; font-weight: 700; box-shadow: 0 8px 30px rgba(0, 0, 0, 0.5);
+  opacity: 0; transform: translate(-50%, 8px);
+  transition: opacity var(--zu) var(--ease-out), transform 0s linear var(--zu);
+}
+.saved-toast.show { opacity: 1; transform: translate(-50%, 0); transition: opacity var(--auf) var(--ease-out), transform var(--auf) var(--ease-out); }
 .undo-toast span { overflow: hidden; text-overflow: ellipsis; }
 .undo-toast button {
   min-height: 44px; padding: 0 1.1rem; border: none; border-radius: 999px;
@@ -7471,7 +7474,7 @@ body { background-image: none; }
           </div>
         </div>
       </div>
-      <div class="story-visual reveal">
+      <div class="story-visual reveal aufdecken">
         <img src="team.webp" alt="Rasim Kubilay Yildiz, Inhaber von Grill'n Chill, mit frisch zubereitetem Burger vor dem Foodtruck" class="story-photo" width="1200" height="900" loading="lazy" decoding="async" />
         <div class="story-photo-caption">
           <strong>Rasim Kubilay Yildiz</strong><br />
@@ -7699,6 +7702,7 @@ body { background-image: none; }
             </div>
           </div>
 
+          <div class="cfun-schritte">
           <!-- Schritt 1: Event-Daten (unverbindlich, schneller Einstieg) -->
           <div class="cfun-step" data-cfun="1">
             <div class="form-group">
@@ -7774,6 +7778,7 @@ body { background-image: none; }
             <button type="submit" id="cfSubmit" class="btn btn-primary btn-block btn-lg" data-i18n="catering.f_submit">
               Anfrage senden
             </button>
+          </div>
           </div>
 
           <p id="cfunErr" hidden></p>
@@ -9042,8 +9047,8 @@ function ltHtml() {
   return `
     <p style="margin:0 0 .35rem;font-size:.76rem;color:var(--color-text-muted);text-transform:uppercase;letter-spacing:.05em;">${t('lt.titel')}</p>
     <label class="standing-remind lt-schalter">
-      <input type="checkbox" id="accLtOn" ${lt.an ? 'checked' : ''} ${push === 'blocked' ? 'disabled' : ''} data-on-change="accLtToggle(this)">
       <span>${t('lt.optin')}</span>
+      <input type="checkbox" role="switch" class="schalter" id="accLtOn" ${lt.an ? 'checked' : ''} ${push === 'blocked' ? 'disabled' : ''} data-on-change="accLtToggle(this)">
     </label>
     <p class="lt-info">${push === 'blocked' ? t('lt.blockiert') : erkannt}</p>`;
 }
@@ -9816,16 +9821,13 @@ function showSavedToast(msg) {
   n.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>' +
     '<span></span>';
   n.querySelector('span').textContent = msg;
-  n.style.cssText = 'position:fixed;left:50%;bottom:2.2rem;transform:translateX(-50%) translateY(8px);z-index:10001;' +
-    'display:inline-flex;align-items:center;gap:0.45rem;background:#1E2A1A;border:1px solid var(--color-success);color:#9FE07A;' +
-    'font-size:0.85rem;font-weight:700;padding:0.55rem 1rem;border-radius:999px;opacity:0;' +
-    'transition:opacity 220ms var(--ease-out), transform 220ms var(--ease-out);box-shadow:0 8px 30px rgba(0,0,0,0.5);pointer-events:none;';
+  n.className = 'saved-toast';
   document.body.appendChild(n);
   // Doppelter Frame: Startzustand ist sicher gemalt, bevor die Transition beginnt
-  requestAnimationFrame(() => requestAnimationFrame(() => { n.style.opacity = '1'; n.style.transform = 'translateX(-50%) translateY(0)'; }));
+  requestAnimationFrame(() => requestAnimationFrame(() => n.classList.add('show')));
   setTimeout(() => {
-    n.style.opacity = '0'; n.style.transform = 'translateX(-50%) translateY(8px)';
-    setTimeout(() => n.remove(), 300);
+    n.classList.remove('show');
+    setTimeout(() => n.remove(), 240);
   }, 1700);
 }
 /* Nach dem Löschen: Leiste mit „Rückgängig“ (UX-Regel 13), 6 Sekunden lang.
@@ -10008,8 +10010,8 @@ function renderStanding() {
         ${o.paused ? ' · ' + t('so.paused') : ' · ' + t('so.next').replace('{when}', naechster)}
       </div>
       <label class="standing-remind">
-        <input type="checkbox" ${o.remind ? 'checked' : ''} data-on-change="standingRemind('${o.id}', this.checked)">
         <span>${t('so.remind_label')}</span>
+        <input type="checkbox" role="switch" class="schalter" ${o.remind ? 'checked' : ''} data-on-change="standingRemind('${o.id}', this)">
       </label>
       <div class="standing-actions">
         <button type="button" class="mini-btn" data-on-click="standingFill('${o.id}')">${t('so.order_now')}</button>
@@ -10418,9 +10420,17 @@ async function standingSet(id, action, btn) {
   }
   flashAccMsg(accErrText(r), btn);
 }
-async function standingRemind(id, an) {
-  const r = await standingApi('remind', { id, remind: !!an });
-  if (r.ok) { showSavedToast(an ? t('so.remind_on') : t('so.remind_off')); loadStanding(); }
+async function standingRemind(id, schalter) {
+  const an = schalter.checked, fokus = document.activeElement === schalter;
+  schalter.disabled = true;
+  let r = { ok: false, status: 0, d: {} };
+  try { r = await standingApi('remind', { id, remind: an }); } catch (e) {}
+  schalter.disabled = false;
+  if (fokus) schalter.focus({ preventScroll: true });   // Sperren nimmt den Tastaturfokus weg
+  // Nicht gespeichert: Der Schalter geht zurück, sonst zeigt er etwas Falsches an
+  if (!r.ok) { schalter.checked = !an; flashAccMsg(accErrText(r)); return; }
+  showSavedToast(an ? t('so.remind_on') : t('so.remind_off'));
+  loadStanding();
 }
 
 /* Warenkorb aus einer stehenden Bestellung füllen – gleiche Mechanik wie
@@ -12048,7 +12058,9 @@ function removeFromCart(key) {
   function spring(from, to, velocity, onFrame, onRest) {
     if (reduce) { onFrame(to); if (onRest) onRest(); return function () {}; }
     const w = 2 * Math.PI / RESPONSE;
-    const A = from - to, B = velocity + w * A;
+    const A = from - to;
+    let B = velocity + w * A;
+    if (A * B < 0) B = 0;                   // Schwung bringt schneller ans Ziel, aber nie darüber hinaus
     const t0 = performance.now();
     let raf = 0, stopped = false;
     (function step(now) {
@@ -12087,13 +12099,24 @@ function removeFromCart(key) {
       action.style.setProperty('--trash-scale', (0.85 + p * 0.25).toFixed(3));
     }
   }
+  // Läuft noch eine Karte zurück? Wer sie dabei greift, übernimmt sie am sichtbaren Platz.
+  let lauf = null;
+  function greifen(wrap) {
+    if (!lauf || lauf.wrap !== wrap) return 0;
+    const x = lauf.x;
+    lauf.stopp(); lauf = null;
+    return x;
+  }
   function settle(wrap, from, velocity) {
-    spring(from, 0, velocity, function (v) { paint(wrap, v); }, function () {
+    const dieser = lauf = { wrap: wrap, x: from, stopp: function () {} };
+    const stopp = spring(from, 0, velocity, function (v) { dieser.x = v; paint(wrap, v); }, function () {
+      if (lauf === dieser) lauf = null;
       const { card, action } = itemsOf(wrap);
       if (card) card.style.transform = '';
       if (action) { action.style.opacity = '0'; action.style.setProperty('--trash-scale', '0.85'); }
       wrap.classList.remove('swipe-armed');
     });
+    dieser.stopp = stopp;
   }
   function commitRemove(wrap, key, from, velocity) {
     const { card } = itemsOf(wrap);
@@ -12183,9 +12206,10 @@ function removeFromCart(key) {
     if (!wrap || !body.contains(wrap)) return;
     g = {
       wrap: wrap, key: wrap.dataset.swipekey, id: e.pointerId,
-      x0: e.clientX, y0: e.clientY, x: 0, dir: null, armed: false,
+      x0: e.clientX, y0: e.clientY, x: 0, basis: 0, dir: null, armed: false,
       hist: [{ x: e.clientX, t: performance.now() }],
     };
+    g.x = g.basis = greifen(wrap);
   }, { passive: true });
 
   body.addEventListener('pointermove', function (e) {
@@ -12195,12 +12219,16 @@ function removeFromCart(key) {
       if (Math.abs(dx) < HYSTERESIS && Math.abs(dy) < HYSTERESIS) return;
       // Beide Kandidaten laufen mit, bis die Absicht klar ist
       g.dir = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
-      if (g.dir === 'y') { g = null; return; }          // Scrollen gewinnt
+      if (g.dir === 'y') {                              // Scrollen gewinnt
+        const c = g; g = null;
+        if (c.basis) settle(c.wrap, c.basis, 0);
+        return;
+      }
       try { g.wrap.setPointerCapture(e.pointerId); } catch (err) {}
     }
     if (g.dir !== 'x') return;
     e.preventDefault();
-    const raw = dx - (dx > 0 ? HYSTERESIS : -HYSTERESIS);
+    const raw = g.basis + dx - (dx > 0 ? HYSTERESIS : -HYSTERESIS);
     // Nach links frei, nach rechts nur mit Widerstand
     g.x = raw < 0 ? raw : rubber(raw, g.wrap.offsetWidth);
     paint(g.wrap, g.x);
@@ -12218,7 +12246,10 @@ function removeFromCart(key) {
     if (!g || (e && e.pointerId !== g.id)) return;
     const cur = g;
     g = null;
-    if (cur.dir !== 'x') return;
+    if (cur.dir !== 'x') {
+      if (cur.basis) settle(cur.wrap, cur.basis, 0);    // nur angetippt: weiter an den Platz
+      return;
+    }
     suppressClick = true;
     setTimeout(function () { suppressClick = false; }, 60);
     // Geschwindigkeit aus den letzten Bewegungen (px/s).
@@ -12232,6 +12263,8 @@ function removeFromCart(key) {
     const dt = last.t - first.t;
     let v = dt >= 8 ? (last.x - first.x) / dt * 1000 : 0;
     v = Math.max(-2200, Math.min(2200, v));   // auf realistische Wischgeschwindigkeit begrenzen
+    if (performance.now() - last.t > 100) v = 0;   // Finger stand still: kein alter Schwung
+    if (cur.x > 0 && v > 0) v = 0;                 // jenseits der Grenze geht es nur zurück
     // Entscheidung nach Absicht, nicht nach Zufall: weit genug gezogen ODER
     // entschlossen geflickt. Die volle Scroll-Projektion wäre hier zu scharf –
     // sie würde schon sanfte Züge in ein Löschen umdeuten.
@@ -13223,10 +13256,11 @@ function cartGoBack() {
   const idx = CART_STEP_ORDER.indexOf(checkoutStep);
   if (idx <= 0) return;
   checkoutStep = CART_STEP_ORDER[idx - 1];
+  const alt = window.cartStepAlt && cartStepAlt();
   renderCart();
   const body = document.getElementById('cartBody');
   if (body) body.scrollTop = 0;
-  if (window.animateCartStep) animateCartStep(-1);
+  if (window.animateCartStep) animateCartStep(-1, alt);
 }
 
 /* Nach jedem Aufbau die weichen Kanten neu bestimmen – der Inhalt und damit
@@ -14077,10 +14111,11 @@ function chooseMode(mode) {
   if (mode === 'pickup' && !os.pickup) return;     // Abholung heute abgeschaltet
   checkoutMode = mode;
   checkoutStep = 'options';
+  const alt = window.cartStepAlt && cartStepAlt();
   renderCart();
   const b = document.getElementById('cartBody');
   if (b) b.scrollTop = 0;
-  if (window.animateCartStep) animateCartStep(1);
+  if (window.animateCartStep) animateCartStep(1, alt);
   updateCartUI();
 }
 
@@ -14089,9 +14124,10 @@ function goToCheckout() {
   if (groupJoin) { submitToGroup(); return; }
   if (typeof track === 'function') track('checkout_details');
   checkoutStep = 'details';
+  const alt = window.cartStepAlt && cartStepAlt();
   renderCart();
   document.getElementById('cartBody').scrollTop = 0;
-  if (window.animateCartStep) animateCartStep(1);
+  if (window.animateCartStep) animateCartStep(1, alt);
 }
 
 /* Der Bestellknopf sitzt seit dem Umbau in der festen Fussleiste, waehrend das
@@ -15233,12 +15269,22 @@ function toggleFaq(btn) {
    ==================================================================== */
 const COOKIE_KEY = 'gnc_cookie_consent_v1';
 
+// Pfeil und Ursprung der Blase liegen genau über dem „i“, egal wie lang der Text davor ist
+function zonenPfeil(tip) {
+  const btn = tip.querySelector('.info-tip-btn'), blase = tip.querySelector('.info-tip-bubble');
+  if (btn && blase) blase.style.setProperty('--pfeil', (btn.offsetLeft + btn.offsetWidth / 2 - blase.offsetLeft) + 'px');
+}
+document.addEventListener('pointerover', function (e) {
+  const tip = e.target.closest && e.target.closest('.info-tip');
+  if (tip) zonenPfeil(tip);
+}, { passive: true });
 // Info-Tooltip (Lieferzonen): Tippen öffnet/schließt; Klick daneben schließt.
 function toggleZoneTip(e) {
   e.stopPropagation();
   const btn = e.currentTarget;
   const tip = btn.closest('.info-tip');
   if (!tip) return;
+  zonenPfeil(tip);
   const open = tip.classList.toggle('open');
   btn.setAttribute('aria-expanded', open ? 'true' : 'false');
   if (open) {
@@ -16978,7 +17024,7 @@ function cateringHolen() {
 }
 const CFUN_TITLE_KEYS = { 1: 'catering.fun_step1', 2: 'catering.fun_step2', 3: 'catering.fun_step3' };
 function cfunRender(focus) {
-  document.querySelectorAll('.cfun-step').forEach(s => { s.hidden = parseInt(s.dataset.cfun) !== cfunStep; });
+  document.querySelectorAll('.cfun-step').forEach(s => { s.hidden = parseInt(s.dataset.cfun) !== cfunStep; s.inert = s.hidden; });
   const fill = document.getElementById('cfunBarFill');
   if (fill) fill.style.transform = 'scaleX(' + (cfunStep / 3) + ')';
   const count = document.getElementById('cfunCount');
@@ -21568,25 +21614,41 @@ window.addEventListener('load', function () {
       var live = document.getElementById('sigLive');
       if (live) live.textContent = t(it.eyebrow) + ': ' + it.name;
     }
-    if (animate && !reduceMotion) {
-      wrap.classList.add('sig-swap');
-      setTimeout(function () { fill(); wrap.classList.remove('sig-swap'); }, 290);
+    // Nur was sich ändert, blendet über. Knopf, Pfeile und Punkte bleiben stehen.
+    if (animate && !reduceMotion && window.gncTausch) {
+      window.gncTausch(['sigEyebrow', 'sigTitle', 'sigDesc', 'sigPrice', 'sigNote', 'sigImg'].map(function (id) { return document.getElementById(id); }), fill);
     } else {
       fill();
     }
   }
-  window.renderSignatureSlide = function () { renderSignatureSlide(false); };
+  /* Platz für den längsten der drei Texte freihalten, damit Preis, Knopf und
+     Pfeile beim Wechsel nicht springen. */
+  function sigPlatz() {
+    if (typeof t !== 'function') return;
+    [['sigTitle', function (it) { return it.name; }],
+     ['sigDesc', function (it) { return it.desc ? t(it.desc) : (it.descText || ''); }],
+     ['sigNote', function (it) { return it.note ? t(it.note) : (it.noteText || t('sig4.note')); }]].forEach(function (p) {
+      var el = document.getElementById(p[0]);
+      if (!el || !el.offsetWidth) return;
+      var mass = el.cloneNode(false);
+      mass.removeAttribute('id');
+      mass.setAttribute('aria-hidden', 'true');
+      mass.style.cssText = 'position:absolute;visibility:hidden;min-height:0;left:0;top:0;width:' + el.getBoundingClientRect().width + 'px';
+      el.parentNode.appendChild(mass);
+      var hoch = 0;
+      SIG_ITEMS.forEach(function (it) { mass.textContent = p[1](it); hoch = Math.max(hoch, mass.offsetHeight); });
+      mass.remove();
+      el.style.minHeight = hoch + 'px';
+    });
+  }
+  window.renderSignatureSlide = function () { renderSignatureSlide(false); sigPlatz(); };
 
-  // Während des Wechsels gesperrt: ein harter Wisch (oder Dauerfeuer auf den
-  // Pfeil) springt so immer nur EINE Karte weiter, nie mehrere auf einmal.
-  var sigBusy = false;
+  // Jeder Tipp zählt, auch mitten im Wechsel: die letzte Auswahl gewinnt. Dass ein
+  // harter Wisch nur EINE Karte weiterspringt, regeln Finger- und Trackpad-Geste selbst.
   function sigGoto(i, manual) {
-    if (sigBusy) return;
     var next = (i + SIG_ITEMS.length) % SIG_ITEMS.length;
     if (next === sigIndex) return;
     sigIndex = next;
-    sigBusy = true;
-    setTimeout(function () { sigBusy = false; }, reduceMotion ? 60 : 320);
     renderSignatureSlide(true);
     if (manual) { window.hapticTick(8); restartSigTimer(); }
   }
@@ -21617,9 +21679,19 @@ window.addEventListener('load', function () {
     // Pfeiltasten, sobald der Bereich im Fokus ist
     var section = document.getElementById('signature');
     if (section) section.addEventListener('keydown', function (e) {
+      if (e.repeat) return;                        // gehaltene Taste blättert nicht durch
       if (e.key === 'ArrowLeft') { e.preventDefault(); sigStep(-1, true); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); sigStep(1, true); }
     });
+    sigPlatz();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(sigPlatz);
+    if (window.ResizeObserver) {
+      var sigBreite = 0;
+      new ResizeObserver(function (e) {
+        var b = Math.round(e[0].contentRect.width);
+        if (b !== sigBreite) { sigBreite = b; requestAnimationFrame(sigPlatz); }
+      }).observe(wrap.querySelector('.signature-copy'));
+    }
     // Screenreader-Ansage bei Slide-Wechsel
     var live = document.createElement('div');
     live.className = 'visually-hidden';
@@ -21735,7 +21807,7 @@ window.addEventListener('load', function () {
     requestAnimationFrame(function () { el.classList.add('in'); });
     setTimeout(function () {
       el.classList.remove('in');
-      setTimeout(function () { el.remove(); }, 350);
+      setTimeout(function () { el.remove(); }, 240);
     }, ms || 2600);
   };
   // Offline-/Online-Hinweise (wichtig für eine Bestell-PWA)
@@ -21882,12 +21954,12 @@ window.addEventListener('load', function () {
       var gest = g; g = null;
       try { drawer.releasePointerCapture(gest.id); } catch (err) {}
       drawer.classList.remove('dragging');
-      if (!gest.armed) return;           // war doch nur ein Tipp
-
       var y = curY();
+      if (!gest.armed && !y) return;     // nur ein Tipp. Steht das Sheet noch unterwegs, läuft es weiter
       // Geschwindigkeit aus zwei ausreichend weit auseinanderliegenden Punkten
       var v = 0, a = gest.hist[0], b = gest.hist[gest.hist.length - 1];
       if (b.t - a.t > 0) v = Math.max(-VMAX, Math.min(VMAX, (b.y - a.y) / (b.t - a.t) * 1000));
+      if (performance.now() - b.t > 100 || (y < 0 && v < 0)) v = 0;   // Finger stand still oder oben am Anschlag
 
       var schliessen = y > FAR || (v >= FLICK_V && y >= FLICK_MIN);
       if (schliessen) {
@@ -21910,14 +21982,27 @@ window.addEventListener('load', function () {
 
   /* Weicher Uebergang zwischen den Bestellschritten: der Inhalt kommt aus der
      Richtung, in die man geht – vorwaerts von rechts, zurueck von links.
-     Die Kopf- und Fussleiste bleibt stehen, wie bei einer Navigation. */
-  window.animateCartStep = function (dir) {
+     Die Kopf- und Fussleiste bleibt stehen, wie bei einer Navigation. Der alte
+     Inhalt blendet derweil als stilles Abbild aus (cartStepAlt vor renderCart). */
+  window.cartStepAlt = function () {
+    var body = document.getElementById('cartBody');
+    if (!body || !window.gncAbbild || (window.__gncMotion && window.__gncMotion.reduce)) return null;
+    return { bild: window.gncAbbild(body), oben: body.scrollTop };
+  };
+  window.animateCartStep = function (dir, alt) {
     var body = document.getElementById('cartBody');
     if (!body || (window.__gncMotion && window.__gncMotion.reduce)) return;
+    if (alt && alt.bild) {
+      // Nie über die Fußleiste: Die ist im nächsten Schritt oft höher
+      alt.bild.style.height = Math.min(parseFloat(alt.bild.style.height), body.offsetHeight) + 'px';
+      body.parentNode.appendChild(alt.bild);
+      alt.bild.scrollTop = alt.oben;
+      window.gncAbbildWeg(alt.bild, dir > 0 ? -12 : 12);
+    }
     body.style.animation = 'none';
     void body.offsetWidth;                 // Neustart erzwingen
     body.style.animation = 'cart-step-' + (dir > 0 ? 'fwd' : 'back') +
-      ' 300ms var(--ease-out) both';
+      ' 200ms var(--ease-out) 50ms both';
   };
 
   /* Kassenfuß: steht fest unter dem Inhalt. Bleibt darüber zu wenig Platz
@@ -22187,7 +22272,7 @@ window.addEventListener('load', function () {
     requestAnimationFrame(function () { wrap.classList.add('show'); });
     function zu() {
       wrap.classList.remove('show');
-      setTimeout(function () { wrap.remove(); }, 350);
+      setTimeout(function () { wrap.remove(); }, 240);
     }
     var ja = document.getElementById('pushOptInJa');
     ja.addEventListener('click', function () {

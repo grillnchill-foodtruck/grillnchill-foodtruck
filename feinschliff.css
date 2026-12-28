@@ -61,6 +61,12 @@ body:has(.sk-kopf) main {
   --kante-oben: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   /* Sichtbare Strichbreite in px für Icons neben fetter Schrift (600 bis 800) */
   --strich-fett: 1.75;
+  /* Ein- und Ausblenden als Paare, zu dauert rund 80 % von auf. Beides läuft
+     aus (ease-out), nichts federt nach. Prüfung: werkzeug/feinheiten-test.js */
+  --auf-klein: 200ms; --zu-klein: 160ms;   /* Menüs und Sprechblasen */
+  --auf: 250ms;       --zu: 200ms;         /* Fenster in der Mitte, Hinweise, Leisten */
+  --auf-gross: 340ms; --zu-gross: 270ms;   /* Flächen, die ganz hereinfahren */
+  --rein: cubic-bezier(0.16, 1, 0.3, 1);
 }
 @supports (color: oklch(0 0 0)) {
   :root {
@@ -111,7 +117,7 @@ kbd, .taste {
 .befehle-fenster::backdrop { background: rgba(6, 5, 4, 0.6); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); }
 @media (prefers-reduced-motion: no-preference) {
   .befehle-fenster[open] { animation: befehleRein 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
-  .befehle-fenster[open]::backdrop { animation: befehleSchleier 0.18s ease; }
+  .befehle-fenster[open]::backdrop { animation: befehleSchleier 0.18s cubic-bezier(0.16, 1, 0.3, 1); }
 }
 @keyframes befehleRein { from { opacity: 0; transform: translateY(-6px) scale(0.985); } }
 @keyframes befehleSchleier { from { opacity: 0; } }
@@ -173,33 +179,104 @@ kbd, .taste {
     border-radius: 3px; background: rgba(245, 233, 208, 0.24);
   }
   .modal::before { margin: 0.6rem auto 0; }
-  /* Gleicher Weg rein und raus: von unten */
-  .upsell-overlay { transition: opacity 0.28s, visibility 0s linear 0.28s; }
-  .upsell-modal { transform: translateY(100%); transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
-  .upsell-overlay.open .upsell-modal { transform: none; transition: transform var(--feder-dauer, 0.34s) var(--feder-sheet, cubic-bezier(0.32, 0.72, 0, 1)); }
-  .modal-overlay.open .modal, #accountOverlay > div, #groupOverlay > div { animation: sheetRein var(--feder-dauer, 0.34s) var(--feder-sheet, cubic-bezier(0.32, 0.72, 0, 1)); }
-  /* Die Feder schwingt gut 1 % über. Darunter wächst die Sheet-Farbe weiter,
-     sonst schaut beim Überschwingen und beim Hochziehen der Hintergrund durch. */
+  /* Gleicher Weg rein und raus: von unten, zu etwas schneller als auf */
+  .upsell-overlay { transition: opacity var(--zu-gross) var(--rein), visibility 0s linear var(--zu-gross); }
+  .upsell-overlay.open { transition: opacity var(--auf-gross) var(--rein), visibility 0s; }
+  .upsell-modal { transform: translateY(100%); transition: transform var(--zu-gross) cubic-bezier(0.32, 0.72, 0, 1); }
+  .upsell-overlay.open .upsell-modal { transform: none; transition: transform var(--auf-gross) cubic-bezier(0.32, 0.72, 0, 1); }
+  /* Unter dem Sheet wächst seine Farbe weiter, sonst schaut beim Hochziehen
+     über den Rand (Gummiband) der Hintergrund durch. */
   .upsell-modal, .modal, #accountOverlay > div, #groupOverlay > div { box-shadow: var(--kante-oben), 0 60px 0 0 var(--fenster-grund); }
-  /* Schließen: gleicher Weg zurück, etwas schneller und ohne Schwung. Die
-     Fenster werden per display ausgeblendet, allow-discrete hält sie so lange
-     im Bild. Ältere Browser schließen sofort, wie bisher. */
-  @supports (transition-behavior: allow-discrete) {
-    .modal-overlay, #accountOverlay, #groupOverlay { transition: opacity 0.28s ease, display 0.28s allow-discrete; }
-    .modal-overlay:not(.open), #accountOverlay[style*="display: none"], #groupOverlay[style*="display: none"] { opacity: 0; pointer-events: none; }
-    .modal, #accountOverlay > div, #groupOverlay > div { transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
-    .modal-overlay:not(.open) .modal, #accountOverlay[style*="display: none"] > div, #groupOverlay[style*="display: none"] > div { transform: translateY(100%); animation: none; }
-  }
   .sheet-zieht { transition: none !important; animation: none !important; }
 }
-@keyframes sheetRein { from { transform: translateY(100%); } }
 @media (max-width: 767px) {
   .cart-drawer { box-shadow: var(--kante-oben), 0 60px 0 0 var(--fenster-grund), 0 -18px 60px rgba(0, 0, 0, 0.55); }
-  .cart-drawer.open:not(.dragging) { transition: transform var(--feder-dauer, 0.34s) var(--feder-sheet, cubic-bezier(0.32, 0.72, 0, 1)), visibility 0s; }
+}
+
+/* ---- Fenster, die per display kommen und gehen: Rechtstexte, Konto, Gruppe,
+   „Wie geht das?“. In der Mitte wachsen sie leicht heran und blenden beim
+   Schließen nur aus; auf dem Handy fahren sie als Sheet denselben Weg zurück.
+   allow-discrete hält sie so lange im Bild, Tipps gehen ab dem Schließen schon
+   an die Seite dahinter. Wer mittendrin wieder öffnet, dreht die Bewegung um.
+   Ältere Browser öffnen und schließen sofort. ------------------------------ */
+@supports (transition-behavior: allow-discrete) {
+  .modal-overlay, .mw-ov, #accountOverlay, #groupOverlay { transition: opacity var(--auf) var(--rein), display var(--auf) allow-discrete; }
+  .modal, .mw-box, #accountOverlay > div, #groupOverlay > div { transition: transform var(--auf) var(--rein); }
+  .modal-overlay:not(.open), .mw-ov:not(.offen), #accountOverlay[style*="display: none"], #groupOverlay[style*="display: none"] {
+    opacity: 0; pointer-events: none; transition-duration: var(--zu);
+  }
+  @starting-style {
+    .modal-overlay.open, .mw-ov.offen, #accountOverlay, #groupOverlay { opacity: 0; }
+    .modal-overlay.open .modal, .mw-ov.offen .mw-box, #accountOverlay > div, #groupOverlay > div { transform: scale(0.95); }
+  }
+  @media (max-width: 640px) {
+    .modal-overlay, #accountOverlay, #groupOverlay { transition-duration: var(--auf-gross); }
+    .modal, #accountOverlay > div, #groupOverlay > div { transition: transform var(--auf-gross) cubic-bezier(0.32, 0.72, 0, 1); }
+    .modal-overlay:not(.open), #accountOverlay[style*="display: none"], #groupOverlay[style*="display: none"] { transition-duration: var(--zu-gross); }
+    .modal-overlay:not(.open) .modal, #accountOverlay[style*="display: none"] > div, #groupOverlay[style*="display: none"] > div {
+      transform: translateY(100%); transition-duration: var(--zu-gross);
+    }
+    @starting-style {
+      .modal-overlay.open .modal, #accountOverlay > div, #groupOverlay > div { transform: translateY(100%); }
+    }
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .upsell-modal, .modal, #accountOverlay > div, #groupOverlay > div { animation: none !important; transform: none !important; transition: opacity 0.2s ease !important; }
+  .upsell-modal, .modal, .mw-box, #accountOverlay > div, #groupOverlay > div { transform: none !important; transition: none !important; }
+  /* auf: kurz überblenden, zu: sofort */
+  .modal-overlay:not(.open), .mw-ov:not(.offen), #accountOverlay[style*="display: none"], #groupOverlay[style*="display: none"] { transition: none; }
 }
+
+/* ---- Sprachmenü: wächst aus dem Knopf, an dem es hängt ------------------- */
+.lang-dd-list { transform-origin: top right; }
+.lang-dd-up .lang-dd-list { transform-origin: bottom right; }
+@supports (transition-behavior: allow-discrete) {
+  .lang-dd-list { transition: opacity var(--auf-klein) var(--rein), transform var(--auf-klein) var(--rein), display var(--auf-klein) allow-discrete; }
+  .lang-dd-list[hidden] { opacity: 0; transform: scale(0.98); pointer-events: none; transition-duration: var(--zu-klein); }
+  @starting-style { .lang-dd-list:not([hidden]) { opacity: 0; transform: scale(0.95); } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lang-dd-list, .lang-dd-list[hidden] { transform: none; transition-property: opacity; }
+  @starting-style { .lang-dd-list:not([hidden]) { transform: none; } }
+}
+
+/* ---- Schalter für Einstellungen, die sofort gelten. Ein echtes Kästchen mit
+   role="switch"; Leertaste, Beschriftung und Fokus bleiben also, wie sie sind.
+   --weg läuft von 0 bis 1. Der Knopf streckt sich auf halbem Weg um 12 % und
+   ist an beiden Enden ein exakter Kreis. Umschalten mittendrin dreht um. ---- */
+@property --weg { syntax: '<number>'; inherits: true; initial-value: 0; }
+.standing-remind:has(> .schalter) { justify-content: space-between; gap: 1rem; min-height: 44px; }
+input.schalter[role="switch"] {
+  -webkit-appearance: none; appearance: none; position: relative; flex: none; box-sizing: border-box;
+  width: 46px; height: 28px; margin: 0; border-radius: 999px; cursor: pointer;
+  background-color: rgba(245, 233, 208, 0.12); border: 1px solid rgba(245, 233, 208, 0.45);
+  --weg: 0; transition: --weg 200ms ease-in-out, background-color 200ms ease-in-out, border-color 200ms ease-in-out;
+}
+input.schalter[role="switch"]::before {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #F5E9D0;
+  transform: translateX(calc(var(--weg) * 18px)) scale(calc(1 + 0.48 * var(--weg) * (1 - var(--weg))), calc(1 - 0.428 * var(--weg) * (1 - var(--weg))));
+}
+input.schalter[role="switch"]:checked { --weg: 1; background-color: var(--color-orange-solid); border-color: var(--color-orange-bright); }
+input.schalter[role="switch"]:disabled { opacity: 0.55; cursor: default; }
+input.schalter[role="switch"]:focus-visible { outline: 3px solid var(--color-orange-bright); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  input.schalter[role="switch"] { transition: background-color 200ms ease, border-color 200ms ease; }
+}
+
+/* ---- Inhalt tauschen: Der alte Stand liegt still über dem neuen (gncTausch) */
+.altbild { position: absolute !important; z-index: 1; margin: 0 !important; min-height: 0 !important; pointer-events: none; }
+/* Catering-Anfrage: Schritte stehen übereinander, nie untereinander */
+.cfun-schritte { position: relative; }
+@supports (transition-behavior: allow-discrete) {
+  .cfun-step { transition: opacity 200ms var(--rein) 50ms; }
+  .cfun-step[hidden] {
+    position: absolute; top: 0; bottom: 0; left: 0; right: 0; overflow: hidden;   /* nie über die Knöpfe darunter */
+    opacity: 0; pointer-events: none;
+    transition: opacity 150ms ease-out, display 150ms allow-discrete;
+  }
+  @starting-style { .cfun-step:not([hidden]) { opacity: 0; } }
+}
+@media (prefers-reduced-motion: reduce) { .cfun-step, .cfun-step[hidden] { transition: none; } }
 
 /* Bezahl-Widget lädt: Umriss des Kartenformulars statt Kreisel */
 .kw-laden.kw-skel { display: grid; gap: 10px; min-height: 0; align-items: stretch; justify-content: stretch; }
@@ -220,13 +297,6 @@ kbd, .taste {
    reduzierter Bewegung bleibt der Zustandswechsel, der Weg entfällt.
    Verhalten: feinschliff.js; Prüfung: werkzeug/bewegung-test.js
    ========================================================================== */
-/* Feder für Sheets: Dämpfung 0,8, Antwort 0,34 s, ausgerechnet als Kurve */
-@supports (transition-timing-function: linear(0, 1)) {
-  :root {
-    --feder-dauer: 0.5s;
-    --feder-sheet: linear(0, 0.0603, 0.1955, 0.3565, 0.5138, 0.6519, 0.7646, 0.8511, 0.9142, 0.9576, 0.9857, 1.0024, 1.0112, 1.0147, 1.015, 1.0135, 1.0112, 1.0088, 1.0065, 1.0045, 1.003, 1.0018, 1.001, 1.0004, 1);
-  }
-}
 
 /* ---- Filter: ausblendende Karten liegen über dem neu gebauten Raster ---- */
 .menu-grid { position: relative; }

@@ -47,17 +47,10 @@ ok('Lichtkante: nur mit Maus', /@media \(hover: hover\) and \(pointer: fine\) \{
 ok('Lichtkante: liegt nur auf dem Rand (padding-box deckt die Fläche)', /padding-box,[\s\S]{0,40}radial-gradient\([^;]*border-box/.test(CSS));
 ok('Lichtkante: farbiger Schein um Menükarten ist weg', !/\.menu-card:hover \{ box-shadow: var\(--shadow-md\), 0 0 32px/.test(H));
 
-/* 3. Sheets mit Feder */
-const feder = /--feder-sheet:\s*linear\(([^)]*)\)/.exec(CSS);
-ok('Sheet: Federkurve vorhanden', !!feder);
-if (feder) {
-  const w = feder[1].split(',').map((s) => parseFloat(s));
-  const spitze = Math.max(...w);
-  ok('Sheet: Feder beginnt bei 0 und endet bei 1', w[0] === 0 && w[w.length - 1] === 1);
-  ok('Sheet: Feder schwingt sichtbar, aber höchstens 3 % über', spitze > 1.005 && spitze < 1.03);
-}
-ok('Sheet: Browser ohne linear() behalten die alte Kurve', /@supports \(transition-timing-function: linear\(0, 1\)\)/.test(CSS));
-ok('Sheet: unter dem überschwingenden Sheet klafft keine Lücke', /box-shadow: var\(--kante-oben\), 0 60px 0 0 var\(--fenster-grund/.test(CSS));
+/* 3. Sheets: gedämpft, ohne Nachfedern (seit 28.12.2026) */
+ok('Sheet: keine Federkurve mehr', !/--feder-|linear\(0, ?1\)/.test(CSS));
+ok('Sheet: gedämpfte Kurve auf und zu', (CSS.match(/transform var\(--(auf|zu)-gross\) cubic-bezier\(0\.32, 0\.72, 0, 1\)/g) || []).length >= 3);
+ok('Sheet: beim Hochziehen klafft unten keine Lücke', /box-shadow: var\(--kante-oben\), 0 60px 0 0 var\(--fenster-grund/.test(CSS));
 ok('Sheet: Schließen fährt nach unten hinaus', /allow-discrete/.test(CSS));
 
 /* 4. Feldnamen */

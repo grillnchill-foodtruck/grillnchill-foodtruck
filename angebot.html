@@ -69,6 +69,17 @@ a{color:var(--orange-b)}
 .lang-dd.open .lang-dd-caret{transform:rotate(180deg)}
 .lang-dd-list{position:absolute;right:0;top:calc(100% + 6px);background:var(--card);border:1px solid var(--border);border-radius:12px;
   padding:.3rem;margin:0;list-style:none;min-width:170px;box-shadow:0 10px 30px rgba(0,0,0,.45);z-index:50}
+/* Menü wächst aus dem Knopf, zu etwas schneller als auf (wie feinschliff.css, das diese Seite nicht lädt) */
+.lang-dd-list{transform-origin:top right}
+@supports (transition-behavior:allow-discrete){
+  .lang-dd-list{transition:opacity .2s cubic-bezier(.16,1,.3,1),transform .2s cubic-bezier(.16,1,.3,1),display .2s allow-discrete}
+  .lang-dd-list[hidden]{opacity:0;transform:scale(.98);pointer-events:none;transition-duration:.16s}
+  @starting-style{.lang-dd-list:not([hidden]){opacity:0;transform:scale(.95)}}
+}
+@media (prefers-reduced-motion:reduce){
+  .lang-dd-list,.lang-dd-list[hidden]{transform:none;transition-property:opacity}
+  @starting-style{.lang-dd-list:not([hidden]){transform:none}}
+}
 .lang-dd-opt{display:flex;align-items:center;gap:.55rem;width:100%;min-height:44px;padding:.45rem .6rem;border-radius:10px;cursor:pointer;
   color:var(--dim);font:600 .86rem var(--body);background:none;border:none;text-align:left}
 .lang-dd-opt:hover{background:rgba(255,255,255,.06);color:var(--cream)}

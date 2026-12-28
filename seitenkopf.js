@@ -150,7 +150,7 @@
   /* ---- Bewegung, kopiert aus feinschliff.js ---- */
   var gemeinsam = (function () {
     var ruhig = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    var KURVE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+    var KURVE = 'cubic-bezier(0.32, 0.72, 0, 1)', REIN = 'cubic-bezier(0.16, 1, 0.3, 1)';
     function alle(auswahl, tun) { Array.prototype.forEach.call(document.querySelectorAll(auswahl), tun); }
 
     /* Kopf wird beim Scrollen flacher. Zwei Schwellen, damit er an der Grenze
@@ -239,6 +239,23 @@
         return Math.abs(oben) > 8 ? oben : a.boundingClientRect.left - b.boundingClientRect.left;
       }).map(function (e, i) { return { e: e, warten: Math.min(i * 60, 240) }; });
     }
+    var DETAIL = '.comparison-badge, .cat-badge, .badge';
+    /* Foto aufdecken: Die Kante läuft von unten nach oben, das Bild steht still.
+       Erst wenn es geladen ist, sonst würde eine leere Fläche aufgedeckt. */
+    function aufdecken(el, warten) {
+      var bild = el.querySelector('img'), los = false;
+      function start() {
+        if (los) return;
+        los = true;
+        el.classList.remove('rv-warte');
+        el.animate([{ clipPath: 'inset(100% 0 0 0)', opacity: 1 }, { clipPath: 'inset(0 0 0 0)', opacity: 1 }],
+          { duration: 400, delay: warten, easing: 'ease-in-out', fill: 'backwards' });
+      }
+      if (!bild || (bild.complete && bild.naturalWidth)) { start(); return; }
+      bild.addEventListener('load', start, { once: true });
+      bild.addEventListener('error', start, { once: true });
+      setTimeout(start, 3000);                    // nie länger verstecken als nötig
+    }
     function einblenden() {
       if (ruhig || !('IntersectionObserver' in window) || !document.body.animate) return;
       var warten = Array.prototype.filter.call(document.querySelectorAll(ZIELE), function (el) {
@@ -248,9 +265,14 @@
         staffeln(eintraege.filter(function (e) { return e.isIntersecting; })).forEach(function (s) {
           var el = s.e.target;
           waechter.unobserve(el);
+          if (el.classList.contains('aufdecken')) { aufdecken(el, s.warten); return; }
           el.classList.remove('rv-warte');
-          el.animate([{ opacity: 0, translate: '0px 16px' }, { opacity: 1, translate: '0px 0px' }],
-            { duration: 460, delay: s.warten, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' });
+          el.animate([{ opacity: 0, translate: '0px 8px' }, { opacity: 1, translate: '0px 0px' }],
+            { duration: 250, delay: s.warten, easing: REIN, fill: 'backwards' });
+          // Das eine Detail der Karte (Plakette) kommt einen Wimpernschlag später
+          var detail = el.querySelector(DETAIL);
+          if (detail) detail.animate([{ opacity: 0, scale: '0.95' }, { opacity: 1, scale: '1' }],
+            { duration: 200, delay: s.warten + 50, easing: REIN, fill: 'backwards' });
         });
       }, { rootMargin: '0px 0px -8% 0px' });
       warten.forEach(function (el) { el.classList.add('rv-warte'); waechter.observe(el); });

@@ -13,7 +13,8 @@
  *    selbst, Enter bestätigt ebenfalls. Sechs gezeichnete Zellen rücken mit,
  *    das Eingabefeld bleibt ein einziges (Autofill, Einfügen, Vorlesen).
  * 3. Speisekarte filtern: Karten gleiten an ihren neuen Platz.
- * 4. Gemeinsam mit den Unterseiten: schrumpfender Kopf, Navigationslinie,
+ * 4. Inhalt tauschen (Slider, Kassenschritte): Alt und Neu überlappen sich.
+ * 5. Gemeinsam mit den Unterseiten: schrumpfender Kopf, Navigationslinie,
  *    Lichtkante, Einblenden beim Scrollen, Akkordeons. Der Block zwischen
  *    GEMEINSAM:START und :ENDE wird beim Bauen nach seitenkopf.js kopiert.
  * ----------------------------------------------------------------------------
@@ -89,9 +90,10 @@
     function ende() {
       if (!g) return;
       var geste = g; g = null;
-      if (!geste.scharf) return;
+      if (!geste.scharf && !y) return;             // nur ein Tipp. Unterwegs gegriffen: weiter an den Platz
       var a = geste.verlauf[0], b = geste.verlauf[geste.verlauf.length - 1];
       var v = b.t > a.t ? Math.max(-VMAX, Math.min(VMAX, (b.y - a.y) / (b.t - a.t) * 1000)) : 0;
+      if (performance.now() - b.t > 100 || (y < 0 && v < 0)) v = 0;   // Finger stand still oder oben am Anschlag
       var h = hoehe();
       var zu = y > h * 0.33 || (v >= FLICK_V && y >= FLICK_MIN);
       var feder = M().spring;
@@ -260,11 +262,71 @@
     }
   };
 
-  /* ---- 4. Gemeinsam mit den Unterseiten ----------------------------------- */
+  /* ---- 4. Inhalt tauschen: Alt und Neu überlappen sich ---------------------
+     Das Alte bleibt als stilles Abbild am selben Platz stehen und geht in
+     150 ms, das Neue kommt ab 50 ms in 200 ms. So gibt es keine leere Lücke.
+     Das Abbild nimmt keine Klicks an, ist weder ansteuerbar noch vorlesbar und
+     trägt weder id noch name. Kommt der nächste Wechsel dazwischen, beginnt er
+     beim sichtbaren Stand. */
+  var SANFT = 'cubic-bezier(0.16, 1, 0.3, 1)';
+  function abbild(el) {
+    if (!el || !el.offsetParent || !el.animate || el.querySelector('video, iframe')) return null;
+    var k = el.cloneNode(true), auswahl = el.querySelectorAll('select');
+    Array.prototype.forEach.call(k.querySelectorAll('select'), function (s, i) { s.selectedIndex = auswahl[i].selectedIndex; });
+    [k].concat(Array.prototype.slice.call(k.querySelectorAll('*'))).forEach(function (n) {
+      ['id', 'name', 'for', 'autofocus', 'aria-live', 'role'].forEach(function (a) { n.removeAttribute(a); });
+    });
+    k.setAttribute('aria-hidden', 'true');
+    k.inert = true;
+    k.classList.add('altbild');
+    k.style.cssText += ';animation:none;left:' + el.offsetLeft + 'px;top:' + el.offsetTop + 'px;width:' + el.offsetWidth + 'px;height:' + el.offsetHeight + 'px;opacity:' + getComputedStyle(el).opacity;
+    return k;
+  }
+  function abbildWeg(k, dx) {
+    var ende = { opacity: 0 };
+    if (dx) ende.translate = dx + 'px 0px';
+    var lauf = k.animate([ende], { duration: 150, easing: 'ease-out', fill: 'forwards' });
+    lauf.onfinish = lauf.oncancel = function () { k.remove(); };
+  }
+  window.gncAbbild = abbild;
+  window.gncAbbildWeg = abbildWeg;
+  var tauschNr = 0;
+  window.gncTausch = function (elemente, tauschen) {
+    var nr = ++tauschNr;
+    var paare = elemente.filter(function (el) { return el && el.offsetParent && el.animate; }).map(function (el) {
+      // Wartet das alte Bild noch auf seinen Nachfolger, bleibt es einfach stehen.
+      // Was schon ausblendet, blendet weiter aus: So reißt schnelles Tippen kein Loch.
+      if (el.gncWartet) return { el: el, alt: el.gncWartet };
+      return { el: el, alt: +getComputedStyle(el).opacity > 0.01 ? abbild(el) : null, neu: true };
+    });
+    // Erst alle messen, dann einsetzen
+    paare.forEach(function (p) {
+      if (p.el.gncKommt) { p.el.gncKommt.cancel(); p.el.gncKommt = null; }
+      if (p.alt && p.neu) p.el.offsetParent.appendChild(p.alt);
+    });
+    tauschen();
+    paare.forEach(function (p) {
+      function los() {
+        if (nr !== tauschNr) return;              // inzwischen ist schon die nächste Auswahl dran
+        if (p.alt) abbildWeg(p.alt);
+        if (p.el.gncKommt) p.el.gncKommt.cancel();
+        p.el.gncWartet = null;
+        p.el.gncKommt = p.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, delay: 50, easing: SANFT, fill: 'backwards' });
+      }
+      // Bilder: Das alte bleibt stehen, bis das neue geladen ist
+      if (p.el.tagName === 'IMG' && p.el.decode) {
+        p.el.gncWartet = p.alt;
+        p.el.gncKommt = p.el.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1, fill: 'forwards' });
+        p.el.decode().then(los, los);
+      } else los();
+    });
+  };
+
+  /* ---- 5. Gemeinsam mit den Unterseiten ----------------------------------- */
 /* GEMEINSAM:START (Kopie in seitenkopf.js, siehe werkzeug/seiten-bauen.js) */
   var gemeinsam = (function () {
     var ruhig = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    var KURVE = 'cubic-bezier(0.32, 0.72, 0, 1)';
+    var KURVE = 'cubic-bezier(0.32, 0.72, 0, 1)', REIN = 'cubic-bezier(0.16, 1, 0.3, 1)';
     function alle(auswahl, tun) { Array.prototype.forEach.call(document.querySelectorAll(auswahl), tun); }
 
     /* Kopf wird beim Scrollen flacher. Zwei Schwellen, damit er an der Grenze
@@ -353,6 +415,23 @@
         return Math.abs(oben) > 8 ? oben : a.boundingClientRect.left - b.boundingClientRect.left;
       }).map(function (e, i) { return { e: e, warten: Math.min(i * 60, 240) }; });
     }
+    var DETAIL = '.comparison-badge, .cat-badge, .badge';
+    /* Foto aufdecken: Die Kante läuft von unten nach oben, das Bild steht still.
+       Erst wenn es geladen ist, sonst würde eine leere Fläche aufgedeckt. */
+    function aufdecken(el, warten) {
+      var bild = el.querySelector('img'), los = false;
+      function start() {
+        if (los) return;
+        los = true;
+        el.classList.remove('rv-warte');
+        el.animate([{ clipPath: 'inset(100% 0 0 0)', opacity: 1 }, { clipPath: 'inset(0 0 0 0)', opacity: 1 }],
+          { duration: 400, delay: warten, easing: 'ease-in-out', fill: 'backwards' });
+      }
+      if (!bild || (bild.complete && bild.naturalWidth)) { start(); return; }
+      bild.addEventListener('load', start, { once: true });
+      bild.addEventListener('error', start, { once: true });
+      setTimeout(start, 3000);                    // nie länger verstecken als nötig
+    }
     function einblenden() {
       if (ruhig || !('IntersectionObserver' in window) || !document.body.animate) return;
       var warten = Array.prototype.filter.call(document.querySelectorAll(ZIELE), function (el) {
@@ -362,9 +441,14 @@
         staffeln(eintraege.filter(function (e) { return e.isIntersecting; })).forEach(function (s) {
           var el = s.e.target;
           waechter.unobserve(el);
+          if (el.classList.contains('aufdecken')) { aufdecken(el, s.warten); return; }
           el.classList.remove('rv-warte');
-          el.animate([{ opacity: 0, translate: '0px 16px' }, { opacity: 1, translate: '0px 0px' }],
-            { duration: 460, delay: s.warten, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' });
+          el.animate([{ opacity: 0, translate: '0px 8px' }, { opacity: 1, translate: '0px 0px' }],
+            { duration: 250, delay: s.warten, easing: REIN, fill: 'backwards' });
+          // Das eine Detail der Karte (Plakette) kommt einen Wimpernschlag später
+          var detail = el.querySelector(DETAIL);
+          if (detail) detail.animate([{ opacity: 0, scale: '0.95' }, { opacity: 1, scale: '1' }],
+            { duration: 200, delay: s.warten + 50, easing: REIN, fill: 'backwards' });
         });
       }, { rootMargin: '0px 0px -8% 0px' });
       warten.forEach(function (el) { el.classList.add('rv-warte'); waechter.observe(el); });

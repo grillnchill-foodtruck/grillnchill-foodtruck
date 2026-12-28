@@ -662,7 +662,7 @@
 
     /* Story */
     '.gncj-ov{position:fixed;inset:0;top:0;left:0;right:0;bottom:0;z-index:100000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.9);animation:gncj-in .25s ease-out both}',
-    '.gncj-ov.is-closing{animation:gncj-out .2s ease-in both}',
+    '.gncj-ov.is-closing{animation:gncj-out .2s ease-out both;pointer-events:none}',
     '@keyframes gncj-in{from{opacity:0}to{opacity:1}}',
     '@keyframes gncj-out{from{opacity:1}to{opacity:0}}',
     '.gncj-story{position:relative;width:100vw;height:100vh;height:100dvh;overflow:hidden;background:#0A0A0A;color:#F5E9D0;font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif;touch-action:none;outline:none;-webkit-user-select:none;user-select:none;transition:transform .25s ease,opacity .25s ease;container-type:inline-size}',
