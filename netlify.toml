@@ -489,6 +489,37 @@
   status = 404
   force  = true
 
+# Naheliegende Adressen, die sonst auf der 404-Seite enden. Geprüft von werkzeug/seo-test.js
+[[redirects]]
+  from   = "/speisekarte"
+  to     = "/#menu"
+  status = 301
+
+[[redirects]]
+  from   = "/menu"
+  to     = "/#menu"
+  status = 301
+
+[[redirects]]
+  from   = "/kontakt"
+  to     = "/#kontakt"
+  status = 301
+
+[[redirects]]
+  from   = "/impressum"
+  to     = "/#impressum"
+  status = 301
+
+[[redirects]]
+  from   = "/datenschutz"
+  to     = "/#datenschutz"
+  status = 301
+
+[[redirects]]
+  from   = "/favicon.ico"
+  to     = "/icon-192.png"
+  status = 200
+
 # Gebrandete 404-Seite. Muss der LETZTE Redirect bleiben: Regeln gelten in
 # Reihenfolge, neue Redirects also immer davor eintragen.
 [[redirects]]

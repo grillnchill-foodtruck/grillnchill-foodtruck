@@ -39,12 +39,17 @@
   "@type": "Service",
   "name": "Foodtruck Catering Bielefeld",
   "serviceType": "Burger Catering (Halal)",
-  "areaServed": { "@type": "City", "name": "Bielefeld" },
+  "url": "https://grillnchill-foodtruck.de/catering",
+  "areaServed": [
+    { "@type": "City", "name": "Bielefeld" },
+    { "@type": "City", "name": "Gütersloh" },
+    { "@type": "City", "name": "Herford" },
+    { "@type": "City", "name": "Osnabrück" }
+  ],
   "provider": {
-    "@type": "FoodEstablishment",
-    "name": "Grill'n Chill, Halal Burger Foodtruck",
-    "address": { "@type": "PostalAddress", "streetAddress": "Gütersloher Straße 122", "postalCode": "33649", "addressLocality": "Bielefeld", "addressCountry": "DE" },
-    "telephone": "+49 151 18540604",
+    "@type": "Restaurant",
+    "@id": "https://grillnchill-foodtruck.de/#restaurant",
+    "name": "Grill'n Chill",
     "url": "https://grillnchill-foodtruck.de/"
   },
   "offers": [
@@ -57,13 +62,61 @@
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  "itemListElement": [
+    { "@type": "ListItem", "position": 1, "name": "Grill'n Chill", "item": "https://grillnchill-foodtruck.de/" },
+    { "@type": "ListItem", "position": 2, "name": "Catering", "item": "https://grillnchill-foodtruck.de/catering" }
+  ]
+}
+</script>
+<!-- FAQ-Daten: werkzeug/seiten-bauen.js erzeugt sie aus den <details> unten -->
+<script type="application/ld+json" id="faq-daten">
+{
+  "@context": "https://schema.org",
   "@type": "FAQPage",
+  "@id": "https://grillnchill-foodtruck.de/catering#faq",
+  "inLanguage": "de",
   "mainEntity": [
-    { "@type": "Question", "name": "Was kostet Foodtruck Catering in Bielefeld?", "acceptedAnswer": { "@type": "Answer", "text": "Bei Grill'n Chill gibt es drei Pakete: Classic 21 € pro Person, Grill'n Chill 26 € pro Person (Double Patty inklusive) und All-in Flat 32 € pro Person (2 Stunden Burger-Flatrate). Dazu kommt eine Event-Pauschale von 300 € je Einsatz (Fr, Sa & Feiertage: 450 €), die Anfahrt bis 25 km, Auf- und Abbau, Equipment, Personal und bis zu 2,5 Stunden Ausgabezeit enthält." } },
-    { "@type": "Question", "name": "Ist das Catering komplett halal?", "acceptedAnswer": { "@type": "Answer", "text": "Ja. Das gesamte Sortiment von Grill'n Chill ist halal-zertifiziert durch Halal Certification Germany (HCG), Zertifikat Nr. HCG00279, auch beim Catering. Vegetarische und vegane Varianten sind ebenfalls verfügbar." } },
-    { "@type": "Question", "name": "Ab wie vielen Gästen ist Catering möglich?", "acceptedAnswer": { "@type": "Answer", "text": "Die Pakete Classic und Grill'n Chill gibt es ab 30 Personen, die All-in Flat ab 40 Personen. Nach oben betreuen wir Events bis 150 Gäste." } },
-    { "@type": "Question", "name": "Sind Getränke beim Catering dabei?", "acceptedAnswer": { "@type": "Answer", "text": "Nein, Getränke bringt der Foodtruck beim Catering nicht mit, darum kümmert sich der Gastgeber bzw. Auftraggeber selbst. Das Team konzentriert sich voll auf den Grill." } },
-    { "@type": "Question", "name": "Wie wird das Catering gebucht?", "acceptedAnswer": { "@type": "Answer", "text": "Anfrage über das Formular stellen, individuelles Angebot erhalten, mit 50 % Anzahlung den Termin verbindlich reservieren. Der Restbetrag ist nach dem Event fällig." } }
+    {
+      "@type": "Question",
+      "name": "Was kostet Foodtruck Catering in Bielefeld?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Drei Pakete: Classic 21 €/Person, Grill'n Chill 26 €/Person (Double Patty inklusive), All-in Flat 32 €/Person (2 Stunden Flatrate). Dazu die Event-Pauschale von 300 € je Einsatz (Fr/Sa & Feiertage 450 €) mit Anfahrt bis 25 km, Auf-/Abbau, Equipment und Personal."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Ist wirklich alles halal?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Ja. Unser komplettes Sortiment ist halal-zertifiziert durch Halal Certification Germany (HCG), Zertifikat Nr. HCG00279 , am Truck wie beim Catering. Vegetarische und vegane Varianten (Veggie Classic) sind ebenfalls Teil der Event-Karte."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Für wie viele Gäste eignet sich das Catering?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Classic und Grill'n Chill ab 30 Personen, die All-in Flat ab 40 Personen. Nach oben betreuen wir Events bis 150 Gäste."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Sind Getränke dabei?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Nein, um Getränke kümmert sich der Gastgeber bzw. Auftraggeber selbst. So bleibt ihr bei der Auswahl flexibel und wir voll beim Grill."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Wie weit fahrt ihr?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Bielefeld und Umgebung. Die ersten 25 km Anfahrt sind in der Event-Pauschale enthalten, darüber hinaus berechnen wir 1 € pro Kilometer."
+      }
+    }
   ]
 }
 </script>

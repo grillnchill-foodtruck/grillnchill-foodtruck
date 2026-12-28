@@ -253,25 +253,35 @@ const TR = {
   restaurant: "Bielefeld-Brackwede'de helal burger food truck'ı: %100 helal burgerler, tavuk nugget, patates kızartması ve sokak lezzetleri, taze ızgarada. Food truck'tan gel al veya Bielefeld, Gütersloh ve çevresine teslimat. Classic, Cheese, Chili-Cheese ve White BBQ vejetaryen ve vegan olarak da var.",
 };
 
+// Fragen und Antworten der Startseite (faq.q1 …) als JSON-LD, für Deutsch und Türkisch
+function faqFragen(t) {
+  const rein = (x) => String(x).replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  const liste = [];
+  for (let i = 1; t('faq.q' + i) && t('faq.q' + i) !== 'faq.q' + i; i++) {
+    const antwort = i === 8
+      ? [t('faq.a8_intro'), t('faq.a8_z1'), t('faq.a8_z2'), t('faq.a8_z3'), t('faq.a8_outro')].join(' ')
+      : t('faq.a' + i);
+    liste.push({ '@type': 'Question', name: rein(t('faq.q' + i)), acceptedAnswer: { '@type': 'Answer', text: rein(antwort) } });
+  }
+  return liste;
+}
+
+// Deutsche Startseite: FAQ-Daten aus denselben Texten, die auf der Seite stehen
+function faqDatenStartseite(html) {
+  const rx = /(<script type="application\/ld\+json">)(\s*\{\s*"@context": "https:\/\/schema\.org",\s*"@type": "FAQPage"[\s\S]*?)(<\/script>)/;
+  if (!rx.test(html)) throw new Error('FAQ-Daten fehlen in index.html');
+  return html.replace(rx, (_, a, alt, z) => a + '\n' + JSON.stringify({ ...JSON.parse(alt), mainEntity: faqFragen((k) => D.de[k]) }, null, 2) + '\n' + z);
+}
+
 function jsonLdAnpassen(html, t) {
   const bloecke = [...html.matchAll(/(<script type="application\/ld\+json">)([\s\S]*?)(<\/script>)/g)];
   for (const b of bloecke.reverse()) {
     const daten = JSON.parse(b[2]);
     if (daten['@type'] === 'FAQPage') {
       // Aus den sichtbaren türkischen FAQ-Texten, damit Daten und Seite übereinstimmen
-      const frage = [];
-      for (let i = 1; t('faq.q' + i) && t('faq.q' + i) !== 'faq.q' + i; i++) {
-        let antwort = t('faq.a' + i);
-        if (i === 8) antwort = [t('faq.a8_intro'), t('faq.a8_z1'), t('faq.a8_z2'), t('faq.a8_z3'), t('faq.a8_outro')].join(' ');
-        frage.push({
-          '@type': 'Question',
-          name: t('faq.q' + i),
-          acceptedAnswer: { '@type': 'Answer', text: String(antwort).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() },
-        });
-      }
       daten['@id'] = SEITE + '/tr/#faq';
       daten.inLanguage = 'tr';
-      daten.mainEntity = frage;
+      daten.mainEntity = faqFragen(t);
     } else if (daten['@type'] && [].concat(daten['@type']).includes('Restaurant')) {
       daten.description = TR.restaurant;
     }
@@ -682,7 +692,7 @@ function kopfEinsetzen(datei, indexHtml) {
 
 /* ---- Ablauf ---------------------------------------------------------------- */
 const indexPfad = path.join(WURZEL, 'index.html');
-const deHtml = bereich(karteEinsetzen(fs.readFileSync(indexPfad, 'utf8'), 'de'), 'SPRACHE-VORAB', SPRACHE_VORAB, 'index.html');
+const deHtml = faqDatenStartseite(bereich(karteEinsetzen(fs.readFileSync(indexPfad, 'utf8'), 'de'), 'SPRACHE-VORAB', SPRACHE_VORAB, 'index.html'));
 fs.writeFileSync(indexPfad, deHtml);
 
 const trHtml = tuerkischeSeite(deHtml);
@@ -696,6 +706,8 @@ fs.writeFileSync(halalPfad, faqDaten(fs.readFileSync(halalPfad, 'utf8'), SEITE +
 // Paket firmen: FAQ-Daten der Seite /firmen aus ihren <details>
 const firmenPfad = path.join(WURZEL, 'firmen.html');
 if (fs.existsSync(firmenPfad)) fs.writeFileSync(firmenPfad, faqDaten(fs.readFileSync(firmenPfad, 'utf8'), SEITE + '/firmen'));
+const cateringPfad = path.join(WURZEL, 'catering.html');
+fs.writeFileSync(cateringPfad, faqDaten(fs.readFileSync(cateringPfad, 'utf8'), SEITE + '/catering'));
 const agbPfad = path.join(WURZEL, 'agb.html');
 fs.writeFileSync(agbPfad, agbBauen(fs.readFileSync(agbPfad, 'utf8'), deHtml));
 seitenkopfJsBauen(deHtml);
